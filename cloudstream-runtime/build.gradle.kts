@@ -12,6 +12,7 @@ kotlin {
         namespace = "com.lagradost.api"
         compileSdk = 35
         minSdk = 22
+        optimization.consumerKeepRules.publish = true
         optimization.consumerKeepRules.files("consumer-rules.pro")
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_1_8)

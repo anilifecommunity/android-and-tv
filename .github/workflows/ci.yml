@@ -121,9 +121,11 @@ jobs:
           - form: mobile
             lint: lintMobileDebug
             assemble: assembleMobileDebug
+            release: assembleMobileRelease
           - form: tv
             lint: lintTvDebug
             assemble: assembleTvDebug
+            release: assembleTvRelease
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,8 +146,8 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      - name: Lint and assemble debug APKs
-        run: ./gradlew :app:${{ matrix.lint }} :app:${{ matrix.assemble }} --max-workers=2 --no-configuration-cache --console=plain
+      - name: Lint and assemble debug and minified release APKs
+        run: ./gradlew :app:${{ matrix.lint }} :app:${{ matrix.assemble }} :app:${{ matrix.release }} --max-workers=2 --no-configuration-cache --console=plain
 
       - name: Upload reports on failure
         if: failure()

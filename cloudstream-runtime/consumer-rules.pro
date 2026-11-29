@@ -13,11 +13,16 @@
 -keep class me.xdrop.** { *; }
 -keep class okhttp3.** { *; }
 -keep class okio.** { *; }
--keep class io.ktor.http.** { *; }
+-keep class io.ktor.** { *; }
+-keep class kotlin.** { *; }
+-keep class kotlinx.atomicfu.** { *; }
 -keep class kotlinx.coroutines.** { *; }
 -keep class kotlinx.serialization.** { *; }
 -keep class kotlinx.datetime.** { *; }
--keep class kotlin.time.** { *; }
+-keep class dev.whyoleg.cryptography.** { *; }
+-keep class retrofit2.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class com.grack.nanojson.** { *; }
 
 # Optional JVM-only Rhino/Jsoup engines are unavailable on Android.
 -dontwarn java.beans.**
