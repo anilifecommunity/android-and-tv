@@ -4,7 +4,7 @@ import com.android.build.api.instrumentation.AsmClassVisitorFactory
 import com.android.build.api.instrumentation.ClassContext
 import com.android.build.api.instrumentation.ClassData
 import com.android.build.api.instrumentation.InstrumentationParameters
-import cc.anilife.build.Api22JacksonVisitor
+import cc.anilife.buildlogic.Api22JacksonVisitor
 import org.objectweb.asm.ClassVisitor
 import java.util.Properties
 import org.cyclonedx.gradle.CyclonedxDirectTask
