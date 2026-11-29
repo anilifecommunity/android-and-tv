@@ -5,6 +5,7 @@ coreKtx = "1.15.0"
 lifecycle = "2.8.7"
 activityCompose = "1.9.3"
 composeBom = "2024.12.01"
+composeUiLint = "1.9.0"
 navigation = "2.8.5"
 # 1.9+ raises minSdk to 23. Keep the last API-22-compatible line for Fire OS 5.
 media3 = "1.8.1"
@@ -84,6 +85,7 @@ androidx-activity-compose = { group = "androidx.activity", name = "activity-comp
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-material = { group = "androidx.compose.material", name = "material" }
 androidx-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-ui-lint = { module = "androidx.compose.ui:ui-lint", version.ref = "composeUiLint" }
 androidx-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
 androidx-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
