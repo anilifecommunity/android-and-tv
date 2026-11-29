@@ -1,8 +1,10 @@
 package com.anilili.data.remote
 
+import android.app.Application
 import java.net.InetAddress
 import java.net.UnknownHostException
 import okhttp3.OkHttpClient
+import okhttp3.OkHttp
 import okhttp3.dnsoverhttps.DnsOverHttps
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -17,6 +19,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 /**
  * [AppDns] decides whether to fall back to the network's own resolver by reading the message on the
@@ -28,12 +34,15 @@ import org.junit.Test
  * the chosen resolver. So the classification is checked against a real [DnsOverHttps] rather than
  * against a hand-written string, and an okhttp upgrade that reworded either case fails here.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], application = Application::class)
 class AppDnsFallbackTest {
 
     private lateinit var server: MockWebServer
 
     @Before
     fun setUp() {
+        OkHttp.initialize(RuntimeEnvironment.getApplication())
         server = MockWebServer().also { it.start() }
     }
 

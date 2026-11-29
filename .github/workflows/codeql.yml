@@ -5,15 +5,19 @@ on:
     branches: [main]
     paths:
       - "app/**"
+      - "cloudstream-runtime/**"
+      - "buildSrc/**"
       - "gradle/**"
       - "*.gradle.kts"
       - "gradle.properties"
       - "infrastructure/diagnostics-gateway/**"
       - ".github/workflows/codeql.yml"
   pull_request:
-    branches: [main]
+    branches: [main, sd/2.0.0]
     paths:
       - "app/**"
+      - "cloudstream-runtime/**"
+      - "buildSrc/**"
       - "gradle/**"
       - "*.gradle.kts"
       - "gradle.properties"
