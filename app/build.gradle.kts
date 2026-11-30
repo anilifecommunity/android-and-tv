@@ -142,7 +142,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            // Local and PR verification builds can package without private release keys.
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             manifestPlaceholders["usesCleartextTraffic"] = "false"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
