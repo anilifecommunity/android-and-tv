@@ -9,10 +9,13 @@ import org.mozilla.javascript.Context
 class RhinoDesktopIsolationTest {
     @Test fun interpretedExtractionWorksWhenDesktopLinkerClassesAreUnavailable() {
         val archive = Context::class.java.protectionDomain.codeSource.location
-        val loader = object : URLClassLoader(arrayOf(archive), ClassLoader.getPlatformClassLoader()) {
+        val loader = object : URLClassLoader(arrayOf(archive), Context::class.java.classLoader) {
             override fun loadClass(name: String, resolve: Boolean): Class<*> {
                 if (name.startsWith("jdk.dynalink.") || name.startsWith("java.lang.management.")) {
                     throw ClassNotFoundException(name)
+                }
+                if (name.startsWith("org.mozilla.")) {
+                    return (findLoadedClass(name) ?: findClass(name)).also { if (resolve) resolveClass(it) }
                 }
                 return super.loadClass(name, resolve)
             }
