@@ -2,6 +2,7 @@ package cc.anilife.runtime
 
 import android.app.Application
 import com.fasterxml.jackson.core.exc.StreamConstraintsException
+import com.fasterxml.jackson.module.kotlin.KotlinModule
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.utils.DataStore
 import org.junit.Assert.*
@@ -14,6 +15,15 @@ import org.robolectric.annotation.Config
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class JacksonCompatibilityTest {
     data class Settings(val server: String, val languages: List<String>, val retries: Int = 2)
+
+    @Test fun compiledPluginsRetainTheLegacyKotlinModuleConstructor() {
+        assertEquals("2.18.12", mapper.version().toString())
+        assertEquals("2.18.12", mapper.factory.version().toString())
+        val constructor = KotlinModule::class.java.getConstructor(
+            Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+        )
+        assertTrue(constructor.newInstance(512, false, false) is KotlinModule)
+    }
 
     @Test fun kotlinDefaultsAndCollectionsRoundTripThroughBothMappers() {
         for (json in listOf(mapper, DataStore.mapper)) {

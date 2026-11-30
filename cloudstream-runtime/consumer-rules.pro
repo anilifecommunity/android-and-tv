@@ -28,3 +28,8 @@
 -dontwarn java.beans.**
 -dontwarn javax.script.**
 -dontwarn com.google.re2j.**
+# Rhino's JVM bytecode optimizer is unused in Android interpreted mode.
+-dontwarn jdk.dynalink.**
+# Ktor's optional JVM debugger probe catches missing management classes.
+-dontwarn java.lang.management.ManagementFactory
+-dontwarn java.lang.management.RuntimeMXBean

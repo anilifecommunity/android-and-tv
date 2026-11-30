@@ -301,8 +301,6 @@ val syncParityCorpus = tasks.register<Sync>("syncParityCorpus") {
 tasks.named("preBuild") { dependsOn(syncParityCorpus) }
 
 dependencies {
-    // Fix Kotlin synthetic-constructor analysis without raising Compose's Android API floor.
-    lintChecks(libs.androidx.ui.lint)
     implementation(project(":cloudstream-runtime"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
 
