@@ -46,5 +46,5 @@ baselineProfile {
 dependencies {
     implementation(libs.androidx.benchmark.macro.junit4)
     implementation("androidx.test.ext:junit:1.2.1")
-    implementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    implementation("androidx.test.uiautomator:uiautomator:2.4.1")
 }
