@@ -20,7 +20,7 @@ haze = "1.2.2"
 # 1.2+ requires API 23; 1.1.7 retains API 21 support.
 datastore = "1.1.7"
 # 2.11+ requires API 23; 2.10.5 retains API 21 support.
-work = "2.10.5"
+work = "2.12.0"
 appcompat = "1.7.0"
 # 1.15+ drops API 22; 1.14 is the final WebKit line supporting Fire OS 5.
 webkit = "1.14.0"
