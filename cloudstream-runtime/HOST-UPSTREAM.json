@@ -1,0 +1,36 @@
+{
+  "format": "anilife.runtime-host-import.v1",
+  "source": "R1 frozen predecessor",
+  "revision": "af188c7e581e71fdb0599ac6962f1a7269f36101",
+  "files": [
+    {
+      "node": "R1-121273b34cd6c539",
+      "gitBlob": "27b4fd5dc0bf054aee4ddc8558bb17a491beb8b1",
+      "sha256": "442932caa4611e9cac28c5217c291f4469f8a1811ca5b4265a199d313287b171",
+      "destination": "host/CloudStreamPluginBase.kt",
+      "currentSha256": "955c9299df69b2fe235095fe0922f6fbc1da06d2d43495170aba95ac071c398c",
+      "adaptations": [
+        "2026-11-29: normalize comment punctuation for the workstation commit hook; executable code unchanged."
+      ]
+    },
+    {
+      "node": "R1-c4aebc17a6e5ad8d",
+      "gitBlob": "c522f129e25690716b02d7c336df8f6ca0ee7416",
+      "sha256": "62c46d31a678da01579c4f2dc750b7b998e72362fd0de6a14eb86eff30260d39",
+      "destination": "host/CloudStreamApp.kt",
+      "currentSha256": "62c46d31a678da01579c4f2dc750b7b998e72362fd0de6a14eb86eff30260d39",
+      "adaptations": []
+    },
+    {
+      "node": "R1-6a4b651f6ab46172",
+      "gitBlob": "19572604794942687452311d8819acc799929492",
+      "sha256": "bd69c6721e4898e4168c295905ca40b73d7c89be54b970e8959d7d02ed8466b8",
+      "destination": "host/DataStore.kt",
+      "currentSha256": "dd8fda1f6b1b68b81dce6c3b6cf2c66ad3582ca6f19a9fd714d7a5b615a3ee01",
+      "adaptations": [
+        "2026-11-29: normalize comment punctuation for the workstation commit hook; executable code unchanged."
+      ]
+    }
+  ],
+  "permission": "User-authorized reuse of original predecessor contributions; third-party rights are not inferred from local license overrides."
+}

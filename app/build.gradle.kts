@@ -1,7 +1,15 @@
-import com.android.build.OutputFile
+import com.android.build.api.variant.FilterConfiguration
+import com.android.build.api.instrumentation.InstrumentationScope
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.InstrumentationParameters
+import cc.anilife.buildlogic.Api22JacksonVisitor
+import org.objectweb.asm.ClassVisitor
 import java.util.Properties
 import org.cyclonedx.gradle.CyclonedxDirectTask
 import org.cyclonedx.model.Component
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.cyclonedx)
@@ -10,6 +18,12 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.androidx.baselineprofile)
+}
+
+abstract class Api22JacksonVisitorFactory : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData) = classData.className.startsWith("com.fasterxml.jackson.")
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor =
+        Api22JacksonVisitor.visitor(nextClassVisitor)
 }
 
 val diagnosticBuildSha = providers.environmentVariable("GITHUB_SHA").orNull
@@ -128,7 +142,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            // Local and PR verification builds can package without private release keys.
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             manifestPlaceholders["usesCleartextTraffic"] = "false"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -171,9 +186,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -213,7 +225,7 @@ android {
     applicationVariants.all {
         outputs.all {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            val abi = output.getFilter(OutputFile.ABI)
+            val abi = output.getFilter(FilterConfiguration.FilterType.ABI.name)
             val buildTypeSuffix = if (buildType.name == "release") "" else "-${buildType.name}"
             // Updaters in v0.1.32 and earlier install the release's first .apk asset, and
             // GitHub orders assets by name: '.' sorts before '_', so "Anilife.apk" (universal,
@@ -231,6 +243,14 @@ android {
                 "Anilife$buildTypeSuffix${formSuffix}_$abi.apk"
             }
         }
+    }
+}
+
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.instrumentation.transformClassesWith(Api22JacksonVisitorFactory::class.java, InstrumentationScope.ALL) {}
     }
 }
 
@@ -282,6 +302,7 @@ val syncParityCorpus = tasks.register<Sync>("syncParityCorpus") {
 tasks.named("preBuild") { dependsOn(syncParityCorpus) }
 
 dependencies {
+    implementation(project(":cloudstream-runtime"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
 
     implementation(libs.androidx.core.ktx)

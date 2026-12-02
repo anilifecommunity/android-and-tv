@@ -113,9 +113,14 @@ fun Modifier.tvFocusHandoff(direction: Key, target: TvFocusTarget?): Modifier =
         target.holdsFocus
     }
 
-private data class TvFocusTargetElement(
+// An explicit element avoids the synthetic copy method that crashes older Compose lint.
+private class TvFocusTargetElement(
     val target: TvFocusTarget,
 ) : ModifierNodeElement<TvFocusTargetNode>() {
+    override fun equals(other: Any?): Boolean = other is TvFocusTargetElement && target === other.target
+
+    override fun hashCode(): Int = target.hashCode()
+
     override fun create() = TvFocusTargetNode(target)
 
     override fun update(node: TvFocusTargetNode) {
