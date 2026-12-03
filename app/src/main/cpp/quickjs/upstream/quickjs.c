@@ -1911,15 +1911,29 @@ static no_inline int js_realloc_array(JSContext *ctx, void **parray,
     int new_size;
     size_t slack;
     void *new_array;
-    /* XXX: potential arithmetic overflow */
-    new_size = max_int(req_size, *psize * 3 / 2);
-    new_array = js_realloc2(ctx, *parray, new_size * elem_size, &slack);
+    int64_t grown;
+    /* Anilife: check count growth and byte multiplication before allocation. */
+    if (elem_size <= 0 || *psize < 0 || req_size < 0)
+        goto overflow;
+    grown = (int64_t)*psize * 3 / 2;
+    if (grown < req_size)
+        grown = req_size;
+    if (grown > INT32_MAX || (uint64_t)grown > SIZE_MAX / (unsigned)elem_size)
+        goto overflow;
+    new_size = grown;
+    new_array = js_realloc2(ctx, *parray, (size_t)new_size * (size_t)elem_size, &slack);
     if (!new_array)
         return -1;
-    new_size += slack / elem_size;
+    slack /= elem_size;
+    if (slack > (size_t)(INT32_MAX - new_size))
+        slack = INT32_MAX - new_size;
+    new_size += slack;
     *psize = new_size;
     *parray = new_array;
     return 0;
+ overflow:
+    JS_ThrowOutOfMemory(ctx);
+    return -1;
 }
 
 /* resize the array and update its size if req_size > *psize */

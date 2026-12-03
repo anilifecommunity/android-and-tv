@@ -61,8 +61,12 @@ val buildQuickJsHost by tasks.registering(Exec::class) {
     outputs.file(quickJsHost.map { it.file(quickJsHostLibrary) })
     commandLine("cmake", "--build", quickJsHost.get().asFile, "--parallel", "2")
 }
-tasks.withType<Test>().configureEach {
+val checkQuickJsHost by tasks.registering(Exec::class) {
     dependsOn(buildQuickJsHost)
+    commandLine("ctest", "--test-dir", quickJsHost.get().asFile, "--output-on-failure")
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(checkQuickJsHost)
     systemProperty("java.library.path", quickJsHost.get().asFile.absolutePath + File.pathSeparator + System.getProperty("java.library.path"))
 }
 

@@ -71,6 +71,29 @@ class NativeSbomTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_source(self.project)
 
+    def test_patch_requires_original_and_adapted_hashes_and_enters_bom(self):
+        version = self.directory / "upstream/VERSION"
+        original = hashlib.sha256(version.read_bytes()).hexdigest()
+        version.write_bytes(b"2026-06-04\n\n")
+        patch = {"path": "VERSION", "originalSha256": original,
+            "sha256": hashlib.sha256(version.read_bytes()).hexdigest(), "reason": "test patch"}
+        self.pin["patches"] = [patch]
+        self.save()
+        verify_source(self.project)
+        bom = {"bomFormat": "CycloneDX", "metadata": {"component": {"bom-ref": "app"}}}
+        enrich(bom, self.pin)
+        self.assertEqual([patch], json.loads(bom["components"][0]["properties"][0]["value"]))
+        for broken in (dict(patch, originalSha256="a" * 64), dict(patch, sha256="a" * 64),
+            dict(patch, path="missing.c")):
+            self.pin["patches"] = [broken]
+            self.save()
+            with self.assertRaises(ValueError):
+                verify_source(self.project)
+        self.pin["patches"] = [patch, patch]
+        self.save()
+        with self.assertRaises(ValueError):
+            verify_source(self.project)
+
 
 if __name__ == "__main__":
     unittest.main()

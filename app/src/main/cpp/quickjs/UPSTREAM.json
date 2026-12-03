@@ -4,7 +4,14 @@
   "license": "MIT",
   "sourceUrl": "https://bellard.org/quickjs/quickjs-2026-06-04.tar.xz",
   "sourceSha256": "b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a",
-  "patches": [],
+  "patches": [
+    {
+      "path": "quickjs.c",
+      "originalSha256": "a00762d2eee42316cecbc9c15efc4549b715ec500461845cd91b2a6c38190d08",
+      "sha256": "0e5119d7031d6254437d399f1e9feac82923cc6e74126f489f6ac61ebc27479b",
+      "reason": "Check array capacity growth and allocation byte arithmetic before narrowing; preserve count and pointer on failure."
+    }
+  ],
   "files": [
     {
       "path": "Changelog",

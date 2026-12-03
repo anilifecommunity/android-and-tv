@@ -1,9 +1,10 @@
 # Anilife QuickJS core
 
-`upstream/` is the unchanged QuickJS 2026-06-04 source distribution. `UPSTREAM.json`
-records the official archive URL, SHA-256 and every original file hash. Its MIT
+`upstream/` contains QuickJS 2026-06-04 with one allocator hardening patch.
+`UPSTREAM.json` records the official archive URL, SHA-256, every original file
+hash and the patch's original/adapted hashes. Its MIT
 licence is also packaged at `assets/licenses/quickjs-MIT.txt`. Keep the complete
-source snapshot and notices when updating the engine; put adaptations outside it.
+source snapshot and notices when updating the engine; document every patch.
 Run `python scripts/native_sbom.py` from the repository root to verify them.
 
 The Android build uses NDK 27.2.12479018 and CMake 3.22.1. Install those SDK
@@ -17,6 +18,12 @@ Unit tests compile and execute this same C bridge through host JNI. They require
 full JDK 17, CMake and Ninja on PATH, plus GCC on Linux or `zig cc` on Windows.
 Gradle passes its daemon JDK's JNI headers. Tests fail if the engine cannot load;
 they do not substitute another JS engine or qualify an Android device.
+
+The array-growth patch checks count growth, allocation byte multiplication and
+allocator slack before narrowing. A native CTest calls the actual internal helper
+with normal, negative and overflowing inputs, including the original one-byte
+allocation reproducer. Host unit tasks require this test to pass. Patch metadata
+also accompanies the original archive reference in the SBOM.
 
 `QuickJsVm` belongs to one worker thread. Only `interrupt` can cross threads;
 close and all other calls stay on the owner. Cancellation is sticky and retires
