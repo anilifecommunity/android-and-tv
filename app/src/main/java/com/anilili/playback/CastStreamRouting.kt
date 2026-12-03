@@ -43,7 +43,7 @@ internal object CastStreamRouting {
     /**
      * Whether a receiver could play this queue at all, before any question of what it can reach.
      *
-     * A `playlistKey` is the one disqualifier, and it is absolute: those playlists arrive XOR'd and
+     * A `playlistKey` is an absolute disqualifier: those playlists arrive XOR'd and
      * are decoded by [FlixcloudPlaylistDataSource] and [UniqueStreamKeyDataSource], which are
      * `DataSource` wrappers on *this* device. A receiver fetching the same address gets the
      * encoded bytes and no way to read them, so ReAnime and UniqueStream cannot be cast however
@@ -57,7 +57,10 @@ internal object CastStreamRouting {
      * was never going to start; see `PlaybackService.handOverToReceiver`.
      */
     fun canCastQueue(items: List<MediaItem>, playlistKey: String?): Boolean =
-        items.isNotEmpty() && playlistKey == null
+        items.isNotEmpty() && playlistKey == null && items.all { item ->
+            // There is no local-file relay; a receiver cannot read this device's URI grants.
+            item.localConfiguration?.uri?.scheme?.lowercase() in setOf("http", "https")
+        }
 
     /**
      * The one address worth asking [StreamCorsProxy] about before handing this queue over, or null

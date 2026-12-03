@@ -598,7 +598,7 @@ private data class PlayableEpisode(
 )
 
 @Composable
-private fun DownloadMessage(title: String, message: String) {
+internal fun DownloadMessage(title: String, message: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.padding(32.dp),
