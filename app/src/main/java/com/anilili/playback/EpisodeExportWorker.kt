@@ -50,14 +50,6 @@ class EpisodeExportWorker(
             DiagnosticsLog.event("Episode export deferred while playing id=$id")
             return Result.retry()
         }
-        // Likewise for a download queue that is still running: the next episode's segments being
-        // fetched and this one's being rewrapped is two full-size writes at once on one heap, and
-        // two progress notifications at once, which Samsung's System UI groups and re-renders on
-        // every tick. EpisodeExport re-arms this the moment the queue goes idle.
-        if (EpisodeExport.downloadQueueActive(applicationContext)) {
-            DiagnosticsLog.event("Episode export deferred behind running downloads id=$id")
-            return Result.retry()
-        }
         // One transmux at a time across the whole process. Yielding the worker slot rather than
         // blocking on it lets WorkManager reuse the thread and bring this item back on its own
         // backoff schedule.
@@ -83,11 +75,18 @@ class EpisodeExportWorker(
                     runCatching { setForeground(foregroundInfo(percent)) }
                 }
             }
-            // A failure is already recorded in the export status and surfaced in the library, so
-            // the work itself is done either way; retrying a codec or storage failure would loop.
-            if (outcome.isSuccess) Result.success() else Result.failure()
+            // The export owner retires terminal failures and caps transient/cleanup attempts.
+            when {
+                EpisodeExport.isPending(applicationContext, id) -> Result.retry()
+                outcome.isSuccess -> Result.success()
+                else -> Result.failure()
+            }
+        } catch (deferred: ExportDeferred) {
+            DiagnosticsLog.event("Episode export deferred id=$id reason=${deferred.message}")
+            EpisodeExport.defer(id)
+            Result.retry()
         } finally {
-            EpisodeExport.releaseExportSlot()
+            EpisodeExport.releaseExportSlot(applicationContext, id)
         }
     }
 
