@@ -1,0 +1,17 @@
+{
+  "repository": "anilifecommunity/media-index",
+  "revision": "f25b115f79d7adafbb5f363957366afaddaff814",
+  "fixtures": [
+    {
+      "path": "extensions/fixtures/envelope-v1.json",
+      "sha256": "f76063948df16500b0c21bb2ebd0e7c43de9af87eca081be4db242ccdece61a4",
+      "bytes": 4186
+    },
+    {
+      "path": "extensions/fixtures/feed-policy-v1.json",
+      "sha256": "51922b2a92bdf58d2b3b92d4ed20dad5aa75ce364fb10dd889b9446ac2e14584",
+      "bytes": 46990
+    }
+  ],
+  "note": "Exact public test vectors only; private signing material is neither present nor required."
+}
