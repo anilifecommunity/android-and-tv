@@ -11,6 +11,13 @@
       "path": "extensions/fixtures/feed-policy-v1.json",
       "sha256": "51922b2a92bdf58d2b3b92d4ed20dad5aa75ce364fb10dd889b9446ac2e14584",
       "bytes": 46990
+    },
+    {
+      "path": "extensions/manifest.json",
+      "destination": "official-feed-sequence-2.json",
+      "revision": "7a4af053eed72cd6f8485ed180037f18b830268d",
+      "sha256": "4b0d03ecc4e5b84956defe7c69cb3333b66362d14d0eb87edb99d3c3a08762ba",
+      "bytes": 3834
     }
   ],
   "note": "Exact public test vectors only; private signing material is neither present nor required."
