@@ -372,6 +372,26 @@ class PlaybackService : MediaSessionService() {
             .setBitmapLoader(ArtworkBitmapLoader.default(this))
             .setSessionActivity(sessionActivity(null))
             .setCallback(object : MediaSession.Callback {
+                override fun onSetMediaItems(
+                    session: MediaSession,
+                    controllerInfo: MediaSession.ControllerInfo,
+                    mediaItems: List<MediaItem>,
+                    startIndex: Int,
+                    startPositionMs: Long,
+                ): com.google.common.util.concurrent.ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val remote = castRoute?.player
+                    if (remote != null && activePlayer === remote && mediaItems.isNotEmpty() &&
+                        !CastStreamRouting.canCastQueue(mediaItems, activePlaylistKey)
+                    ) {
+                        // An already connected receiver must not see a newly opened local URI.
+                        remote.stop()
+                        remote.clearMediaItems()
+                        switchPlaybackPlayer(remote, player, localEpisodeAwarePlayer)
+                        castRoute?.endSession()
+                    }
+                    return super.onSetMediaItems(session, controllerInfo, mediaItems, startIndex, startPositionMs)
+                }
+
                 // A paused-but-loaded session normally resumes on any KEYCODE_MEDIA_PLAY —
                 // including ones a Bluetooth headset or car fires on reconnect, which made
                 // paused audio restart in the background "by itself". While the app is
@@ -633,7 +653,7 @@ class PlaybackService : MediaSessionService() {
         DiagnosticsLog.event(
             "PlaybackService cast declined $reason receiver=${castRoute?.receiverDescription ?: "none"}",
         )
-        CastRouteStatus.reportPlayingHere("This server can't play on a TV. Try a different one.")
+        CastRouteStatus.reportPlayingHere("This media can't be cast. Continue here or use screen mirroring.")
         castRoute?.endSession()
     }
 

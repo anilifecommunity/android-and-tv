@@ -66,6 +66,7 @@ class RoutesTest {
         // arguments, so that is what has to match — a seek or an episode change never alters it.
         assertTrue(Routes.hostsPlayer(Routes.tabRoute(Routes.WATCH)))
         assertTrue(Routes.hostsPlayer(Routes.tabRoute(Routes.DOWNLOAD)))
+        assertTrue(Routes.hostsPlayer(Routes.tabRoute(Routes.LOCAL_VIDEO)))
     }
 
     @Test

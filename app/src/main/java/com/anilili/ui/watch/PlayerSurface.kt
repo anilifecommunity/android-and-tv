@@ -253,7 +253,7 @@ fun PlayerSurface(
     /** Shown by [PlayerPauseOverlay] while the episode is paused; blank simply omits the line. */
     pauseDescription: String = "",
     artworkUrl: String?,
-    animeId: Int,
+    animeId: Int?,
     provider: String,
     category: String,
     /** True when the picture already carries the translation; see [subtitlesEnabledByDefault]. */
@@ -406,7 +406,7 @@ fun PlayerSurface(
     CompiledSeparately {
     LaunchedEffect(animeId, episode, stream.url, subtitleOffsetMs) {
         SettingsStore.awaitLoaded()
-        val persistentDelayMs = SettingsStore.persistentCaptionDelay(animeId)
+        val persistentDelayMs = animeId?.let(SettingsStore::persistentCaptionDelay)
         persistCaptionDelayAcrossEpisodes = persistentDelayMs != null
         val seed = subtitleDelaySeed(subtitleOffsetMs, persistentDelayMs)
         SubtitleDelay.set(seed.delayMs, automatic = seed.automatic)
@@ -990,7 +990,7 @@ fun PlayerSurface(
             activeStream.avoidCronet,
             activeStream.isProgressive,
         )
-        val watchRoute = notificationRoute ?: Routes.watch(animeId, provider, category, episode)
+        val watchRoute = notificationRoute ?: animeId?.let { Routes.watch(it, provider, category, episode) }
         val metadata = MediaMetadata.Builder()
             .setTitle(episodeTitle)
             .setArtist(seriesTitle)
@@ -2582,7 +2582,7 @@ fun PlayerSurface(
                 },
                 onSubtitleSyncChoice = { choice ->
                     SubtitleDelay.set(choice.delayMs)
-                    if (persistCaptionDelayAcrossEpisodes) {
+                    if (persistCaptionDelayAcrossEpisodes && animeId != null) {
                         SettingsStore.setPersistentCaptionDelay(animeId, SubtitleDelay.delayMs.value)
                     }
                     subtitleSyncState = SubtitleSyncState(available = true)
@@ -2591,17 +2591,19 @@ fun PlayerSurface(
                 subtitleDelayMs = subtitleDelayMs.takeIf { subtitleOptions.size > 1 },
                 onSubtitleDelayChange = { requestedDelayMs ->
                     SubtitleDelay.set(requestedDelayMs)
-                    if (persistCaptionDelayAcrossEpisodes) {
+                    if (persistCaptionDelayAcrossEpisodes && animeId != null) {
                         SettingsStore.setPersistentCaptionDelay(animeId, SubtitleDelay.delayMs.value)
                     }
                 },
-                persistDelayAcrossEpisodes = persistCaptionDelayAcrossEpisodes,
+                persistDelayAcrossEpisodes = persistCaptionDelayAcrossEpisodes.takeIf { animeId != null },
                 onPersistDelayAcrossEpisodesChange = { persist ->
-                    persistCaptionDelayAcrossEpisodes = persist
-                    SettingsStore.setPersistentCaptionDelay(
-                        animeId = animeId,
-                        delayMs = SubtitleDelay.delayMs.value.takeIf { persist },
-                    )
+                    if (animeId != null) {
+                        persistCaptionDelayAcrossEpisodes = persist
+                        SettingsStore.setPersistentCaptionDelay(
+                            animeId = animeId,
+                            delayMs = SubtitleDelay.delayMs.value.takeIf { persist },
+                        )
+                    }
                 },
                 onImportSubtitle = {
                     captionsExpanded = false
