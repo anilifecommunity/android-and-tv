@@ -37,7 +37,7 @@ internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 1,
+    context, name, null, 2,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -66,10 +66,18 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         db.execSQL("CREATE TABLE sync_cursors (profile_id TEXT NOT NULL, scope TEXT NOT NULL, cursor TEXT NOT NULL, PRIMARY KEY(profile_id, scope))")
         db.execSQL("CREATE TABLE legacy_sections (profile_id TEXT NOT NULL, scope TEXT NOT NULL, section TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(profile_id, scope, section))")
         db.execSQL("CREATE TABLE migration_state (profile_id TEXT NOT NULL, name TEXT NOT NULL, source_sha256 TEXT NOT NULL, completed_at INTEGER NOT NULL, PRIMARY KEY(profile_id, name))")
+        createExtensionTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Unsupported media database upgrade $oldVersion to $newVersion")
+        check(oldVersion == 1 && newVersion == 2) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        createExtensionTables(db)
+    }
+
+    private fun createExtensionTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE extension_repositories (base_url TEXT PRIMARY KEY, trust_json TEXT NOT NULL, manifest_name TEXT NOT NULL, custom_name TEXT, active INTEGER NOT NULL CHECK(active IN (0,1)), lifecycle INTEGER NOT NULL, last_synced_at INTEGER NOT NULL, envelope_sha256 TEXT, state_sha256 TEXT)")
+        // Signed envelopes/high-water can exceed CursorWindow's per-row limit on old TVs.
+        db.execSQL("CREATE TABLE extension_cache (base_url TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('envelope','state')), part INTEGER NOT NULL CHECK(part >= 0 AND part < 64), bytes BLOB NOT NULL CHECK(length(bytes) BETWEEN 1 AND 65536), PRIMARY KEY(base_url,kind,part), FOREIGN KEY(base_url) REFERENCES extension_repositories(base_url) ON DELETE CASCADE)")
     }
 
     suspend fun <T> transaction(
@@ -77,17 +85,28 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         origin: MutationOrigin = MutationOrigin.LOCAL,
         expectedBinding: CloudBinding? = null,
         block: Transaction.() -> T,
-    ): T = withContext(Dispatchers.IO) {
+    ): T {
         validateLocalId(profileId)
+        return atomic { db ->
+            val tx = Transaction(db, profileId, origin, expectedBinding)
+            tx.block() to tx.changed
+        }
+    }
+
+    /** Device-local source authority/cache never enters a profile's cloud outbox. */
+    internal suspend fun <T> registryTransaction(write: Boolean = false, block: SQLiteDatabase.() -> T): T =
+        atomic { db -> db.block() to write }
+
+    private suspend fun <T> atomic(block: (SQLiteDatabase) -> Pair<T, Boolean>): T = withContext(Dispatchers.IO) {
         mutex.withLock {
             val db = writableDatabase
             db.beginTransaction()
             var committed = false
-            var tx: Transaction? = null
+            var changed = false
             var failure: Throwable? = null
             try {
-                val active = Transaction(db, profileId, origin, expectedBinding).also { tx = it }
-                val result = active.block()
+                val (result, modified) = block(db)
+                changed = modified
                 db.setTransactionSuccessful()
                 committed = true
                 result
@@ -101,7 +120,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                     // SQLITE_FULL can already have rolled back the native transaction.
                     if (failure == null) throw cleanup else failure.addSuppressed(cleanup)
                 }
-                if (committed && tx?.changed == true) _changes.value += 1
+                if (committed && changed) _changes.value += 1
             }
         }
     }
