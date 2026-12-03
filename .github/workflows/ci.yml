@@ -44,6 +44,12 @@ jobs:
       - name: Test and lint the Android runtime
         run: ./gradlew :buildSrc:test :cloudstream-runtime:assemble :cloudstream-runtime:testAndroidHostTest :cloudstream-runtime:lint --max-workers=2 --no-configuration-cache --console=plain
 
+      - name: Verify native source, notices and SBOM integration
+        run: |
+          python3 scripts/native_sbom.py
+          python3 -m unittest discover -s scripts -p 'test_native_sbom.py'
+          python3 -m unittest discover -s scripts -p 'test_check_quickjs_apk.py'
+
       - name: Check imports and binary compatibility
         run: |
           python3 -m unittest discover -s cloudstream-runtime/tools -p 'test_*.py'
@@ -148,6 +154,15 @@ jobs:
 
       - name: Lint and assemble debug and minified release APKs
         run: ./gradlew :app:${{ matrix.lint }} :app:${{ matrix.assemble }} :app:${{ matrix.release }} --max-workers=2 --no-configuration-cache --console=plain
+
+      - name: Verify packaged native runtime and retained JNI
+        run: python3 scripts/check_quickjs_apk.py app/build/outputs/apk/${{ matrix.form }}/debug/*.apk app/build/outputs/apk/${{ matrix.form }}/release/*.apk
+
+      - name: Verify generated native dependency inventory
+        if: matrix.form == 'mobile'
+        run: |
+          ./gradlew :app:cyclonedxDirectBom --max-workers=2 --no-configuration-cache --console=plain
+          python3 scripts/native_sbom.py app/build/reports/cyclonedx-direct/bom.json
 
       - name: Upload reports on failure
         if: failure()

@@ -7,9 +7,11 @@ import com.android.build.api.instrumentation.InstrumentationParameters
 import cc.anilife.buildlogic.Api22JacksonVisitor
 import org.objectweb.asm.ClassVisitor
 import java.util.Properties
+import java.io.File
 import org.cyclonedx.gradle.CyclonedxDirectTask
 import org.cyclonedx.model.Component
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     alias(libs.plugins.cyclonedx)
@@ -36,6 +38,33 @@ val diagnosticBuildSha = providers.environmentVariable("GITHUB_SHA").orNull
     }.getOrDefault("unknown").ifBlank { "unknown" }
 val appVersionCode = 6
 val appVersionName = "0.1.3"
+
+val quickJsSources = layout.projectDirectory.dir("src/main/cpp/quickjs")
+val quickJsHost = layout.buildDirectory.dir("quickjs-host-v1")
+val quickJsHostCompiler = if (System.getProperty("os.name").startsWith("Windows")) "zig;cc" else "gcc"
+val quickJsHostLibrary = when {
+    System.getProperty("os.name").startsWith("Windows") -> "anilife_quickjs.dll"
+    System.getProperty("os.name").startsWith("Mac") -> "libanilife_quickjs.dylib"
+    else -> "libanilife_quickjs.so"
+}
+val configureQuickJsHost by tasks.registering(Exec::class) {
+    inputs.files(quickJsSources.file("CMakeLists.txt"), quickJsSources.file("upstream/VERSION"))
+    inputs.property("jdk", System.getProperty("java.home"))
+    inputs.property("compiler", quickJsHostCompiler)
+    outputs.file(quickJsHost.map { it.file("CMakeCache.txt") })
+    commandLine("cmake", "-S", quickJsSources.asFile, "-B", quickJsHost.get().asFile, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=$quickJsHostCompiler", "-DJAVA_HOME=${System.getProperty("java.home")}")
+}
+val buildQuickJsHost by tasks.registering(Exec::class) {
+    dependsOn(configureQuickJsHost)
+    inputs.dir(quickJsSources)
+    outputs.file(quickJsHost.map { it.file(quickJsHostLibrary) })
+    commandLine("cmake", "--build", quickJsHost.get().asFile, "--parallel", "2")
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(buildQuickJsHost)
+    systemProperty("java.library.path", quickJsHost.get().asFile.absolutePath + File.pathSeparator + System.getProperty("java.library.path"))
+}
 
 tasks.named<CyclonedxDirectTask>("cyclonedxDirectBom") {
     componentName = "Anilife"
@@ -80,6 +109,13 @@ android {
     namespace = "com.anilili"
     compileSdk = 36
     buildToolsVersion = "35.0.1"
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/quickjs/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.anilifecommunity.anilife"
@@ -217,7 +253,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a")
+            // AGP intersects native compilation with this list, including universal APKs.
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
             isUniversalApk = true
         }
     }
@@ -250,6 +287,9 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+        variant.outputs.filter { output -> output.filters.any {
+            it.filterType == FilterConfiguration.FilterType.ABI && it.identifier in setOf("x86", "x86_64")
+        } }.forEach { it.enabled.set(false) }
         variant.instrumentation.transformClassesWith(Api22JacksonVisitorFactory::class.java, InstrumentationScope.ALL) {}
     }
 }

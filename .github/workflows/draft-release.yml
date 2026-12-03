@@ -114,7 +114,9 @@ jobs:
         run: ./gradlew :app:assembleMobileRelease :app:assembleTvRelease --max-workers=2 --no-configuration-cache --console=plain
 
       - name: Generate CycloneDX SBOM
-        run: ./gradlew :app:cyclonedxDirectBom --max-workers=2 --no-configuration-cache --console=plain
+        run: |
+          ./gradlew :app:cyclonedxDirectBom --max-workers=2 --no-configuration-cache --console=plain
+          python3 scripts/native_sbom.py app/build/reports/cyclonedx-direct/bom.json
 
       - name: Verify and stage release assets
         shell: bash
