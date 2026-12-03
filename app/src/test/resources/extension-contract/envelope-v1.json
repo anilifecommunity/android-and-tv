@@ -1,0 +1,95 @@
+{
+  "format": "anilife.extension-envelope-vectors.v1",
+  "purpose": "Public signature vectors only; not a source feed or production trust authority. No private key retained.",
+  "trustedKeys": {
+    "fixture-v1": "29fec251e6cd6873c73fa1dfe51fd74f2867d24bb04180f23b49de936590e9f2"
+  },
+  "vectors": [
+    {
+      "id": "compact",
+      "valid": true,
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-v1",
+        "payload": "eyJmaXh0dXJlIjoic2lnbmF0dXJlLW9ubHkiLCJuYW1lIjoi5pel5pys6KqeIiwicGFja2FnZXMiOltdfQ",
+        "signature": "b7409107d05faea7f20660d3aa6ca2f951ef9f4bc1f8298f2283cca2c42e3dfd93b1d543bae0abe8df05663355508829271f56745363b7a06e157c442d229ca6"
+      },
+      "payloadUtf8": "{\"fixture\":\"signature-only\",\"name\":\"日本語\",\"packages\":[]}",
+      "payloadSha256": "2eaa2170a9f259b4b19d9d701a6aac41e58af9a9511a0547aa62e28db314008a",
+      "messageSha256": "2602a23cb9aefb4066c47b5c8781dd8898a1eb07e7855efb38a43bdd3175d709"
+    },
+    {
+      "id": "whitespace",
+      "valid": true,
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-v1",
+        "payload": "IHsgImZpeHR1cmUiIDogInNpZ25hdHVyZS1vbmx5IiwgInBhY2thZ2VzIiA6IFtdIH0K",
+        "signature": "6f66af5a041ca9ce1ee52cc8f0d0da771c83109c140d91cc4cca0f12a2bb74fb6e9279e1a55b2ba49d37ee6f2a7cf3fcc425144368b8eada35c86719b28e8215"
+      },
+      "payloadUtf8": " { \"fixture\" : \"signature-only\", \"packages\" : [] }\n",
+      "payloadSha256": "d936b520bf7e41755b64ca74e68e4b6bbcdda25eefc1a41024b7e93ad06d37fa",
+      "messageSha256": "58562399e3536f9abc5c340d4177bed8f13273b3b48e605806f8c5f182f28dac"
+    },
+    {
+      "id": "payload-tamper",
+      "valid": false,
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-v1",
+        "payload": "eyJmaXh0dXJlIjoic2lnbmF0dXJlLW9ubHkiLCJuYW1lIjoi5pel5pys6KqeIiwicGFja2FnZXMiOltdfSA",
+        "signature": "b7409107d05faea7f20660d3aa6ca2f951ef9f4bc1f8298f2283cca2c42e3dfd93b1d543bae0abe8df05663355508829271f56745363b7a06e157c442d229ca6"
+      }
+    },
+    {
+      "id": "unknown-key",
+      "valid": false,
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-untrusted",
+        "payload": "eyJmaXh0dXJlIjoic2lnbmF0dXJlLW9ubHkiLCJuYW1lIjoi5pel5pys6KqeIiwicGFja2FnZXMiOltdfQ",
+        "signature": "b7409107d05faea7f20660d3aa6ca2f951ef9f4bc1f8298f2283cca2c42e3dfd93b1d543bae0abe8df05663355508829271f56745363b7a06e157c442d229ca6"
+      }
+    },
+    {
+      "id": "different-signer-same-id",
+      "valid": false,
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-v1",
+        "payload": "eyJmaXh0dXJlIjoic2lnbmF0dXJlLW9ubHkiLCJuYW1lIjoi5pel5pys6KqeIiwicGFja2FnZXMiOltdfQ",
+        "signature": "996f9bfab56084c0d1f97c884fde83d29089b072893bc91172e067b28b8e9c022fd67c4bb7248d341e5ead9cd146a078ecf45ed64585e8f0c1e5c772dcaff4c5"
+      }
+    },
+    {
+      "id": "wrong-domain",
+      "valid": false,
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-v1",
+        "payload": "eyJmaXh0dXJlIjoic2lnbmF0dXJlLW9ubHkiLCJuYW1lIjoi5pel5pys6KqeIiwicGFja2FnZXMiOltdfQ",
+        "signature": "f077808d2d639ab801599753a3b4359d36307f3c5714644c08bb9933131edbf59532a04e6c09bb240f9f59f94e64ee3a38fdcf273e70238e0b556cc002ede8b3"
+      }
+    },
+    {
+      "id": "padded-base64",
+      "valid": false,
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-v1",
+        "payload": "eyJmaXh0dXJlIjoic2lnbmF0dXJlLW9ubHkiLCJuYW1lIjoi5pel5pys6KqeIiwicGFja2FnZXMiOltdfQ=",
+        "signature": "b7409107d05faea7f20660d3aa6ca2f951ef9f4bc1f8298f2283cca2c42e3dfd93b1d543bae0abe8df05663355508829271f56745363b7a06e157c442d229ca6"
+      }
+    },
+    {
+      "id": "noncanonical-pad-bits",
+      "valid": false,
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-v1",
+        "payload": "e31",
+        "signature": "1e4bbf7805dd9c314373eb21b127e023d6f30f06855dc0c5c2fedafc50254b63d545f4438eb383e9c8c33036621aa19c03fa3cdef47a99a89d10a3cdd758149b"
+      }
+    }
+  ]
+}
