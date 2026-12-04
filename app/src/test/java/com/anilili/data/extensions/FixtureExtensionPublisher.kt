@@ -22,8 +22,8 @@ internal class FixtureExtensionPublisher(
     private var sequence = 0L
     val artifacts = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
 
-    fun publish(version: Int, paddingBytes: Int = 0, revoked: List<String> = emptyList(), includeSource: Boolean = true): ByteArray {
-        val code = ("function getInfo(){return {version:'$version.0.0'}};" + "/*" + "x".repeat(paddingBytes) + "*/").toByteArray()
+    fun publish(version: Int, paddingBytes: Int = 0, revoked: List<String> = emptyList(), includeSource: Boolean = true, codeOverride: String? = null): ByteArray {
+        val code = ((codeOverride ?: "function getInfo(){return {version:'$version.0.0'}};") + "/*" + "x".repeat(paddingBytes) + "*/").toByteArray()
         val licence = "Public synthetic test licence bytes".toByteArray()
         val provenance = "{\"testOnly\":true}".toByteArray()
         fun artifact(directory: String, suffix: String, bytes: ByteArray): JsonObject {

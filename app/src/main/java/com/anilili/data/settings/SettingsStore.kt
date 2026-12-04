@@ -1,6 +1,13 @@
 package com.anilili.data.settings
 
 import com.anilili.data.remote.AppDns
+import com.anilili.data.auth.SecureTokenStore
+import com.anilili.data.extensions.EXTENSION_HASH
+import com.anilili.data.extensions.EXTENSION_ID
+import com.anilili.data.extensions.extensionCanonical
+import com.anilili.data.extensions.extensionJson
+import com.anilili.data.extensions.extensionSha256
+import com.anilili.data.extensions.normalizeExtensionRepositoryUrl
 import com.anilili.data.remote.DohProvider
 import com.anilili.data.remote.normalizeSubtitleLanguages
 import android.content.Context
@@ -34,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.anilili.diagnostics.DiagnosticsLog
@@ -41,6 +49,7 @@ import okio.buffer
 import okio.source
 import okio.sink
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -1269,6 +1278,11 @@ object SettingsStore {
     private val _disabledProviders = MutableStateFlow<Set<String>>(emptySet())
     val disabledProviders = _disabledProviders.asStateFlow()
 
+    private val _extensionSourceChoices = MutableStateFlow<ExtensionSourceChoices?>(null)
+    internal val extensionSourceChoices = _extensionSourceChoices.asStateFlow()
+    private val _extensionConfigurationRevision = MutableStateFlow(0L)
+    internal val extensionConfigurationRevision = _extensionConfigurationRevision.asStateFlow()
+
     /**
      * MyAnimeList tags the viewer does not want shown as custom lists.
      *
@@ -2006,6 +2020,60 @@ object SettingsStore {
         loaded.first { it }
     }
 
+    internal suspend fun isExtensionSourceEnabled(ownerKey: String): Boolean {
+        require(EXTENSION_HASH.matches(ownerKey))
+        awaitLoaded()
+        val prefs = store.data.first()
+        val choices = decodeExtensionSourceChoices(prefs[EXTENSION_DISABLED_SOURCES], prefs[EXTENSION_SOURCE_PRIORITY])
+        return choices != null && ownerKey !in choices.disabled
+    }
+
+    internal suspend fun setExtensionSourceEnabled(ownerKey: String, enabled: Boolean) {
+        require(EXTENSION_HASH.matches(ownerKey))
+        awaitLoaded()
+        store.edit {
+            val before = requireNotNull(decodeExtensionSourceChoices(it[EXTENSION_DISABLED_SOURCES], it[EXTENSION_SOURCE_PRIORITY])) {
+                "Source choices require recovery before editing"
+            }
+            val next = if (enabled) before.disabled - ownerKey else before.disabled + ownerKey
+            require(next.size <= 4096)
+            it[EXTENSION_DISABLED_SOURCES] = next.sorted().joinToString(",")
+        }
+    }
+
+    internal suspend fun setExtensionSourcePriority(ownerKeys: List<String>) {
+        require(ownerKeys.size <= 128 && ownerKeys.all(EXTENSION_HASH::matches) && ownerKeys.distinct().size == ownerKeys.size)
+        awaitLoaded()
+        store.edit { it[EXTENSION_SOURCE_PRIORITY] = ownerKeys.joinToString(",") }
+    }
+
+    private fun applyExtensionSourceChoices(prefs: Preferences) {
+        _extensionSourceChoices.value = decodeExtensionSourceChoices(prefs[EXTENSION_DISABLED_SOURCES], prefs[EXTENSION_SOURCE_PRIORITY])
+    }
+
+    /** The encrypted profile auth file follows Profiles' existing swap/restart boundary. */
+    internal suspend fun extensionSourceConfiguration(baseUrl: String, identity: String): JsonObject = withContext(Dispatchers.IO) {
+        val slot = extensionConfigurationSlot(baseUrl, identity)
+        val text = SecureTokenStore(requireNotNull(appContext), slot).load() ?: return@withContext JsonObject(emptyMap())
+        extensionJson(text.toByteArray(Charsets.UTF_8), 32768)
+    }
+
+    internal suspend fun setExtensionSourceConfiguration(baseUrl: String, identity: String, settings: JsonObject) = withContext(Dispatchers.IO) {
+        val slot = extensionConfigurationSlot(baseUrl, identity)
+        val bytes = extensionCanonical(settings)
+        extensionJson(bytes, 32768)
+        SecureTokenStore(requireNotNull(appContext), slot).save(bytes.toString(Charsets.UTF_8))
+        _extensionConfigurationRevision.update { it + 1 }
+    }
+
+    internal fun extensionConfigurationSlot(baseUrl: String, identity: String): String {
+        require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl
+            && identity.startsWith("quickjs:") && EXTENSION_ID.matches(identity.removePrefix("quickjs:")))
+        // A reviewed logical alias never transfers credentials to another repository/source identity.
+        val binding = extensionCanonical(JsonArray(listOf(baseUrl, identity).map(::JsonPrimitive)))
+        return "extension_source_config_v1_${extensionSha256(binding)}"
+    }
+
     /**
      * Every backed-up preference this device has actually set, as plain JSON.
      *
@@ -2221,6 +2289,7 @@ object SettingsStore {
                 ?: listOfNotNull(prefs[PREFERRED_PROVIDER]?.takeIf(String::isNotBlank)),
         )
         applyDisabledProviders(prefs[DISABLED_PROVIDERS]?.split(",").orEmpty())
+        applyExtensionSourceChoices(prefs)
         // Commas cannot occur inside a MAL tag — MAL itself stores them comma-separated.
         _hiddenMalTags.value = prefs[HIDDEN_MAL_TAGS]?.split(",")
             ?.map(String::trim)?.filterTo(sortedSetOf()) { it.isNotEmpty() }
@@ -2392,6 +2461,8 @@ object SettingsStore {
     private val PREFERRED_PROVIDER = stringPreferencesKey("preferred_provider")
     private val SERVER_PRIORITY = stringPreferencesKey("server_priority")
     private val DISABLED_PROVIDERS = stringPreferencesKey("disabled_providers")
+    private val EXTENSION_DISABLED_SOURCES = stringPreferencesKey("extension_disabled_sources_v1")
+    private val EXTENSION_SOURCE_PRIORITY = stringPreferencesKey("extension_source_priority_v1")
     private val HIDDEN_MAL_TAGS = stringPreferencesKey("hidden_mal_tags")
     private val PREFERRED_SOURCE_LANGUAGES = stringPreferencesKey("preferred_source_languages")
     private val HIDDEN_POSTER_ELEMENTS = stringPreferencesKey("hidden_poster_elements")
@@ -2552,6 +2623,8 @@ object SettingsStore {
         RELATED_LAYOUT,
         SERVER_PRIORITY,
         DISABLED_PROVIDERS,
+        EXTENSION_DISABLED_SOURCES,
+        EXTENSION_SOURCE_PRIORITY,
         PREFERRED_SOURCE_LANGUAGES,
         // A decision about how the viewer wants a card to read, not an observation about this
         // device, so it travels with the rest of them.
