@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -189,6 +190,7 @@ fun HomeScreen(
     onScheduleClick: () -> Unit,
     onGenreClick: (String?) -> Unit,
     onNotificationsClick: () -> Unit,
+    onDownloadsClick: () -> Unit,
     tvPrimaryFocusTarget: TvFocusTarget? = null,
     /** Raised by a hold on the television's Home tab; a phone refreshes by pulling instead. */
     tvRefreshRequest: TvRefreshRequest? = null,
@@ -316,6 +318,7 @@ fun HomeScreen(
                     showWordmark = !device.useNavigationRail,
                     overHero = chromeOverHero,
                     onNotificationsClick = onNotificationsClick,
+                    onDownloadsClick = onDownloadsClick,
                     onSearchClick = onSearchClick,
                     onScheduleClick = onScheduleClick,
                     onGenreClick = onGenreClick,
@@ -406,6 +409,7 @@ private fun HomeTopChrome(
     showWordmark: Boolean,
     overHero: Boolean,
     onNotificationsClick: () -> Unit,
+    onDownloadsClick: () -> Unit,
     onSearchClick: () -> Unit,
     onScheduleClick: () -> Unit,
     onGenreClick: (String?) -> Unit,
@@ -419,6 +423,12 @@ private fun HomeTopChrome(
                 }
             },
             actions = {
+                val downloadsFocus = rememberFocusFill()
+                IconButton(onClick = onDownloadsClick,
+                    colors = downloadsFocus.iconButtonColors(IconButtonDefaults.iconButtonColors()),
+                    modifier = Modifier.focusFill(downloadsFocus, CircleShape)) {
+                    Icon(Icons.Default.Download, contentDescription = "Downloads")
+                }
                 val unread by com.anilili.data.reminder.NotificationCenter.unread.collectAsState()
                 val controlFocus1 = rememberFocusFill()
                 IconButton(
@@ -441,10 +451,12 @@ private fun HomeTopChrome(
                         )
                     }
                 }
-                // Schedule, where search used to be. Search left the navigation capsule for a disc
-                // of its own beside it, and this is the space that freed up — Schedule is a view of
-                // what is airing, which is Home's subject, so it reads better hanging off Home than
-                // as a fifth destination in the bar.
+                val searchFocus = rememberFocusFill()
+                IconButton(onClick = onSearchClick,
+                    colors = searchFocus.iconButtonColors(IconButtonDefaults.iconButtonColors()),
+                    modifier = Modifier.focusFill(searchFocus, CircleShape)) {
+                    Icon(Icons.Default.Search, contentDescription = "Search")
+                }
                 val controlFocus2 = rememberFocusFill()
                 IconButton(
                     colors = controlFocus2.iconButtonColors(IconButtonDefaults.iconButtonColors()),

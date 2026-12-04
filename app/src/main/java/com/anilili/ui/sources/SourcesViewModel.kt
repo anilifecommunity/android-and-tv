@@ -1,0 +1,156 @@
+package com.anilili.ui.sources
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.anilili.BuildConfig
+import com.anilili.data.AppGraph
+import com.anilili.data.extensions.*
+import com.anilili.data.settings.SettingsStore
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+
+internal data class SourcesState(
+    val items: List<SourceInventoryItem> = emptyList(),
+    val repositories: List<ExtensionRepositoryRecord> = emptyList(),
+    val loading: Boolean = true,
+    val message: String? = null,
+)
+
+internal class SourcesViewModel(
+    private val registry: ExtensionRepositoryRegistry = AppGraph.sourceRegistry,
+    private val installer: SourcePackageInstaller = AppGraph.sourceInstaller,
+) : ViewModel() {
+    private val _state = MutableStateFlow(SourcesState())
+    val state = _state.asStateFlow()
+    val installing = installer.active
+    private val _busy = MutableStateFlow<Set<String>>(emptySet())
+    val busy = combine(_busy, installer.active) { actions, installs -> actions + installs }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+    private val verified = mutableMapOf<String, CachedExtensionRepository>()
+    private var test: Job? = null
+
+    init {
+        viewModelScope.launch {
+            SettingsStore.awaitLoaded()
+            combine(registry.changes, SettingsStore.hideAdultContent) { _, _ -> Unit }.collectLatest {
+                withContext(Dispatchers.IO) {
+                    try {
+                        val repositories = registry.repositories()
+                        val installed = registry.installedSources()
+                        val aliases = registry.reviewedSourceAliases()
+                        verified.keys.retainAll(repositories.map { it.trust.baseUrl }.toSet())
+                        var failed = false
+                        for (repository in repositories) {
+                            val base = repository.trust.baseUrl
+                            if (verified[base]?.repository != repository) {
+                                verified.remove(base)
+                                try { registry.cached(base)?.let { verified[base] = it } }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { failed = true }
+                            }
+                        }
+                        ensureActive()
+                        val now = System.currentTimeMillis() / 1000
+                        val feeds = verified.values.map { it.copy(stale = it.feed.expiresAt <= now || it.feed.state.issuedAt > now + 300) }
+                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value)
+                        _state.update { it.copy(items = items, repositories = repositories, loading = false,
+                            message = if (failed) "Some repository metadata could not be verified. Refresh its repository to recover." else it.message) }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) {
+                        _state.update { it.copy(loading = false, message = "Source inventory could not be read. Your installed packages and library are preserved.") }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun action(key: String, failure: String, operation: suspend () -> Unit) {
+        if (key in _busy.value) return
+        _busy.update { it + key }
+        viewModelScope.launch {
+            try { operation() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _state.update { it.copy(message = failure) } }
+            finally { _busy.update { it - key } }
+        }
+    }
+
+    fun clearMessage() { _state.update { it.copy(message = null) } }
+
+    fun add(trust: ExtensionRepositoryTrust) = action(trust.baseUrl, "Repository could not be added or verified. Check its URL, publisher ID and signing key; existing trust is never reset.") {
+        registry.add(trust)
+        registry.refresh(trust.baseUrl)
+    }
+
+    fun refresh(repository: ExtensionRepositoryRecord) = action(repository.trust.baseUrl, "Refresh failed. The last verified inventory and installed packages remain available.") {
+        registry.refresh(repository.trust.baseUrl)
+    }
+
+    fun remove(repository: ExtensionRepositoryRecord) = action(repository.trust.baseUrl, "Repository could not be removed. Refresh the inventory and try again.") {
+        registry.remove(repository.trust.baseUrl)
+    }
+
+    fun install(offer: SourceOffer) = action(extensionSourceOfferKey(offer.repository.trust.baseUrl, offer.source.identity),
+        "Installation failed or its offer changed. The previous package and your source choices are preserved. Refresh and try again.") {
+        installer.install(offer.repository.trust.baseUrl, offer.source.identity, offer.source.entrySha256)
+    }
+
+    fun cancelInstall(owner: String) { viewModelScope.launch { installer.cancel(owner) } }
+
+    fun approveAlias(primary: SourceInventoryItem, alternate: SourceInventoryItem) = action(primary.key,
+        "Source equivalence could not be approved. Offers, installation or publisher approval changed, or these variants must remain separate.") {
+        installer.cancel(primary.key); installer.cancel(alternate.key)
+        fun selected(item: SourceInventoryItem): SourceOffer = requireNotNull(item.offers.firstOrNull { offer ->
+            item.installation == null || item.installation.baseUrl == offer.repository.trust.baseUrl && item.installation.identity == offer.source.identity
+        })
+        suspend fun reviewed(item: SourceInventoryItem): ExtensionSourceReview {
+            val offer = selected(item)
+            val review = registry.reviewSource(offer.repository.trust.baseUrl, offer.source.identity)
+            check(review.repository.trust == offer.repository.trust && review.repository.lifecycle == offer.repository.lifecycle
+                && review.source.entrySha256 == offer.source.entrySha256 && review.ownerKey == item.key
+                && review.installation?.lifecycle == item.installation?.lifecycle) { "Source review changed" }
+            return review
+        }
+        val keep = reviewed(primary)
+        val duplicate = reviewed(alternate)
+        registry.approveSourceAlias(keep, duplicate, BuildConfig.VERSION_CODE.toLong(), android.os.Build.VERSION.SDK_INT,
+            android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty(), alternate.installation?.lifecycle)
+    }
+
+    fun uninstall(source: InstalledExtensionSource) = action(source.ownerKey, "The installation changed before removal. Refresh and try again.") {
+        registry.uninstallSource(source.ownerKey, source.lifecycle)
+    }
+
+    fun rollback(source: InstalledExtensionSource) = action(source.ownerKey, "The previous version is unavailable, revoked or incompatible. Your current package was preserved.") {
+        registry.rollbackSource(source.ownerKey, source.lifecycle, BuildConfig.VERSION_CODE.toLong(), android.os.Build.VERSION.SDK_INT,
+            android.os.Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
+    }
+
+    fun enabled(item: SourceInventoryItem, enabled: Boolean) = action(item.key, "Source choices could not be saved. Your stored choices were preserved.") {
+        item.builtIn?.let { source ->
+            val before = SettingsStore.disabledProviders.value
+            SettingsStore.setDisabledProviders(if (enabled) before - source else before + source)
+        } ?: SettingsStore.setExtensionSourceEnabled(item.key, enabled)
+    }
+
+    fun prefer(item: SourceInventoryItem) = action(item.key, "Source priority could not be saved.") {
+        if (item.builtIn != null) SettingsStore.setPreferredProvider(item.builtIn)
+        else SettingsStore.setExtensionSourcePriority((listOf(item.key) + SettingsStore.extensionSourceChoices.value?.priority.orEmpty())
+            .distinct().take(128))
+    }
+
+    fun checkRuntime(item: SourceInventoryItem) {
+        stopTests()
+        test = viewModelScope.launch {
+            try {
+                AppGraph.sourceSessions.call(item.key, "sources-runtime-check", SourceMethod.INFO, timeoutMillis = 5000)
+                _state.update { it.copy(message = "Source runtime loaded successfully. Catalogue and playback availability are checked when you use the source.") }
+            } catch (_: TimeoutCancellationException) {
+                _state.update { it.copy(message = "Runtime check timed out. The source was retired and your saved media is unchanged.") }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _state.update { it.copy(message = "Runtime check failed or is unsupported. Your package and saved media are unchanged.") } }
+        }
+    }
+
+    fun stopTests() { test?.cancel(); test = null }
+}

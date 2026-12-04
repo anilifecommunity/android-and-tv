@@ -11,10 +11,11 @@ object Routes {
     const val SCHEDULE = "schedule"
     const val MORE = "more"
     const val DOWNLOADS = "downloads"
+    const val SOURCES = "sources"
     const val SETTINGS = "settings"
 
     /** Top-level destinations that show the bottom navigation bar. */
-    val tabRoutes = setOf(HOME, SEARCH, SCHEDULE, MORE, DOWNLOADS, SETTINGS)
+    val tabRoutes = setOf(HOME, SEARCH, SCHEDULE, MORE, DOWNLOADS, SOURCES, SETTINGS)
 
     const val NOTIFICATIONS = "notifications"
     const val DOWNLOAD = "download/{downloadId}"
