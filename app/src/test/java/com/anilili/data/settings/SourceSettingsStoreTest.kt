@@ -18,6 +18,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourceSettingsStoreTest {
+    @Test fun concurrentEditorsAndStaleProfilesCannotOverwriteEncryptedConfiguration() = runBlocking<Unit> {
+        SettingsStore.init(RuntimeEnvironment.getApplication())
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        val origin = "https://editing-fixture.example/extensions/"
+        val identity = "quickjs:fixture-source"
+        val before = JsonObject(emptyMap())
+        val first = buildJsonObject { put("token", "private-first") }
+        val second = buildJsonObject { put("token", "private-second") }
+        SettingsStore.setExtensionSourceConfiguration(origin, identity, before)
+        val results = listOf(first, second).map { next -> async(Dispatchers.Default) {
+            try { SettingsStore.setExtensionSourceConfiguration(origin, identity, next, before, "default"); true }
+            catch (_: IllegalStateException) { false }
+        } }.awaitAll()
+        assertEquals(1, results.count { it })
+        val accepted = if (results[0]) first else second
+        assertEquals(accepted, SettingsStore.extensionSourceConfiguration(origin, identity))
+        try {
+            SettingsStore.setExtensionSourceConfiguration(origin, identity, before, accepted, "another-profile")
+            fail("Stale profile settings accepted")
+        } catch (_: IllegalStateException) { }
+        assertEquals(accepted, SettingsStore.extensionSourceConfiguration(origin, identity))
+    }
+
     @Test fun persistsChoicesAndProtectsSecrets() = runBlocking<Unit> {
         // shortcut: pre-26 DataStore needs POSIX rename replacement; Linux CI covers it until Windows supports it.
         assumeFalse("Windows renameTo cannot replace the existing pre-26 DataStore file",

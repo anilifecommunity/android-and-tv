@@ -114,7 +114,7 @@ class ProviderRaceTest {
         assertFalse("an exclusive resolver shared the engine", overlapped)
     }
 
-    @Test
+    @Test(timeout = 10_000)
     fun `nothing playable leaves every refusal on record`() = runBlocking {
         val outcomes = mutableListOf<String>()
         val result = race(listOf(candidate("a"), candidate("b")), outcomes) {
@@ -123,6 +123,22 @@ class ProviderRaceTest {
         assertNull(result.resolved)
         assertEquals(setOf("a", "b"), result.unavailableProviders)
         assertEquals(setOf("a:EMPTY", "b:EMPTY"), outcomes.toSet())
+    }
+
+    @Test(timeout = 15_000)
+    fun `outcomes arriving at the hedge boundary are never consumed and lost`() = runBlocking {
+        repeat(64) {
+            val outcomes = mutableListOf<String>()
+            val result = kotlinx.coroutines.withTimeout(2_000) {
+                race(listOf(candidate("a"), candidate("b"), candidate("c")), outcomes, hedgeDelayMs = 1) {
+                    delay(1)
+                    SourcesResult(emptyList(), emptyList(), null, null)
+                }
+            }
+            assertNull(result.resolved)
+            assertEquals(setOf("a", "b", "c"), result.unavailableProviders)
+            assertEquals(setOf("a:EMPTY", "b:EMPTY", "c:EMPTY"), outcomes.toSet())
+        }
     }
 
     @Test
