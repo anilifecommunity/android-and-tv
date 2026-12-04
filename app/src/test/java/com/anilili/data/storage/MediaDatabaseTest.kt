@@ -261,7 +261,8 @@ class MediaDatabaseTest {
 
     @Test fun `opening a future schema cannot downgrade or erase existing data`() = runBlocking<Unit> {
         database.transaction("local-one") { put(item()) }
-        database.writableDatabase.version = 3
+        val futureVersion = database.writableDatabase.version + 1
+        database.writableDatabase.version = futureVersion
         database.close()
         database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
         try {
@@ -269,7 +270,7 @@ class MediaDatabaseTest {
             fail("future database was silently downgraded")
         } catch (_: SQLiteException) { }
         SQLiteDatabase.openDatabase(RuntimeEnvironment.getApplication().getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READONLY).use { sqlite ->
-            assertEquals(3, sqlite.version)
+            assertEquals(futureVersion, sqlite.version)
             sqlite.rawQuery("SELECT payload FROM library_items", null).use {
                 assertTrue(it.moveToFirst())
                 assertEquals(item().value, storageJson.parseToJsonElement(it.getString(0)).jsonObject)
