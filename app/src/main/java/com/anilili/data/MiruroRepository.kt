@@ -80,6 +80,7 @@ import com.anilili.errors.raise
 import com.anilili.errors.report
 import com.anilili.ui.rethrowIfCancellation
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -629,6 +630,7 @@ internal suspend fun resolveProviderCandidates(
  * Resolvers that need a browser ([isExclusive]) share one engine, so one is never started beside
  * another attempt: it waits until it can run alone, and nothing is hedged beside it.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 internal suspend fun resolveProviderCandidatesHedged(
     candidates: List<ProviderSourceCandidate>,
     excludedProviders: Set<String>,
@@ -706,7 +708,11 @@ internal suspend fun resolveProviderCandidatesHedged(
                 val canHedge = running.size < maxInFlight && nextIndex < eligible.size &&
                     attempts < maxAttempts && !exclusiveRunning()
                 val done = if (canHedge) {
-                    withTimeoutOrNull(hedgeDelayMs) { finished.receive() }
+                    // Select atomically: a timed receive can consume an outcome then lose it at timeout.
+                    kotlinx.coroutines.selects.select<Finished?> {
+                        finished.onReceive { it }
+                        onTimeout(hedgeDelayMs) { null }
+                    }
                 } else {
                     finished.receive()
                 }

@@ -17,8 +17,6 @@ import com.anilili.data.extensions.*
 import com.anilili.data.settings.SettingsStore
 import com.anilili.ui.components.PageSearch
 import com.anilili.ui.dialogs.*
-import com.anilili.ui.adaptive.LocalAppDeviceProfile
-import com.anilili.ui.adaptive.TvNativeTextField
 import com.anilili.ui.adaptive.focusHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,7 +38,10 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var install by remember { mutableStateOf<SourceOffer?>(null) }
     var removing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
+    var configuring by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var removingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
+    var renamingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
+    var approvingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
     var comparing by remember { mutableStateOf<SourceInventoryItem?>(null) }
     var equivalent by remember { mutableStateOf<Pair<SourceInventoryItem, SourceInventoryItem>?>(null) }
     val duplicates by produceState<Map<String, List<SourceInventoryItem>>>(emptyMap(), state.items) {
@@ -102,6 +103,7 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
                     if (installed != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             MidnightQuietAction("Check runtime", { vm.checkRuntime(item) }, enabled = enabled && item.key !in busy)
+                            MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
                             if (installed.previousEntrySha256 != null) MidnightQuietAction("Roll back", { vm.rollback(installed) }, enabled = item.key !in busy)
                         }
                     }
@@ -158,12 +160,21 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
                     MidnightQuietAction("Refresh", { vm.refresh(repository) }, enabled = repository.trust.baseUrl !in busy)
                     MidnightQuietAction("Remove", { removingRepository = repository }, enabled = repository.trust.baseUrl !in busy)
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MidnightQuietAction("Rename", { repositories = false; renamingRepository = repository }, enabled = repository.trust.baseUrl !in busy)
+                    MidnightQuietAction("Signing keys", { repositories = false; approvingRepository = repository }, enabled = repository.trust.baseUrl !in busy)
+                }
             }
         }
         MidnightQuietAction("Add repository", { repositories = false; adding = true })
         MidnightFilledAction("Done", { repositories = false })
     }
     if (adding) AddRepositoryDialog({ adding = false }, { trust -> adding = false; vm.add(trust) })
+    configuring?.let { source -> key(source.ownerKey, source.lifecycle) { SourceSettingsDialog(source, { configuring = null }) } }
+    renamingRepository?.let { repository -> RepositoryRenameDialog(repository, { renamingRepository = null },
+        { name -> renamingRepository = null; vm.rename(repository, name) }) }
+    approvingRepository?.let { repository -> RepositoryTrustDialog(repository, { approvingRepository = null },
+        { previous, approved -> approvingRepository = null; vm.approveTrust(previous, approved) }) }
     install?.let { offer -> MidnightConfirmDialog(
         onDismiss = { install = null }, kicker = "Source package", title = "Install ${offer.source.name}?",
         body = "${offer.source.version}\n${offer.repository.trust.baseUrl}\nPublisher approval and all package bytes will be checked again before installation. Source code runs only when requested.",
@@ -210,7 +221,6 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
             })
     }
 }
-
 @Composable
 private fun AddRepositoryDialog(onDismiss: () -> Unit, onAdd: (ExtensionRepositoryTrust) -> Unit) {
     var url by rememberSaveable { mutableStateOf("") }
@@ -222,10 +232,10 @@ private fun AddRepositoryDialog(onDismiss: () -> Unit, onAdd: (ExtensionReposito
         MidnightModalTitle("Sources", "Add signed repository", "Approve a publisher before installing its source packages. Adding a repository does not execute its sources.")
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MidnightQuietAction("Use official Anilife repository", { onAdd(ExtensionRepositoryTrust.Official) })
-            SourceTextEntry("Repository URL", url, { url = it.take(512) })
-            SourceTextEntry("Repository ID", publisher, { publisher = it.take(64) })
-            SourceTextEntry("Signing key ID", keyId, { keyId = it.take(64) })
-            SourceTextEntry("Public signing key (64 hex characters)", key, { key = it.take(64) })
+            SourceManagementField("Repository URL", url, { url = it.take(512) })
+            SourceManagementField("Repository ID", publisher, { publisher = it.take(64) })
+            SourceManagementField("Signing key ID", keyId, { keyId = it.take(64) })
+            SourceManagementField("Public signing key (64 hex characters)", key, { key = it.take(64) })
             if (invalid) MidnightInlineNotice("Check the HTTPS repository URL, publisher ID and public signing key.", tone = MidnightNoticeTone.ERROR)
         }
         MidnightFilledAction("Approve and add", {
@@ -234,12 +244,4 @@ private fun AddRepositoryDialog(onDismiss: () -> Unit, onAdd: (ExtensionReposito
         })
         MidnightQuietAction("Cancel", onDismiss)
     }
-}
-
-@Composable
-private fun SourceTextEntry(label: String, value: String, onChange: (String) -> Unit) {
-    if (LocalAppDeviceProfile.current.isTv) {
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        TvNativeTextField(value, onChange, hint = label, modifier = Modifier.fillMaxWidth())
-    } else OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
 }

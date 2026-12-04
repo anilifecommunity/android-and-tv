@@ -31,6 +31,15 @@
       "adaptedSha256": "ac85603a44af158de97518bf7d3196f050257efaf2ab464781869120d200e63f"
     }
   ],
+  "settingsPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL3Byb3ZpZGVyX3NldHRpbmdfc2NoZW1hLmRhcnQ=",
+      "upstreamBlob": "1d93bdc9b27042c3f58c079e4cb92b54cfde0bd9",
+      "originalSha256": "a3e1a4908966669d3a3d874b1e381d8ae352ddebe889bec3485087e01d02d5b2",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt",
+      "adaptedSha256": "e958aefb02a6c9d8fb8edb0c20e654eed4d5407333278592de9b073728da8505"
+    }
+  ],
   "adaptations": [
     "Route message channels through bounded native host Promises with fixed failure messages.",
     "Use per-source VM namespaces with prototype-free source/settings maps.",
@@ -38,6 +47,7 @@
     "Keep legacy browser/responseType hints within bounded HTTP text and discard source console messages.",
     "Use standard JVM SHA256/AES-CTR and retained predecessor test vectors with bounded validated inputs.",
     "Extract plain text using the bounded Jsoup parser with one entity decoding pass and optional paragraph boundaries; never render the result as HTML.",
-    "Decode ordered reading page/header references and chapter text off main with bounded URL/header/content validation; preserve literal text and structural legacy HTML extraction, ignore source-local filesystem paths and redact validation failures."
+    "Decode ordered reading page/header references and chapter text off main with bounded URL/header/content validation; preserve literal text and structural legacy HTML extraction, ignore source-local filesystem paths and redact validation failures.",
+    "Retain the four source settings types and coercion/default rules with bounded forms, explicit unsupported-row notices and ambiguity rejection. Native Anilife controls save edits atomically to encrypted origin/profile-bound settings and preserve unknown fields."
   ]
 }
