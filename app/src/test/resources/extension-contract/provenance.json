@@ -41,6 +41,11 @@
         "destination": "official-mangapill.js",
         "sha256": "ac1d9f8ef6b08e0d22b432e91394e73a3abcb03098bcea77c684920ff5428d61",
         "bytes": 7981
+      },
+      {
+        "destination": "official-gutenberg-provenance.json",
+        "sha256": "34dc8093049714ecb3705f77d46a274e87735c04d80cb833a2ee1d00339a8bc9",
+        "bytes": 6928
       }
     ]
   },

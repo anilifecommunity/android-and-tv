@@ -37,7 +37,7 @@ internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 2,
+    context, name, null, 3,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -67,17 +67,27 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         db.execSQL("CREATE TABLE legacy_sections (profile_id TEXT NOT NULL, scope TEXT NOT NULL, section TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(profile_id, scope, section))")
         db.execSQL("CREATE TABLE migration_state (profile_id TEXT NOT NULL, name TEXT NOT NULL, source_sha256 TEXT NOT NULL, completed_at INTEGER NOT NULL, PRIMARY KEY(profile_id, name))")
         createExtensionTables(db)
+        createExtensionInstallationTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == 1 && newVersion == 2) { "Unsupported media database upgrade $oldVersion to $newVersion" }
-        createExtensionTables(db)
+        check(oldVersion in 1..2 && newVersion == 3) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        if (oldVersion < 2) createExtensionTables(db)
+        createExtensionInstallationTables(db)
     }
 
     private fun createExtensionTables(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE extension_repositories (base_url TEXT PRIMARY KEY, trust_json TEXT NOT NULL, manifest_name TEXT NOT NULL, custom_name TEXT, active INTEGER NOT NULL CHECK(active IN (0,1)), lifecycle INTEGER NOT NULL, last_synced_at INTEGER NOT NULL, envelope_sha256 TEXT, state_sha256 TEXT)")
         // Signed envelopes/high-water can exceed CursorWindow's per-row limit on old TVs.
         db.execSQL("CREATE TABLE extension_cache (base_url TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('envelope','state')), part INTEGER NOT NULL CHECK(part >= 0 AND part < 64), bytes BLOB NOT NULL CHECK(length(bytes) BETWEEN 1 AND 65536), PRIMARY KEY(base_url,kind,part), FOREIGN KEY(base_url) REFERENCES extension_repositories(base_url) ON DELETE CASCADE)")
+    }
+
+    private fun createExtensionInstallationTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE extension_source_aliases (offer_key TEXT NOT NULL PRIMARY KEY, owner_key TEXT NOT NULL, review_sha256 TEXT NOT NULL, review_json TEXT NOT NULL CHECK(length(review_json) BETWEEN 1 AND 32768))")
+        db.execSQL("CREATE TABLE extension_installations (owner_key TEXT NOT NULL PRIMARY KEY, base_url TEXT NOT NULL, identity TEXT NOT NULL, name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 128), version TEXT NOT NULL CHECK(length(version) BETWEEN 1 AND 64), version_code INTEGER NOT NULL CHECK(version_code BETWEEN 1 AND 9007199254740991), entry_sha256 TEXT NOT NULL, lifecycle INTEGER NOT NULL CHECK(lifecycle BETWEEN 1 AND 9007199254740991), active INTEGER NOT NULL CHECK(active IN (0,1)), previous_entry_sha256 TEXT, CHECK(active=1 OR previous_entry_sha256 IS NULL), FOREIGN KEY(base_url) REFERENCES extension_repositories(base_url))")
+        db.execSQL("CREATE TABLE extension_artifacts (sha256 TEXT NOT NULL PRIMARY KEY, byte_count INTEGER NOT NULL CHECK(byte_count BETWEEN 1 AND 2097152))")
+        db.execSQL("CREATE TABLE extension_artifact_chunks (sha256 TEXT NOT NULL, part INTEGER NOT NULL CHECK(part>=0 AND part<32), bytes BLOB NOT NULL CHECK(length(bytes) BETWEEN 1 AND 65536), PRIMARY KEY(sha256,part), FOREIGN KEY(sha256) REFERENCES extension_artifacts(sha256) ON DELETE CASCADE)")
+        db.execSQL("CREATE TABLE extension_package_snapshots (owner_key TEXT NOT NULL, entry_sha256 TEXT NOT NULL, envelope_sha256 TEXT NOT NULL, base_url TEXT NOT NULL, identity TEXT NOT NULL, code_sha256 TEXT NOT NULL, licence_sha256 TEXT NOT NULL, provenance_sha256 TEXT NOT NULL, PRIMARY KEY(owner_key,entry_sha256), FOREIGN KEY(owner_key) REFERENCES extension_installations(owner_key) ON DELETE CASCADE, FOREIGN KEY(base_url) REFERENCES extension_repositories(base_url), FOREIGN KEY(envelope_sha256) REFERENCES extension_artifacts(sha256), FOREIGN KEY(code_sha256) REFERENCES extension_artifacts(sha256), FOREIGN KEY(licence_sha256) REFERENCES extension_artifacts(sha256), FOREIGN KEY(provenance_sha256) REFERENCES extension_artifacts(sha256))")
     }
 
     suspend fun <T> transaction(

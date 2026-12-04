@@ -297,6 +297,7 @@ class ExtensionRepositoryRegistryTest {
             put("ref", storageJson.encodeToJsonElement(legacyAndroidAnimeRef(42))); put("title", "Saved title")
         })
         database.transaction("profile-one") { activateBinding(CloudBinding("account-one", "remote-one")); put(item) }
+        dropInstallationTables()
         database.writableDatabase.apply {
             execSQL("DROP TABLE extension_cache"); execSQL("DROP TABLE extension_repositories"); version = 1
         }
@@ -305,6 +306,29 @@ class ExtensionRepositoryRegistryTest {
         database.transaction("profile-one") {
             assertEquals(item, entity(LocalCollection.LIBRARY, item.key)); assertEquals(1, outbox().size)
         }
-        assertEquals(2, database.readableDatabase.version)
+        assertEquals(3, database.readableDatabase.version)
+        assertTrue(registry.installedSources().isEmpty())
+    }
+
+    @Test fun schemaTwoUpgradeKeepsApprovedInventoryAndHighWater() = runBlocking<Unit> {
+        val first = initial()
+        registry.rename(base, "My sources")
+        dropInstallationTables()
+        database.writableDatabase.version = 2
+        database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name); connect()
+        assertEquals(3, database.readableDatabase.version)
+        assertEquals(first.feed.state, registry.cached(base)!!.feed.state)
+        assertEquals("My sources", registry.repositories().single().displayName)
+        assertTrue(registry.installedSources().isEmpty())
+    }
+
+    private fun dropInstallationTables() {
+        database.writableDatabase.apply {
+            execSQL("DROP TABLE extension_package_snapshots")
+            execSQL("DROP TABLE extension_artifact_chunks")
+            execSQL("DROP TABLE extension_artifacts")
+            execSQL("DROP TABLE extension_installations")
+            execSQL("DROP TABLE extension_source_aliases")
+        }
     }
 }
