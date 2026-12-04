@@ -95,6 +95,7 @@ internal fun settingsSearchEntries(isTv: Boolean): List<SettingsSearchEntry> = b
     section(
         "servers", "Servers",
         listOf(
+            "Sources and repositories" to listOf("sources", "extensions", "plugins", "repositories", "install", "manga", "novel"),
             "Enabled servers" to listOf(
                 "server", "source", "provider", "enable", "disable", "off", "on", "hide", "block",
             ),

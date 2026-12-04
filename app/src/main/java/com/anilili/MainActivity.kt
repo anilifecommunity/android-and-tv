@@ -68,6 +68,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -239,6 +240,7 @@ import com.anilili.ui.profile.ProfileScreen
 import com.anilili.ui.schedule.ScheduleScreen
 import com.anilili.ui.search.SearchScreen
 import com.anilili.ui.settings.SettingsScreen
+import com.anilili.ui.sources.SourcesScreen
 import com.anilili.ui.settings.UpdatePromptHost
 import com.anilili.ui.theme.MiruroTheme
 import com.anilili.ui.watch.DownloadedEpisodeScreen
@@ -734,39 +736,27 @@ internal enum class Tab(
     // it is watchlist statuses and progress, not a collection of things owned.
     MORE(Routes.MORE, "My List", "Mi lista", Icons.Default.CollectionsBookmark),
     DOWNLOADS(Routes.DOWNLOADS, "Downloads", "Descargas", Icons.Default.Download),
+    SOURCES(Routes.SOURCES, "Sources", "Fuentes", Icons.Default.Extension),
     SETTINGS(Routes.SETTINGS, "Settings", "Ajustes", Icons.Default.Settings),
     ;
 
     fun label(language: MenuLanguage): String = if (language.usesSpanish()) spanishLabel else englishLabel
 }
 
-/** Search is launched from Home's top action on phones; TV keeps it in the navigation rail. */
-/**
- * The destinations in the capsule, in the order they sit in it.
- *
- * Search sits second, beside Home, which is where the reference this bar is modelled on puts it.
- * It was last for a while for a reason that had since expired: Search used to be a disc of its own
- * off the right-hand end of the bar, and when it joined the capsule it kept the far edge so the
- * thumb would still find it where it had always been. That habit belonged to people who had used
- * the disc, and browsing pairs with searching far more often than it pairs with Settings, which is
- * what Search was sitting next to.
- *
- * Schedule is not here: it belongs to Home, whose top bar is where it sits. Five destinations is
- * what the icon-only bar holds with comfortable touch targets on narrow phones.
- */
-internal val phoneTabs = listOf(Tab.HOME, Tab.SEARCH, Tab.DOWNLOADS, Tab.MORE, Tab.SETTINGS)
-internal val cinemaTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.SCHEDULE, Tab.SETTINGS)
-internal val cinemaPhoneTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.DOWNLOADS, Tab.SETTINGS)
+/** Search, downloads and schedule stay reachable through Home; Sources sits before Profile. */
+internal val phoneTabs = listOf(Tab.HOME, Tab.MORE, Tab.SOURCES, Tab.SETTINGS)
+internal val cinemaTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.SCHEDULE, Tab.SOURCES, Tab.SETTINGS)
+internal val cinemaPhoneTabs = phoneTabs
 
 internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean): String = when {
+    this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
     !cinema -> label(language)
     this == Tab.SEARCH -> if (language.usesSpanish()) "Explorar" else "Browse"
-    this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
     else -> label(language)
 }
 
 private fun Tab.navigationIcon(cinema: Boolean): ImageVector =
-    if (cinema && this == Tab.SETTINGS) Icons.Default.Person else icon
+    if (this == Tab.SETTINGS) Icons.Default.Person else icon
 
 /**
  * Room the floating phone navigation capsule occupies above the system navigation inset — the
@@ -1914,6 +1904,7 @@ private fun AppNavHost(
                         else nav.navigate(Routes.genreSearch(genre)) { launchSingleTop = true }
                     },
                     onNotificationsClick = { nav.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true } },
+                    onDownloadsClick = { nav.navigateTab(Routes.DOWNLOADS) },
                     tvPrimaryFocusTarget = tvHomePrimaryFocusTarget,
                     tvRefreshRequest = tvHomeRefresh,
                 )
@@ -1992,7 +1983,10 @@ private fun AppNavHost(
             }
             composable(Routes.SETTINGS) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route SETTINGS content entered") }
-                TvTopNavigationInset { SettingsScreen() }
+                TvTopNavigationInset { SettingsScreen(onSourcesClick = { nav.navigateTab(Routes.SOURCES) }) }
+            }
+            composable(Routes.SOURCES) {
+                TvTopNavigationInset { SourcesScreen() }
             }
 
             composable(

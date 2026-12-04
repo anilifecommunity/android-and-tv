@@ -8,21 +8,23 @@ import org.junit.Test
 
 class CinemaNavigationTest {
     @Test
-    fun legacyOrderStaysUnchanged() {
+    fun phoneLayoutsPutSourcesBetweenMyListAndProfile() {
         assertEquals(
-            listOf(Routes.HOME, Routes.SEARCH, Routes.DOWNLOADS, Routes.MORE, Routes.SETTINGS),
+            listOf(Routes.HOME, Routes.MORE, Routes.SOURCES, Routes.SETTINGS),
             phoneTabs.map(Tab::route),
         )
+        assertEquals(phoneTabs, cinemaPhoneTabs)
+        assertEquals(listOf("Home", "My List", "Sources", "Profile"), phoneTabs.map { it.navigationLabel(MenuLanguage.ENGLISH, cinema = false) })
     }
 
     @Test
-    fun cinemaUsesFiveClearDestinations() {
+    fun widerNavigationRetainsBrowseScheduleAndSourcesBeforeProfile() {
         assertEquals(
-            listOf(Routes.HOME, Routes.MORE, Routes.SEARCH, Routes.SCHEDULE, Routes.SETTINGS),
+            listOf(Routes.HOME, Routes.MORE, Routes.SEARCH, Routes.SCHEDULE, Routes.SOURCES, Routes.SETTINGS),
             cinemaTabs.map(Tab::route),
         )
         assertEquals(
-            listOf("Home", "My List", "Browse", "Schedule", "Profile"),
+            listOf("Home", "My List", "Browse", "Schedule", "Sources", "Profile"),
             cinemaTabs.map { it.navigationLabel(MenuLanguage.ENGLISH, cinema = true) },
         )
         assertTrue(cinemaTabs.all { it.navigationLabel(MenuLanguage.ENGLISH, cinema = true).isNotBlank() })
