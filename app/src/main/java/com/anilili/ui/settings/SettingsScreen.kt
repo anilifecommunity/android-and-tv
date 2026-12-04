@@ -318,6 +318,7 @@ private enum class SettingsPicker {
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
+    onSourcesClick: () -> Unit,
     modifier: Modifier = Modifier,
     vm: ProfileViewModel = viewModel(),
 ) {
@@ -2453,6 +2454,10 @@ fun SettingsScreen(
             }
 
             settingsSection("servers", openSectionId) {
+                item(key = "Sources and repositories") {
+                    MidnightSettingRow(title = "Sources and repositories", description = "Installed sources, signed repositories and source choices",
+                        value = "Manage", onClick = onSourcesClick)
+                }
                 item(key = "Enabled servers") {
                     MidnightSettingRow(
                         title = "Enabled servers",

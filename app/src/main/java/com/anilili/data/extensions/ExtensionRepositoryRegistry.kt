@@ -45,6 +45,11 @@ internal fun normalizeExtensionRepositoryUrl(input: String): String {
     return base
 }
 
+internal fun extensionSourceOfferKey(base: String, identity: String): String {
+    require(normalizeExtensionRepositoryUrl(base) == base && identity.startsWith("quickjs:") && EXTENSION_ID.matches(identity.removePrefix("quickjs:")))
+    return extensionSha256(JsonArray(listOf(base, identity).map(::JsonPrimitive)).toString().toByteArray(Charsets.UTF_8))
+}
+
 /** One device authority/cache owner; constructors and inventory reads do not load source code. */
 internal class ExtensionRepositoryRegistry(
     private val database: MediaDatabase,
@@ -354,25 +359,37 @@ internal class ExtensionRepositoryRegistry(
                 .also { saveInstallation(it) }
         }
 
-    private fun offerKey(base: String, identity: String): String {
-        require(normalizeExtensionRepositoryUrl(base) == base && identity.startsWith("quickjs:") && EXTENSION_ID.matches(identity.removePrefix("quickjs:")))
-        return extensionSha256(JsonArray(listOf(base, identity).map(::JsonPrimitive)).toString().toByteArray(Charsets.UTF_8))
+    /** Display grouping only; install/execute paths independently resolve and validate current authority. */
+    suspend fun reviewedSourceAliases(): Map<String, String> = database.registryTransaction {
+        query("extension_source_aliases", null, null, null, null, null, null).use { rows ->
+            buildMap {
+                while (rows.moveToNext()) {
+                    require(size < 4096) { "Source alias limit" }
+                    val key = rows.getString(rows.getColumnIndexOrThrow("offer_key"))
+                    put(key, readSourceAlias(rows, key))
+                }
+            }
+        }
+    }
+
+    private fun readSourceAlias(row: android.database.Cursor, key: String): String {
+        val target = row.getString(row.getColumnIndexOrThrow("owner_key"))
+        val raw = row.getString(row.getColumnIndexOrThrow("review_json")).toByteArray(Charsets.UTF_8)
+        require(EXTENSION_HASH.matches(key) && EXTENSION_HASH.matches(target)
+            && extensionSha256(raw) == row.getString(row.getColumnIndexOrThrow("review_sha256"))) { "Damaged source alias approval" }
+        val review = extensionJson(raw, 32768)
+        require(review["format"] == JsonPrimitive("anilife.source-alias.v1") && review["from"] == JsonPrimitive(key)
+            && review["to"] == JsonPrimitive(target)) { "Source alias approval changed" }
+        return target
     }
 
     private fun SQLiteDatabase.sourceOwner(base: String, identity: String): String {
-        var key = offerKey(base, identity)
+        var key = extensionSourceOfferKey(base, identity)
         val visited = mutableSetOf<String>()
         repeat(64) {
             require(visited.add(key)) { "Source alias cycle preserved for recovery" }
             val next = query("extension_source_aliases", null, "offer_key=?", arrayOf(key), null, null, null).use { row ->
-                if (!row.moveToFirst()) null else {
-                    val target = row.getString(row.getColumnIndexOrThrow("owner_key"))
-                    val raw = row.getString(row.getColumnIndexOrThrow("review_json")).toByteArray(Charsets.UTF_8)
-                    require(EXTENSION_HASH.matches(target) && extensionSha256(raw) == row.getString(row.getColumnIndexOrThrow("review_sha256"))) { "Damaged source alias approval" }
-                    val review = extensionJson(raw, 32768)
-                    require(review["format"] == JsonPrimitive("anilife.source-alias.v1") && review["from"] == JsonPrimitive(key) && review["to"] == JsonPrimitive(target)) { "Source alias approval changed" }
-                    target
-                }
+                if (!row.moveToFirst()) null else readSourceAlias(row, key)
             } ?: return key
             key = next
         }
@@ -392,7 +409,7 @@ internal class ExtensionRepositoryRegistry(
         return InstalledExtensionSource(text("owner_key"), text("base_url"), text("identity"), text("name"), text("version"),
             text("version_code").toLong(), text("entry_sha256"), text("lifecycle").toLong(),
             text("active").toInt().also { require(it in 0..1) } == 1, optional("previous_entry_sha256")).also {
-            offerKey(it.baseUrl, it.identity)
+            extensionSourceOfferKey(it.baseUrl, it.identity)
             require(EXTENSION_HASH.matches(it.ownerKey) && EXTENSION_HASH.matches(it.entrySha256)
                 && listOfNotNull(it.previousEntrySha256).all(EXTENSION_HASH::matches)
                 && it.lifecycle in 1..MAX_EXTENSION_INTEGER && it.versionCode in 1..MAX_EXTENSION_INTEGER
