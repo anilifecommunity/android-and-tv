@@ -47,6 +47,8 @@ def check_apk(path: Path, java: str, analyzer: Path) -> int:
     for signature in JNI_METHODS:
         if not re.search(r"(?m)^\.method[^\r\n]*\bnative\s+" + re.escape(signature) + r"\s*$", result.stdout):
             raise ValueError(f"{path.name}: missing native declaration {signature}")
+    if not re.search(r"(?m)^\.method[^\r\n]*\bextractHtml\(\[BZ\)\[B\s*$", result.stdout):
+        raise ValueError(f"{path.name}: missing HTML callback declaration")
     return len(abis)
 
 
@@ -64,7 +66,7 @@ def main() -> None:
     java = str(Path(java_home) / "bin" / ("java.exe" if os.name == "nt" else "java")) if java_home else "java"
     for path in args.apks:
         count = check_apk(path, java, analyzer)
-        print(f"{path.name}: {count} native ABIs aligned; all seven JNI declarations retained")
+        print(f"{path.name}: {count} native ABIs aligned; JNI declarations and HTML callback retained")
 
 
 if __name__ == "__main__":

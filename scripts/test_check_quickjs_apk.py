@@ -16,6 +16,7 @@ class QuickJsApkTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.apk = Path(self.temporary.name) / "test.apk"
         self.text = "\n".join(".method public final native " + signature + "\n.end method" for signature in JNI_METHODS)
+        self.text += "\n.method public final extractHtml([BZ)[B\n.end method"
 
     def archive(self, alignment=16384, machine=183, missing_abi=False, notice=True):
         library = bytearray(elf64(alignment))
@@ -36,6 +37,9 @@ class QuickJsApkTest(unittest.TestCase):
         self.assertNotIn("shell", run.call_args.kwargs)
         run.return_value = subprocess.CompletedProcess([], 0, self.text.replace("native respond", "respond"), "")
         with self.assertRaisesRegex(ValueError, "missing native declaration"):
+            check_apk(self.apk, "java", Path("analyzer.jar"))
+        run.return_value = subprocess.CompletedProcess([], 0, self.text.replace("extractHtml([BZ)[B", "other([BZ)[B"), "")
+        with self.assertRaisesRegex(ValueError, "missing HTML callback"):
             check_apk(self.apk, "java", Path("analyzer.jar"))
         run.return_value = subprocess.CompletedProcess([], 1, "Lcom/anilili/data/extensions/QuickJsNative;", "missing definition")
         with self.assertRaisesRegex(ValueError, "could not resolve"):

@@ -88,6 +88,24 @@ class QuickJsSourceSessionTest {
         } finally { runtime.close() }
     }
 
+    @Test fun hostRepliesAtThePumpBoundaryAreNeverConsumedByATimeout() = runBlocking {
+        val runtime = session("""
+            async function search() {
+                var total = 0;
+                for (var index = 0; index < 48; index++) {
+                    var reply = await __anilifeHost('crypto', {op:'test', index:index});
+                    total += reply;
+                }
+                return total;
+            }
+        """.trimIndent()) { _, args ->
+            delay(5)
+            args.jsonObject.getValue("index")
+        }
+        try { assertEquals(JsonPrimitive((0 until 48).sum()), runtime.call(SourceMethod.SEARCH, timeoutMillis = 5000)) }
+        finally { runtime.close() }
+    }
+
     @Test fun timersFireAndClearedTimersReleasePendingHostWork() = runBlocking {
         val timers = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
         val runtime = session("""

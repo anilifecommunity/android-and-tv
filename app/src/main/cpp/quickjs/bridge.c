@@ -24,6 +24,9 @@ typedef struct {
 typedef struct {
     JSRuntime *runtime;
     JSContext *context;
+    JNIEnv *env;
+    jobject host;
+    jmethodID html_method;
     JSValue result, unhandled[MAX_PENDING];
     Request requests[MAX_PENDING];
     atomic_int cancelled;
@@ -193,6 +196,48 @@ static Engine *handle(JNIEnv *env, jlong value) {
     return (Engine *)(intptr_t)value;
 }
 
+static JSValue html_text(JSContext *context, JSValueConst receiver, int count, JSValueConst *arguments) {
+    (void)receiver;
+    Engine *engine = JS_GetContextOpaque(context);
+    if (!engine->active || interrupted(engine->runtime, engine))
+        return JS_ThrowTypeError(context, "Source HTML request outside an active operation");
+    if (count != 2 || !JS_IsString(arguments[0]) || !JS_IsBool(arguments[1]))
+        return JS_ThrowTypeError(context, "Invalid source HTML request");
+    size_t size;
+    const char *bytes = JS_ToCStringLen(context, &size, arguments[0]);
+    if (!bytes) return JS_EXCEPTION;
+    if (size > 4 * 1024 * 1024) {
+        JS_FreeCString(context, bytes);
+        return JS_ThrowRangeError(context, "Source HTML byte limit");
+    }
+    JNIEnv *env = engine->env;
+    jbyteArray input_bytes = output(env, bytes, size);
+    JS_FreeCString(context, bytes);
+    if (!input_bytes) goto java_error;
+    jbyteArray result = (*env)->CallObjectMethod(env, engine->host, engine->html_method,
+        input_bytes, (jboolean)JS_ToBool(context, arguments[1]));
+    (*env)->DeleteLocalRef(env, input_bytes);
+    if ((*env)->ExceptionCheck(env) || !result) {
+        if (result) (*env)->DeleteLocalRef(env, result);
+        goto java_error;
+    }
+    jsize length;
+    char *text = input(env, result, 4 * 1024 * 1024, &length);
+    (*env)->DeleteLocalRef(env, result);
+    if (!text) goto java_error;
+    JSValue value = JS_NewStringLen(context, text, (size_t)length);
+    free(text);
+    if (interrupted(engine->runtime, engine)) {
+        JS_FreeValue(context, value);
+        return JS_ThrowInternalError(context, "Source HTML request interrupted");
+    }
+    return value;
+ java_error:
+    // The Java parser exposes no exception text or application authority to source code.
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    return JS_ThrowRangeError(context, "Source HTML conversion failed");
+}
+
 JNIEXPORT jlong JNICALL Java_com_anilili_data_extensions_QuickJsNative_create(JNIEnv *env, jobject self, jint memory) {
     (void)self;
     if (memory < 1024 * 1024 || memory > 64 * 1024 * 1024) {
@@ -211,6 +256,15 @@ JNIEXPORT jlong JNICALL Java_com_anilili_data_extensions_QuickJsNative_create(JN
     JS_SetModuleLoaderFunc(engine->runtime, NULL, deny_module, NULL);
     engine->context = JS_NewContext(engine->runtime);
     if (!engine->context) { JS_FreeRuntime(engine->runtime); free(engine); return 0; }
+    engine->env = env;
+    engine->host = (*env)->NewGlobalRef(env, self);
+    jclass host_class = engine->host ? (*env)->GetObjectClass(env, self) : NULL;
+    engine->html_method = host_class ? (*env)->GetMethodID(env, host_class, "extractHtml", "([BZ)[B") : NULL;
+    if (host_class) (*env)->DeleteLocalRef(env, host_class);
+    if (!engine->host || !engine->html_method) {
+        if (engine->host) (*env)->DeleteGlobalRef(env, engine->host);
+        JS_FreeContext(engine->context); JS_FreeRuntime(engine->runtime); free(engine); return 0;
+    }
     JS_SetContextOpaque(engine->context, engine);
     JS_SetHostPromiseRejectionTracker(engine->runtime, rejection, engine);
     JSValue global = JS_GetGlobalObject(engine->context);
@@ -218,8 +272,13 @@ JNIEXPORT jlong JNICALL Java_com_anilili_data_extensions_QuickJsNative_create(JN
     int defined = JS_IsException(global) || JS_IsException(function) ? -1 :
         JS_DefinePropertyValueStr(engine->context, global, "__anilifeHost", function, JS_PROP_ENUMERABLE);
     if (JS_IsException(global)) JS_FreeValue(engine->context, function);
+    JSValue html_function = JS_NewCFunction(engine->context, html_text, "__anilifeHtmlText", 2);
+    if (JS_IsException(html_function) || JS_IsException(global)) {
+        JS_FreeValue(engine->context, html_function); defined = -1;
+    } else if (JS_DefinePropertyValueStr(engine->context, global, "__anilifeHtmlText", html_function, JS_PROP_ENUMERABLE) < 0) defined = -1;
     JS_FreeValue(engine->context, global);
     if (defined < 0) {
+        (*env)->DeleteGlobalRef(env, engine->host);
         JS_FreeContext(engine->context); JS_FreeRuntime(engine->runtime); free(engine); return 0;
     }
     return (jlong)(intptr_t)engine;
@@ -368,5 +427,6 @@ JNIEXPORT void JNICALL Java_com_anilili_data_extensions_QuickJsNative_dispose(JN
     JS_FreeContext(engine->context);
     JS_RunGC(engine->runtime);
     JS_FreeRuntime(engine->runtime);
+    (*env)->DeleteGlobalRef(env, engine->host);
     free(engine);
 }

@@ -18,7 +18,7 @@ class OfficialQuickJsSourcesTest {
         .getResourceAsStream("extension-contract/$name")!!.use { it.readBytes() }
 
     private suspend fun withSource(id: String, documents: Map<String, String>, block: suspend (QuickJsSourceSession) -> Unit) {
-        val envelope = Json.parseToJsonElement(resource("official-feed-sequence-2.json").toString(Charsets.UTF_8)).jsonObject
+        val envelope = Json.parseToJsonElement(resource("official-feed-sequence-3.json").toString(Charsets.UTF_8)).jsonObject
         val feed = Json.parseToJsonElement(Base64.getUrlDecoder().decode(envelope.getValue("payload").jsonPrimitive.content).toString(Charsets.UTF_8)).jsonObject
         val entry = feed.getValue("packages").jsonArray.map { it.jsonObject }.single { it["sourceId"] == JsonPrimitive(id) }
         fun artifact(value: JsonElement): ExtensionArtifact = value.jsonObject.let {
@@ -68,7 +68,7 @@ class OfficialQuickJsSourcesTest {
         withSource("gutenberg", mapOf(
             "/ebooks/search/" to """<li class="booklink"><a href="/ebooks/123"><span class="title">Fixture Book</span><span class="subtitle">Fixture Author</span></a></li>""",
             "/ebooks/123" to """<table><td itemprop="headline">Fixture Book</td></table><a itemprop="creator">Fixture Author</a>""",
-            "/cache/epub/123/pg123-images.html" to "<html><body><h2>Fixture chapter</h2><p>Only synthetic text for this test.</p></body></html>",
+            "/cache/epub/123/pg123-images.html" to "<html><body>Leading<h2>Fixture chapter</h2><p>Only synthetic text &amp;lt;script&amp;gt; &lt;literal&gt; 😀.</p><ScRiPt>privateScript()</SCRIPT ><style>privateStyle{}</style ><p>Final<br>line.</p></body></html>",
         )) { runtime ->
             val found = runtime.call(SourceMethod.SEARCH, buildJsonArray { add("fixture"); add(1) }).jsonArray.single().jsonObject
             assertEquals(JsonPrimitive("Fixture Book"), found["title"])
@@ -79,8 +79,7 @@ class OfficialQuickJsSourcesTest {
             assertEquals(detail["chapters"], chapters)
             assertEquals(1, chapters.size)
             val content = runtime.call(SourceMethod.TEXT, buildJsonArray { add(chapters.single().jsonObject.getValue("url")) }).jsonObject
-            assertTrue(content.getValue("text").jsonPrimitive.content.contains("Only synthetic text for this test."))
-            assertFalse(content.getValue("text").jsonPrimitive.content.contains("<p>"))
+            assertEquals(JsonPrimitive("Leading\n\nFixture chapter\n\nOnly synthetic text &lt;script&gt; <literal> 😀.\n\nFinal\nline."), content["text"])
             assertEquals(JsonPrimitive(""), content["nextUrl"])
             assertTrue(runtime.call(SourceMethod.SETTINGS).jsonArray.isNotEmpty())
         }

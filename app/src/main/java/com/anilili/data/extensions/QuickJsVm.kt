@@ -117,6 +117,7 @@ internal class QuickJsVm(heapBytes: Int = 32 * 1024 * 1024) : Closeable {
 
 internal object QuickJsNative {
     init { System.loadLibrary("anilife_quickjs") }
+    fun extractHtml(input: ByteArray, paragraphs: Boolean): ByteArray = SourceHtmlText.extract(input, paragraphs)
     external fun create(heapBytes: Int): Long
     external fun begin(pointer: Long, script: ByteArray, timeoutMillis: Int)
     external fun step(pointer: Long): ByteArray

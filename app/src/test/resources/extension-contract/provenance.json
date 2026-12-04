@@ -18,17 +18,24 @@
       "revision": "7a4af053eed72cd6f8485ed180037f18b830268d",
       "sha256": "4b0d03ecc4e5b84956defe7c69cb3333b66362d14d0eb87edb99d3c3a08762ba",
       "bytes": 3834
+    },
+    {
+      "path": "extensions/manifest.json",
+      "destination": "official-feed-sequence-3.json",
+      "revision": "d98e4663148926d4b2774b8abac9ce54267c9623",
+      "sha256": "806518b5275962c357c22fef8d56477b9963d5ac302cf515e0e964b2ceed7dee",
+      "bytes": 3834
     }
   ],
   "sourcePackages": {
-    "revision": "7a4af053eed72cd6f8485ed180037f18b830268d",
+    "revision": "d98e4663148926d4b2774b8abac9ce54267c9623",
     "licence": "official-sources-LICENSE.txt",
     "licenceSha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "fixtures": [
       {
         "destination": "official-gutenberg.js",
-        "sha256": "810e6f2a76b4c8c07debb9bb25ffa53339b4caa266e60fff5001a0e3756250c0",
-        "bytes": 16725
+        "sha256": "2efb4856e9cf66af6aea5d6d715ae825787e220c5ff7351cc203dc312a8317c1",
+        "bytes": 15108
       },
       {
         "destination": "official-mangapill.js",

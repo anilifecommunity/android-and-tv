@@ -27,7 +27,7 @@ function getInfo() {
     baseUrl: SITE,
     logo: GUTENBERG_LOGO,
     type: 'novel',
-    version: '1.0.3',
+    version: '1.0.4',
   };
 }
 
@@ -361,47 +361,9 @@ function _splitHtml(html) {
   return slices;
 }
 
-/**
- * Convert a chapter's HTML into reader-ready plain text.
- *
- * NovelContent.text is rendered verbatim by the novel reader, with no HTML
- * parsing on the app side, so this method does the flattening:
- *
- *   1. drop <script>/<style> blocks (Gutenberg HTML has style blocks
- *      embedded in <head>; chapter slices shouldn't, but be defensive)
- *   2. swap <br> for a real newline so poetry-style line breaks survive
- *   3. walk block-level elements (p / h1-h6 / blockquote / li) in order
- *      and use htmlText() to strip remaining tags + decode entities
- *   4. normalize horizontal whitespace per line, preserve newlines,
- *      cap consecutive blank lines at one
- *   5. join paragraphs with a blank line so the reader's auto-paragraph
- *      spacing kicks in
- *
- * Falls back to a flat tag-strip when no block elements are present.
- */
+// The host parser removes script/style nodes, decodes once and preserves reading breaks.
 function _toText(htmlSlice) {
-  if (!htmlSlice) return '';
-  var s = String(htmlSlice)
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '');
-  s = s.replace(/<br\s*\/?>/gi, '\n');
-  var blockRe = /<(p|h[1-6]|blockquote|li)[^>]*>([\s\S]*?)<\/\1>/gi;
-  var paragraphs = [];
-  var m;
-  while ((m = blockRe.exec(s)) !== null) {
-    // Decode each line separately: the compatibility htmlText helper collapses whitespace.
-    var lines = m[2].split('\n');
-    var cleanedLines = [];
-    for (var i = 0; i < lines.length; i++) {
-      cleanedLines.push(htmlText(lines[i]).replace(/[ \t]+/g, ' ').trim());
-    }
-    var clean = cleanedLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-    if (clean) paragraphs.push(clean);
-  }
-  if (paragraphs.length === 0) {
-    return s.split('\n').map(function (line) { return htmlText(line); }).join('\n').trim();
-  }
-  return paragraphs.join('\n\n');
+  return htmlText.paragraphs(htmlSlice);
 }
 
 /**

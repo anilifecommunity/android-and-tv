@@ -7,7 +7,7 @@
   "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvanNfYm9vdHN0cmFwLmRhcnQ=",
   "originalSha256": "7abe22398e112930d09713dd4e06b7e7905bf9ad341a15c3cc0d970c5efc1125",
   "extractedSha256": "f49e830b2549e75e4c229397a30e42eff975d057959ee3d9e736474b56846cfd",
-  "adaptedSha256": "6c16c4b02721b1899aacc3b1009a0291428381d024230a91419412b06cba11b8",
+  "adaptedSha256": "25c626fee4d589ea5c59003cada78fd8dc7f18b527c5069fcc77a509d4979a9f",
   "cryptoPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvY3J5cHRvX29wcy5kYXJ0",
@@ -27,6 +27,7 @@
     "Use per-source VM namespaces with prototype-free source/settings maps.",
     "Release native timer work when clearing JavaScript timers.",
     "Keep legacy browser/responseType hints within bounded HTTP text and discard source console messages.",
-    "Use standard JVM SHA256/AES-CTR and retained predecessor test vectors with bounded validated inputs."
+    "Use standard JVM SHA256/AES-CTR and retained predecessor test vectors with bounded validated inputs.",
+    "Extract plain text using the bounded Jsoup parser with one entity decoding pass and optional paragraph boundaries; never render the result as HTML."
   ]
 }

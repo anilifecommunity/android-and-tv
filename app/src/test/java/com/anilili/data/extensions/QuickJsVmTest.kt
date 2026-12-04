@@ -10,6 +10,18 @@ import org.junit.Test
 
 /** Real host JNI, not an alternate JS engine or an Android/device execution claim. */
 class QuickJsVmTest {
+    @Test fun nativeHtmlCallbackUsesTheBoundedParserWithoutDoubleDecoding() {
+        QuickJsVm().use { vm ->
+            assertEquals(JsonPrimitive("safe &lt;b&gt;"), run(vm,
+                "__anilifeHtmlText('<script>secret()</script ><p>safe &amp;lt;b&amp;gt;</p>', false)"))
+            assertEquals(JsonPrimitive("First\n\nSecond\nline"), run(vm,
+                "__anilifeHtmlText('<p>First</p><p>Second<br>line</p>', true)"))
+            assertEquals(JsonPrimitive("RangeError"), run(vm,
+                "try { __anilifeHtmlText('<br>'.repeat(20001), false) } catch(error) { error.name }"))
+            assertEquals(JsonPrimitive(42), run(vm, "42"))
+        }
+    }
+
     private fun run(vm: QuickJsVm, script: String, timeout: Int = 1000,
         host: (QuickJsHostCall) -> Pair<JsonElement, Boolean> = { it.arguments to false }): JsonElement {
         vm.begin(script, timeout)

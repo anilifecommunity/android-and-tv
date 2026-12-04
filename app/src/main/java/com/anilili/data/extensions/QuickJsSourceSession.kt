@@ -167,8 +167,10 @@ internal class QuickJsSourceSession(
                     }
                 }
                 // Pump finite JS microtask batches even while network/timer work is pending.
-                val reply = replies.tryReceive().getOrNull() ?: withTimeoutOrNull(5) { replies.receive() }
+                // A timed receive can consume then lose a reply when its timeout cancels the continuation.
+                val reply = replies.tryReceive().getOrNull()
                 if (reply != null) onWorker { requireNotNull(vm).respond(reply.id, reply.value, reply.rejected) }
+                else delay(5)
             }
             @Suppress("UNREACHABLE_CODE")
             error("Source loop ended")
