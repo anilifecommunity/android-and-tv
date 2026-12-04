@@ -1,0 +1,32 @@
+{
+  "format": "anilife.source-port.v1",
+  "label": "Predecessor shared JavaScript bootstrap",
+  "license": "GPL-3.0-only",
+  "upstreamCommit": "af188c7e581e71fdb0599ac6962f1a7269f36101",
+  "upstreamBlob": "07d7bc6c80651840a27964ae3a9ae06fcc415bdc",
+  "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvanNfYm9vdHN0cmFwLmRhcnQ=",
+  "originalSha256": "7abe22398e112930d09713dd4e06b7e7905bf9ad341a15c3cc0d970c5efc1125",
+  "extractedSha256": "f49e830b2549e75e4c229397a30e42eff975d057959ee3d9e736474b56846cfd",
+  "adaptedSha256": "6c16c4b02721b1899aacc3b1009a0291428381d024230a91419412b06cba11b8",
+  "cryptoPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvY3J5cHRvX29wcy5kYXJ0",
+      "upstreamBlob": "16956eacfcc6007cf7957f6a32a546ff5e2d5f25",
+      "originalSha256": "44b07b0b67f712049a487532e029206fb4d6967772c5c89a386bc23c2a2401e5",
+      "target": "app/src/main/java/com/anilili/data/extensions/QuickJsHostBroker.kt"
+    },
+    {
+      "sourcePathB64": "dGVzdC9wcm92aWRlci9jcnlwdG9fb3BzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "901937cf418de9bd43c881950eecf7e56eafca48",
+      "originalSha256": "4e24069bdf38a46590e4f2579902aa9eb23e9c0f86f75801b35e2cc1ec67116e",
+      "target": "app/src/test/java/com/anilili/data/extensions/QuickJsHostBrokerTest.kt"
+    }
+  ],
+  "adaptations": [
+    "Route message channels through bounded native host Promises with fixed failure messages.",
+    "Use per-source VM namespaces with prototype-free source/settings maps.",
+    "Release native timer work when clearing JavaScript timers.",
+    "Keep legacy browser/responseType hints within bounded HTTP text and discard source console messages.",
+    "Use standard JVM SHA256/AES-CTR and retained predecessor test vectors with bounded validated inputs."
+  ]
+}

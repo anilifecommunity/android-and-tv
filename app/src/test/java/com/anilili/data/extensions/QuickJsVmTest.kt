@@ -87,6 +87,16 @@ class QuickJsVmTest {
         }
     }
 
+    @Test fun regexpBacktrackingIsBoundedByTheNativeLimits() {
+        QuickJsVm().use { vm ->
+            assertEquals(JsonPrimitive(true), run(vm, "var pattern=/^(a+)+$/; pattern.test('aaa')"))
+            assertEquals(JsonPrimitive(100001), run(vm, "var input='a'.repeat(100000)+'!'; input.length"))
+            val before = System.nanoTime()
+            fails(setOf("timeout", "memory", "script")) { run(vm, "pattern.test(input)", timeout = 40) }
+            assertTrue("native regexp deadline exceeded tolerance", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - before) < 3000)
+        }
+    }
+
     @Test fun heapAndRecursionExhaustionRetireTheRuntime() {
         QuickJsVm(3 * 1024 * 1024).use { vm ->
             assertTrue(vm.memoryUsage in 1..(3L * 1024 * 1024 + 4096))
