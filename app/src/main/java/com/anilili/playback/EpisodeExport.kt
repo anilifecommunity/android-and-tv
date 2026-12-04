@@ -1,5 +1,6 @@
 package com.anilili.playback
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.media.MediaExtractor
@@ -29,6 +30,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.TransformationRequest
 import androidx.media3.transformer.Transformer
 import com.anilili.diagnostics.DiagnosticsLog
+import com.anilili.data.device.hasConservativeMemoryBudget
 import com.anilili.errors.AnililiError
 import com.anilili.errors.AnililiException
 import com.anilili.errors.AnililiFailure
@@ -45,11 +47,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -140,6 +141,9 @@ object EpisodeExport {
     @Volatile private var initialized = false
     private var observer: Job? = null
     private var playbackWatcher: Job? = null
+    private val requestsLock = Any()
+    private val recordsLock = Any()
+    private var recordsRestored = false
 
     /** Android 10+ uses MediaStore; Android 9 and earlier use their legacy permission path. */
     val isSupported: Boolean get() = DeviceDownloadAccess.isSupported
@@ -168,8 +172,14 @@ object EpisodeExport {
                 DiagnosticsLog.throwable("Exported episode delete failed id=$downloadId", it)
             }
             if (deletion.isFailure) return@launch
-            saveExported(app, _exported.value.filterNot { it.downloadId == downloadId })
-            _statuses.value -= downloadId
+            val saved = synchronized(recordsLock) {
+                saveExported(app, _exported.value.filterNot { it.downloadId == downloadId })
+            }
+            if (!saved) {
+                DiagnosticsLog.event("Exported episode deletion record could not be committed id=$downloadId")
+                return@launch
+            }
+            _statuses.update { it - downloadId }
             DiagnosticsLog.event("Exported episode deleted id=$downloadId")
         }
     }
@@ -189,42 +199,18 @@ object EpisodeExport {
                     val pending = pendingIds(app)
                     downloads.asSequence()
                         .filter { it.isComplete && it.id in pending }
-                        .filter { _statuses.value[it.id]?.state != EpisodeExportState.RUNNING }
+                        .filter { _statuses.value[it.id]?.state !in setOf(EpisodeExportState.RUNNING, EpisodeExportState.FAILED) }
                         .forEach { EpisodeExportWorker.enqueue(app, it.id) }
                 }
             }
-            // An export deferred because the viewer was watching, or because downloads were still
-            // running, keeps its place in WorkManager's backoff, which grows with every attempt —
-            // so by the time the deferral ended, the next try could be an hour away. Re-arming
-            // them the moment both are over replaces that wait with a fresh attempt.
+            // Restart playback deferrals on the state change instead of waiting out old backoff.
             playbackWatcher = scope.launch {
-                combine(
-                    PlaybackStatus.isPlaying,
-                    EpisodeDownloads.downloads(app).map(::queueActive).distinctUntilChanged(),
-                ) { playing, downloading -> playing || downloading }
-                    .distinctUntilChanged()
-                    .collect { busy ->
-                        if (busy) return@collect
-                        val pending = pendingIds(app)
-                        if (pending.isEmpty()) return@collect
-                        EpisodeDownloads.downloads(app).value
-                            .asSequence()
-                            .filter { it.isComplete && it.id in pending }
-                            .filter { _statuses.value[it.id]?.state != EpisodeExportState.RUNNING }
-                            .forEach { EpisodeExportWorker.enqueue(app, it.id, restart = true) }
+                PlaybackStatus.isPlaying
+                    .collect { playing ->
+                        if (!playing) rearmNext(app)
                     }
             }
         }
-    }
-
-    /** Whether the download queue still has work, as the export deferral sees it. */
-    internal fun downloadQueueActive(context: Context): Boolean =
-        queueActive(EpisodeDownloads.downloads(context.applicationContext).value)
-
-    private fun queueActive(downloads: List<EpisodeDownload>): Boolean = downloads.any {
-        it.state == EpisodeDownloadState.QUEUED ||
-            it.state == EpisodeDownloadState.DOWNLOADING ||
-            it.state == EpisodeDownloadState.RESTARTING
     }
 
     /**
@@ -243,8 +229,28 @@ object EpisodeExport {
 
     internal fun tryAcquireExportSlot(): Boolean = exportSlot.tryAcquire()
 
-    internal fun releaseExportSlot() {
+    internal fun releaseExportSlot(context: Context, finishedId: String) {
         exportSlot.release()
+        scope.launch { rearmNext(context.applicationContext, finishedId) }
+    }
+
+    private fun rearmNext(context: Context, exceptId: String? = null) {
+        if (PlaybackStatus.isPlaying.value || !exportSlot.tryAcquire()) return
+        try {
+            val pending = pendingIds(context)
+            val next = EpisodeDownloads.downloads(context).value
+                .asSequence()
+                .filter { it.isComplete && it.id in pending && it.id != exceptId }
+                .filter { _statuses.value[it.id]?.state !in setOf(EpisodeExportState.RUNNING, EpisodeExportState.FAILED) }
+                .minByOrNull { it.updatedAtMs }
+            if (next != null) EpisodeExportWorker.enqueue(context, next.id, restart = true)
+        } finally {
+            exportSlot.release()
+        }
+    }
+
+    internal fun defer(downloadId: String) {
+        setStatus(EpisodeExportStatus(downloadId, EpisodeExportState.PENDING))
     }
 
     /**
@@ -284,20 +290,19 @@ object EpisodeExport {
             )
             return
         }
-        val prefs = prefs(app)
-        val deleting = prefs.getStringSet(KEY_DELETE_AFTER, emptySet()).orEmpty()
-        prefs.edit()
-            .putStringSet(KEY_PENDING, pendingIds(app) + downloadId)
-            .putStringSet(
-                KEY_DELETE_AFTER,
-                if (deleteAppCopyAfter) deleting + downloadId else deleting - downloadId,
-            )
-            // Pinned to the request rather than read when the work runs. A queue can take hours,
-            // and an episode asked for while the card was chosen belongs on the card even if the
-            // setting moved on since — and the worker can start on a cold process where the live
-            // setting has not been read off disk yet.
-            .putString("$KEY_LOCATION_PREFIX$downloadId", location.storedValue)
-            .apply()
+        synchronized(requestsLock) {
+            val prefs = prefs(app)
+            val deleting = prefs.getStringSet(KEY_DELETE_AFTER, emptySet()).orEmpty()
+            prefs.edit()
+                .putStringSet(KEY_PENDING, pendingIds(app) + downloadId)
+                .putStringSet(
+                    KEY_DELETE_AFTER,
+                    if (deleteAppCopyAfter) deleting + downloadId else deleting - downloadId,
+                )
+                // A queued episode keeps the destination selected when it was requested.
+                .putString("$KEY_LOCATION_PREFIX$downloadId", location.storedValue)
+                .apply()
+        }
         setStatus(EpisodeExportStatus(downloadId, EpisodeExportState.PENDING))
         DiagnosticsLog.event(
             "Episode export requested id=$downloadId deleteAppCopy=$deleteAppCopyAfter",
@@ -324,6 +329,7 @@ object EpisodeExport {
         // A record already present means the MP4 landed and only the bookkeeping was interrupted —
         // by process death between writing the file and clearing the request, say. Finishing that
         // bookkeeping is right; rebuilding the file and reporting a failure over it is not.
+        withContext(Dispatchers.IO) { restoreExported(app) }
         _exported.value.firstOrNull { it.downloadId == downloadId }?.let { record ->
             // The MP4 is already published, so it is the published copy that has to earn the right
             // to replace the cached one — same question as below, asked of the published file.
@@ -378,12 +384,12 @@ object EpisodeExport {
         // destination. That means the episode transiently needs room for a second copy of itself —
         // on the destination's own volume where possible, so a full internal disk cannot stop a
         // download that was headed for a memory card.
-        val expected = download.contentLength ?: download.bytesDownloaded
+        val expected = maxOf(download.contentLength ?: 0L, download.bytesDownloaded)
         val workingDirectory = DownloadLocations.scratchDirectory(app, location)
         // When the scratch copy and the finished file share a volume — the normal case, and the
         // point of putting scratch on the destination's volume — that volume briefly holds both.
         val shared = DownloadLocations.sharesVolume(app, location, workingDirectory)
-        val scratchNeeds = (if (shared) 2 * expected else expected) + DownloadStorage.HEADROOM_BYTES
+        val scratchNeeds = exportSpaceNeeded(expected, copies = if (shared) 2 else 1)
         if (DownloadStorage.freeBytes(workingDirectory) < scratchNeeds) {
             return fail(
                 app,
@@ -398,7 +404,7 @@ object EpisodeExport {
             )
         }
         val destinationFree = DownloadLocations.freeBytes(app, location).takeIf { !shared }
-        if (destinationFree != null && destinationFree < expected + DownloadStorage.HEADROOM_BYTES) {
+        if (destinationFree != null && destinationFree < exportSpaceNeeded(expected)) {
             return fail(
                 app,
                 downloadId,
@@ -406,7 +412,7 @@ object EpisodeExport {
                     DownloadLocations.label(app, location),
                     attributes = mapOf(
                         "downloadId" to downloadId,
-                        "neededBytes" to expected + DownloadStorage.HEADROOM_BYTES,
+                        "neededBytes" to exportSpaceNeeded(expected),
                         "freeBytes" to destinationFree,
                     ),
                 ),
@@ -417,87 +423,111 @@ object EpisodeExport {
         temporary.delete()
 
         return runCatching {
-            transmux(app, download, temporary.absolutePath) { percent ->
-                setStatus(
-                    EpisodeExportStatus(downloadId, EpisodeExportState.RUNNING, percent, fileName),
-                )
-                onProgress(percent)
-            }
-            // The rewrap is currently capable of producing an MP4 whose video track carries no
-            // codec configuration at all — the samples are copied faithfully, but nothing tells a
-            // decoder how to read them, so the picture is flat green while audio and subtitles play
-            // normally. Whatever else happens, an export like that must not be treated as good
-            // enough to discard the cached copy with: the cache is then the only playable copy left
-            // on the device. This check answers "is the MP4 configured?", not "is it perfect", and
-            // it costs a box walk over the header.
-            val videoCodec = readMp4VideoCodec(temporary)
-            val isAvc = videoCodec in setOf("avc1", "avc3")
-            var exportIsConfigured = if (isAvc) {
-                readAvcConfig(temporary)?.let(::avcConfigHasParameterSets) == true
-            } else {
-                videoCodec != null && hasExtractableVideoConfig(temporary)
-            }
-            if (isAvc && !exportIsConfigured) {
-                exportIsConfigured = repairVideoConfig(app, download, temporary, downloadId)
-            }
-            if (!exportIsConfigured) {
-                throw AnililiException(
-                    AnililiError.EXPORT_NO_VIDEO_CONFIG.report(
-                        detail = "The rewrapped video track carries no decoder configuration " +
-                            "(codec=${videoCodec ?: "unreadable"}), so it would play as flat green. " +
-                            "Publication refused; the library copy is kept.",
-                        attributes = mapOf(
-                            "downloadId" to downloadId,
-                            "videoCodec" to videoCodec,
-                            "repairAttempted" to (videoCodec in setOf("avc1", "avc3")),
+            var exportIsConfigured = false
+            EpisodeDownloads.saveCompletedEpisode(
+                context = app,
+                prepare = {
+                    transmux(app, download, temporary.absolutePath) { percent ->
+                        setStatus(
+                            EpisodeExportStatus(downloadId, EpisodeExportState.RUNNING, percent, fileName),
+                        )
+                        onProgress(percent)
+                    }
+                    // The rewrap is currently capable of producing an MP4 whose video track carries no
+                    // codec configuration at all: the samples are copied faithfully, but nothing tells a
+                    // decoder how to read them, so the picture is flat green while audio and subtitles play
+                    // normally. Whatever else happens, an export like that must not be treated as good
+                    // enough to discard the cached copy with: the cache is then the only playable copy left
+                    // on the device. This check answers "is the MP4 configured?", not "is it perfect", and
+                    // it costs a box walk over the header.
+                    val videoCodec = readMp4VideoCodec(temporary)
+                    val isAvc = videoCodec in setOf("avc1", "avc3")
+                    exportIsConfigured = if (isAvc) {
+                        readAvcConfig(temporary)?.let(::avcConfigHasParameterSets) == true
+                    } else {
+                        videoCodec != null && hasExtractableVideoConfig(temporary)
+                    }
+                    if (isAvc && !exportIsConfigured) {
+                        exportIsConfigured = repairVideoConfig(app, download, temporary, downloadId)
+                    }
+                    if (!exportIsConfigured) {
+                        throw AnililiException(
+                            AnililiError.EXPORT_NO_VIDEO_CONFIG.report(
+                                detail = "The rewrapped video track carries no decoder configuration " +
+                                    "(codec=${videoCodec ?: "unreadable"}), so it would play as flat green. " +
+                                    "Publication refused; the library copy is kept.",
+                                attributes = mapOf(
+                                    "downloadId" to downloadId,
+                                    "videoCodec" to videoCodec,
+                                    "repairAttempted" to (videoCodec in setOf("avc1", "avc3")),
+                                ),
+                            ),
+                        )
+                    }
+                },
+                allowOverlap = {
+                    val memory = ActivityManager.MemoryInfo()
+                    val manager = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                    val lowMemory = manager == null || runCatching {
+                        manager.getMemoryInfo(memory)
+                        memory.lowMemory
+                    }.getOrDefault(true)
+                    mayOverlapExportPublication(
+                        conservativeMemory = hasConservativeMemoryBudget(app),
+                        lowMemory = lowMemory,
+                        playing = PlaybackStatus.isPlaying.value,
+                        fileBytes = temporary.length(),
+                        cacheFreeBytes = DownloadStorage.freeBytes(app),
+                        destinationFreeBytes = DownloadLocations.freeBytes(app, location),
+                    )
+                },
+                publish = {
+                    // The destination has the last word on the name. MediaStore and the document
+                    // providers both rename around collisions of their own, so the record follows the
+                    // file rather than the request.
+                    val published = publish(app, temporary, location, seriesFolder, fileName)
+                    val sidecars = writeSubtitlesBeside(
+                        app,
+                        download,
+                        metadata,
+                        location,
+                        seriesFolder,
+                        published.fileName,
+                    )
+                    // Recorded before the cache copy is dropped: this record is what keeps the episode in
+                    // the offline library once Media3's download index no longer knows about it.
+                    rememberExported(
+                        app,
+                        ExportedEpisode(
+                            downloadId = downloadId,
+                            uri = published.uri.toString(),
+                            fileName = published.fileName,
+                            metadata = metadata,
+                            sizeBytes = temporary.length(),
+                            exportedAtMs = System.currentTimeMillis(),
+                            subtitles = sidecars,
                         ),
-                    ),
-                )
-            }
-            // The destination has the last word on the name — MediaStore and the document
-            // providers both rename around collisions of their own — so the record follows the
-            // file rather than the request.
-            val published = publish(app, temporary, location, seriesFolder, fileName)
-            val sidecars = writeSubtitlesBeside(
-                app,
-                download,
-                metadata,
-                location,
-                seriesFolder,
-                published.fileName,
+                    )
+                    setStatus(
+                        EpisodeExportStatus(
+                            downloadId,
+                            EpisodeExportState.COMPLETED,
+                            100,
+                            published.fileName,
+                        ),
+                    )
+                    DiagnosticsLog.event(
+                        "Episode export finished id=$downloadId file=${published.fileName} " +
+                            "uri=${published.uri} subtitles=${sidecars.size}",
+                    )
+                    finishExportCleanup(app, downloadId, exportIsConfigured)
+                    published.fileName
+                },
             )
-            // Recorded before the cache copy is dropped: this record is what keeps the episode in
-            // the offline library once Media3's download index no longer knows about it.
-            rememberExported(
-                app,
-                ExportedEpisode(
-                    downloadId = downloadId,
-                    uri = published.uri.toString(),
-                    fileName = published.fileName,
-                    metadata = metadata,
-                    sizeBytes = temporary.length(),
-                    exportedAtMs = System.currentTimeMillis(),
-                    subtitles = sidecars,
-                ),
-            )
-            setStatus(
-                EpisodeExportStatus(
-                    downloadId,
-                    EpisodeExportState.COMPLETED,
-                    100,
-                    published.fileName,
-                ),
-            )
-            DiagnosticsLog.event(
-                "Episode export finished id=$downloadId file=${published.fileName} " +
-                    "uri=${published.uri} subtitles=${sidecars.size}",
-            )
-            finishExportCleanup(app, downloadId, exportIsConfigured)
-            published.fileName
         }.onFailure { error ->
             temporary.delete()
             if (error is CancellationException) {
-                _statuses.value -= downloadId
+                _statuses.update { it - downloadId }
                 throw error
             }
             // The observer re-enqueues every complete download still marked pending, so a failure
@@ -879,7 +909,7 @@ object EpisodeExport {
     }
 
     private fun setStatus(status: EpisodeExportStatus) {
-        _statuses.value += status.downloadId to status
+        _statuses.update { it + (status.downloadId to status) }
     }
 
     /**
@@ -889,7 +919,8 @@ object EpisodeExport {
      * any file manager, and an episode the library offers to play that is no longer there is worse
      * than one that quietly disappears from the list.
      */
-    private fun restoreExported(context: Context) {
+    internal fun restoreExported(context: Context) = synchronized(recordsLock) {
+        if (recordsRestored) return@synchronized
         val stored = runCatching {
             prefs(context).getString(KEY_RECORDS, null)
                 ?.let { json.decodeFromString<List<ExportedEpisode>>(it) }
@@ -909,11 +940,14 @@ object EpisodeExport {
             DiagnosticsLog.event(
                 "Exported episodes pruned removed=${stored.size - alive.size} kept=${alive.size}",
             )
-            saveExported(context, alive)
+            if (!saveExported(context, alive)) {
+                DiagnosticsLog.event("Exported episode pruning could not be committed")
+                _exported.value = stored.sortedByDescending(ExportedEpisode::exportedAtMs)
+            }
         } else {
             _exported.value = alive.sortedByDescending(ExportedEpisode::exportedAtMs)
         }
-        _statuses.value = alive.associate {
+        _statuses.value = _exported.value.associate {
             it.downloadId to EpisodeExportStatus(
                 downloadId = it.downloadId,
                 state = EpisodeExportState.COMPLETED,
@@ -923,29 +957,31 @@ object EpisodeExport {
         } + pendingIds(context).associateWith {
             EpisodeExportStatus(it, EpisodeExportState.PENDING)
         }
+        recordsRestored = true
     }
 
     private fun deleteUri(context: Context, uri: String) {
         DownloadLocationFiles.delete(context, Uri.parse(uri))
     }
 
-    private fun rememberExported(context: Context, record: ExportedEpisode) {
-        saveExported(
+    internal fun rememberExported(context: Context, record: ExportedEpisode) = synchronized(recordsLock) {
+        check(saveExported(
             context,
             _exported.value.filterNot { it.downloadId == record.downloadId } + record,
-        )
+        )) { "Could not commit the exported episode record; the cached copy is retained" }
     }
 
-    private fun saveExported(context: Context, records: List<ExportedEpisode>) {
+    private fun saveExported(context: Context, records: List<ExportedEpisode>): Boolean {
         val ordered = records.sortedByDescending(ExportedEpisode::exportedAtMs)
+        if (!prefs(context).edit().putString(KEY_RECORDS, json.encodeToString(ordered)).commit()) return false
         _exported.value = ordered
-        prefs(context).edit()
-            .putString(KEY_RECORDS, runCatching { json.encodeToString(ordered) }.getOrNull())
-            .apply()
+        return true
     }
 
     private fun pendingIds(context: Context): Set<String> =
         prefs(context).getStringSet(KEY_PENDING, emptySet()).orEmpty()
+
+    internal fun isPending(context: Context, downloadId: String): Boolean = downloadId in pendingIds(context)
 
     private fun shouldDeleteAppCopy(context: Context, downloadId: String): Boolean =
         prefs(context).getStringSet(KEY_DELETE_AFTER, emptySet()).orEmpty().contains(downloadId)
@@ -976,23 +1012,29 @@ object EpisodeExport {
         cleanup.onSuccess {
             clearPending(context, downloadId)
         }.onFailure {
+            if (it is CancellationException) throw it
             // Keep the request pending. The restored exported record makes the next worker retry
             // cleanup without rebuilding or republishing the MP4.
             DiagnosticsLog.throwable("Episode export cleanup deferred id=$downloadId", it)
+            if (!shouldRetryExport(it, recordExportAttempt(context, downloadId))) {
+                clearPending(context, downloadId)
+            }
         }
     }
 
     private fun clearPending(context: Context, downloadId: String) {
-        val prefs = prefs(context)
-        prefs.edit()
-            .putStringSet(KEY_PENDING, pendingIds(context) - downloadId)
-            .putStringSet(
-                KEY_DELETE_AFTER,
-                prefs.getStringSet(KEY_DELETE_AFTER, emptySet()).orEmpty() - downloadId,
-            )
-            .remove("$KEY_ATTEMPT_PREFIX$downloadId")
-            .remove("$KEY_LOCATION_PREFIX$downloadId")
-            .apply()
+        synchronized(requestsLock) {
+            val prefs = prefs(context)
+            prefs.edit()
+                .putStringSet(KEY_PENDING, pendingIds(context) - downloadId)
+                .putStringSet(
+                    KEY_DELETE_AFTER,
+                    prefs.getStringSet(KEY_DELETE_AFTER, emptySet()).orEmpty() - downloadId,
+                )
+                .remove("$KEY_ATTEMPT_PREFIX$downloadId")
+                .remove("$KEY_LOCATION_PREFIX$downloadId")
+                .apply()
+        }
     }
 
     /**

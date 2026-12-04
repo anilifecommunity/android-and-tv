@@ -2,6 +2,7 @@ package com.anilili.data
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import com.anilili.BuildConfig
 import com.anilili.data.cache.AppCache
 import com.anilili.data.remote.AniListClient
@@ -18,6 +19,18 @@ import com.anilili.data.remote.OpenSubtitlesClient
 import com.anilili.data.remote.TmdbClient
 import com.anilili.diagnostics.DiagnosticsHttpEventListener
 import com.anilili.data.device.isTelevision
+import com.anilili.data.device.hasConservativeMemoryBudget
+import com.anilili.data.extensions.ExtensionRepositoryRegistry
+import com.anilili.data.extensions.SourceSessionController
+import com.anilili.data.extensions.SourcePackageInstaller
+import com.anilili.data.profiles.Profiles
+import com.anilili.data.settings.SettingsStore
+import com.anilili.data.storage.MediaDatabase
+import com.anilili.playback.PlaybackStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.withContext
 import com.anilili.data.remote.LegacyTrustAnchors.withLegacyTrustAnchors
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -30,6 +43,26 @@ import java.util.concurrent.TimeUnit
  * Avoids pulling in Hilt for a project this size.
  */
 object AppGraph {
+    private lateinit var applicationContext: Context
+    internal val mediaDatabase by lazy { MediaDatabase(applicationContext) }
+    internal val sourceRegistry by lazy { ExtensionRepositoryRegistry(mediaDatabase) }
+    internal val sourceInstaller by lazy {
+        SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
+            BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
+    }
+    internal val sourceSessions by lazy {
+        SourceSessionController(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
+            BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+            profileId = { Profiles.activeId.value ?: "default" },
+            isEnabled = SettingsStore::isExtensionSourceEnabled,
+            settings = { SettingsStore.extensionSourceConfiguration(it.baseUrl, it.identity) },
+            preferenceChanges = merge(SettingsStore.extensionSourceChoices.map { Unit }, SettingsStore.extensionConfigurationRevision.map { Unit }),
+            playing = PlaybackStatus.isPlaying,
+            bootstrap = { withContext(Dispatchers.IO) {
+                applicationContext.assets.open("extensions/predecessor-bootstrap.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } },
+        )
+    }
     lateinit var repository: MiruroRepository
         private set
 
@@ -81,6 +114,7 @@ object AppGraph {
 
     fun init(context: Context) {
         if (::repository.isInitialized) return
+        applicationContext = context.applicationContext
 
         isTv = isTelevision(context)
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager

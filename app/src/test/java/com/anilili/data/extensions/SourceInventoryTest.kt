@@ -1,0 +1,72 @@
+package com.anilili.data.extensions
+
+import com.anilili.data.model.MediaKind
+import org.junit.Assert.*
+import org.junit.Test
+
+class SourceInventoryTest {
+    private val first = "https://first-fixture.example/extensions/"
+    private val second = "https://second-fixture.example/extensions/"
+    private fun source(id: String = "sample", kind: MediaKind = MediaKind.NOVEL, language: String = "en", visibility: String = "general"): ExtensionPackage {
+        val artifact = ExtensionArtifact("${first}packages/${"c".repeat(64)}.js", 1, "c".repeat(64))
+        return ExtensionPackage(id, "Sample source", "1.0", 1, 1, 7, 22, emptySet(), setOf("search", "detail"), setOf(kind), listOf(language),
+            visibility, artifact, "MIT-0", artifact, artifact, "a".repeat(40), "b".repeat(64))
+    }
+    private fun repository(base: String, sources: List<ExtensionPackage>, stale: Boolean = false): CachedExtensionRepository {
+        val trust = ExtensionRepositoryTrust("fixture", base, emptyMap())
+        val state = ExtensionFeedState("fixture", base, 1, "d".repeat(64), 100, emptyMap(), emptySet())
+        return CachedExtensionRepository(ExtensionRepositoryRecord(trust, "Fixture repository", null, true, 1, 101, "e".repeat(64), "f".repeat(64)),
+            AcceptedExtensionFeed("fixture-key", "Fixture repository", 1000, sources, state), stale)
+    }
+
+    @Test fun identicalBytesAndNamesFromDifferentRepositoriesRemainDistinctUntilReviewed() {
+        val one = repository(first, listOf(source()))
+        val two = repository(second, listOf(source()))
+        val separate = sourceInventory(listOf(one, two), emptyList(), emptyMap(), true).filter { it.builtIn == null }
+        assertEquals(2, separate.size)
+        assertEquals(setOf(separate.last().key), possibleSourceDuplicates(separate).getValue(separate.first().key).map { it.key }.toSet())
+        val primary = extensionSourceOfferKey(first, "quickjs:sample")
+        val alternate = extensionSourceOfferKey(second, "quickjs:sample")
+        val grouped = sourceInventory(listOf(one, two), emptyList(), mapOf(alternate to primary), true).filter { it.builtIn == null }
+        assertEquals(1, grouped.size)
+        assertEquals(primary, grouped.single().key)
+        assertEquals(setOf(first, second), grouped.single().offers.map { it.repository.trust.baseUrl }.toSet())
+        assertTrue(possibleSourceDuplicates(grouped).isEmpty())
+    }
+
+    @Test fun realCategoriesSearchLanguagesAndInstallationFiltersUseCachedMetadata() {
+        val sources = listOf(source("anime", MediaKind.ANIME), source("film", MediaKind.MOVIE), source("series", MediaKind.TV),
+            source("manga", MediaKind.MANGA, "ko"), source("comic", MediaKind.COMIC), source("novel"))
+        val rows = sourceInventory(listOf(repository(first, sources, stale = true)), emptyList(), emptyMap(), true).filter { it.builtIn == null }
+        assertEquals(3, rows.count { it.matches(SourceCategory.STREAMING, "", false, "") })
+        assertEquals(2, rows.count { it.matches(SourceCategory.MANGA, "", false, "") })
+        assertEquals(1, rows.count { it.matches(SourceCategory.NOVEL, "", false, "") })
+        assertEquals("quickjs:manga", rows.single { it.matches(SourceCategory.MANGA, "fixture repository", false, "ko") }.offers.single().source.identity)
+        assertTrue(rows.all { it.offers.single().stale })
+        assertTrue(rows.none { it.matches(SourceCategory.NOVEL, "", true, "") })
+    }
+
+    @Test fun builtInsNeverBecomeExtensionsAndUnavailableInstalledSourcesRemainManageable() {
+        val key = extensionSourceOfferKey(first, "quickjs:sample")
+        val installed = InstalledExtensionSource(key, first, "quickjs:sample", "Private cached name", "1.0", 1, "b".repeat(64), 1, true, null)
+        val rows = sourceInventory(emptyList(), listOf(installed), emptyMap(), hideAdult = true)
+        assertTrue(rows.any { it.builtIn != null && it.installation == null && it.offers.isEmpty() })
+        val unavailable = rows.single { it.key == key }
+        assertFalse(unavailable.name.contains("Private cached name"))
+        assertEquals(installed, unavailable.installation)
+        assertTrue(unavailable.matches(SourceCategory.NOVEL, "", true, ""))
+        val recovered = sourceInventory(listOf(repository(first, listOf(source()))), listOf(installed), emptyMap(), true).single { it.key == key }
+        assertEquals("Private cached name", recovered.name)
+        assertEquals(setOf(MediaKind.NOVEL), recovered.kinds)
+    }
+
+    @Test fun adultOffersStayHiddenAndInvalidAliasCyclesCannotGroupInventory() {
+        val adult = repository(first, listOf(source(visibility = "adult")))
+        assertTrue(sourceInventory(listOf(adult), emptyList(), emptyMap(), true).none { it.builtIn == null })
+        assertEquals(1, sourceInventory(listOf(adult), emptyList(), emptyMap(), false).count { it.builtIn == null })
+        val a = extensionSourceOfferKey(first, "quickjs:sample")
+        val b = extensionSourceOfferKey(second, "quickjs:sample")
+        try { sourceInventory(listOf(adult), emptyList(), mapOf(a to b, b to a), false); fail("Alias cycle grouped offers") }
+        catch (_: IllegalArgumentException) { }
+    }
+}

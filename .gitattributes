@@ -8,3 +8,8 @@ docs/ERROR_CODES.md text eol=lf
 *.webp binary
 *.jks binary
 *.keystore binary
+# Preserve the pinned source bytes, including upstream files with CRLF endings.
+cloudstream-runtime/upstream/** -text
+app/src/main/cpp/quickjs/upstream/** -text
+app/src/main/assets/extensions/predecessor-bootstrap.js -text
+app/src/test/resources/extension-contract/official-* -text

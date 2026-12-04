@@ -238,6 +238,8 @@ fun DownloadedEpisodeScreen(
                 durationMs = existing?.resumeFor(number)?.durationMs?.takeIf { resumePositionMs > 0L } ?: 0L,
                 watchedEpisodes = existing?.watchedEpisodes.orEmpty(),
                 resumePoints = existing?.resumePoints.orEmpty(),
+                inferredWatchedBefore = existing?.inferredWatchedBefore,
+                unwatchedEpisodes = existing?.unwatchedEpisodes.orEmpty(),
             ),
         )
     }
@@ -596,7 +598,7 @@ private data class PlayableEpisode(
 )
 
 @Composable
-private fun DownloadMessage(title: String, message: String) {
+internal fun DownloadMessage(title: String, message: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.padding(32.dp),

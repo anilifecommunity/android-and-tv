@@ -17,6 +17,61 @@ env:
   GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
 
 jobs:
+  runtime-compatibility:
+    name: Runtime API22 and ABI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Test and lint the Android runtime
+        run: ./gradlew :buildSrc:test :cloudstream-runtime:assemble :cloudstream-runtime:testAndroidHostTest :cloudstream-runtime:lint --max-workers=2 --no-configuration-cache --console=plain
+
+      - name: Verify native source, notices and SBOM integration
+        run: |
+          python3 scripts/native_sbom.py
+          python3 -m unittest discover -s scripts -p 'test_native_sbom.py'
+          python3 -m unittest discover -s scripts -p 'test_check_quickjs_apk.py'
+
+      - name: Check imports and binary compatibility
+        run: |
+          python3 -m unittest discover -s cloudstream-runtime/tools -p 'test_*.py'
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          archive, = Path('cloudstream-runtime/build/outputs/aar').glob('*.aar')
+          Path('cloudstream-runtime/build/abi-classes.jar').write_bytes(zipfile.ZipFile(archive).read('classes.jar'))
+          PY
+          python3 cloudstream-runtime/tools/check_abi.py cloudstream-runtime/abi/cloudstream-4.8.0.json cloudstream-runtime/build/abi-classes.jar
+
+      - name: Upload runtime reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-compatibility-reports
+          path: |
+            cloudstream-runtime/build/reports/
+            buildSrc/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
   unit-tests:
     name: Unit tests (${{ matrix.form }})
     runs-on: ubuntu-24.04
@@ -72,9 +127,11 @@ jobs:
           - form: mobile
             lint: lintMobileDebug
             assemble: assembleMobileDebug
+            release: assembleMobileRelease
           - form: tv
             lint: lintTvDebug
             assemble: assembleTvDebug
+            release: assembleTvRelease
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,8 +152,17 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      - name: Lint and assemble debug APKs
-        run: ./gradlew :app:${{ matrix.lint }} :app:${{ matrix.assemble }} --max-workers=2 --no-configuration-cache --console=plain
+      - name: Lint and assemble debug and minified release APKs
+        run: ./gradlew :app:${{ matrix.lint }} :app:${{ matrix.assemble }} :app:${{ matrix.release }} --max-workers=2 --no-configuration-cache --console=plain
+
+      - name: Verify packaged native runtime and retained JNI
+        run: python3 scripts/check_quickjs_apk.py app/build/outputs/apk/${{ matrix.form }}/debug/*.apk app/build/outputs/apk/${{ matrix.form }}/release/*.apk
+
+      - name: Verify generated native dependency inventory
+        if: matrix.form == 'mobile'
+        run: |
+          ./gradlew :app:cyclonedxDirectBom --max-workers=2 --no-configuration-cache --console=plain
+          python3 scripts/native_sbom.py app/build/reports/cyclonedx-direct/bom.json
 
       - name: Upload reports on failure
         if: failure()

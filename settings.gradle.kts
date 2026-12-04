@@ -17,6 +17,14 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven {
+            url = uri("https://jitpack.io")
+            content {
+                includeGroup("com.github.Blatzar")
+                includeGroup("com.github.teamnewpipe")
+                includeModule("com.github.TeamNewPipe", "nanojson")
+            }
+        }
+        maven {
             url = uri("https://maven.mozilla.org/maven2")
             content { includeGroupByRegex("org\\.mozilla.*") }
         }
@@ -26,3 +34,4 @@ dependencyResolutionManagement {
 rootProject.name = "Anilife"
 include(":app")
 include(":benchmark")
+include(":cloudstream-runtime")

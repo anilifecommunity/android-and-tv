@@ -8,7 +8,8 @@ internal object DiagnosticRedactor {
     private const val MAX_ATTRIBUTES = 48
     private const val MAX_ATTRIBUTE_VALUE = 512
 
-    private val urlPattern = Regex("(?i)\\b(?:https?|wss?)://[^\\s\\]})>,\"']+")
+    private val urlPattern = Regex("(?i)\\b(?:(?:https?|wss?|content)://|file:/+)[^\\s\\]})>,\"']+")
+    private val localPathPattern = Regex("(?:/storage/|/sdcard/|/mnt/(?:sdcard|media_rw)/)[^\\r\\n\\]})>,\"']+")
     private val bearerPattern = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+\\-/]+=*")
     private val emailPattern = Regex("(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b")
     private val jwtPattern = Regex("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b")
@@ -30,6 +31,7 @@ internal object DiagnosticRedactor {
     fun redactText(value: String): String {
         var redacted = value
         redacted = urlPattern.replace(redacted) { match -> redactUrl(match.value) }
+        redacted = localPathPattern.replace(redacted, "<redacted-local-path>")
         redacted = bearerPattern.replace(redacted, "Bearer $REDACTED")
         redacted = jwtPattern.replace(redacted, REDACTED)
         redacted = emailPattern.replace(redacted, "<redacted-email>")
@@ -83,6 +85,7 @@ internal object DiagnosticRedactor {
     private fun redactUrl(raw: String): String = runCatching {
         val uri = URI(raw)
         val scheme = uri.scheme?.lowercase() ?: return@runCatching "<redacted-url>"
+        if (scheme in setOf("file", "content")) return@runCatching "<redacted-local-uri>"
         val host = uri.host ?: return@runCatching "<redacted-url>"
         val port = if (uri.port >= 0) ":${uri.port}" else ""
         "$scheme://$host$port/<redacted>"

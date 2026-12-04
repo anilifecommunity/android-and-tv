@@ -1,0 +1,303 @@
+package com.anilili.data.extensions
+
+import android.app.Application
+import com.anilili.data.storage.MediaDatabase
+import java.io.File
+import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.*
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.*
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(NativeSourceTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class SourceSessionControllerTest {
+    private val publishers = ConcurrentHashMap<String, FixtureExtensionPublisher>()
+    private val envelopes = ConcurrentHashMap<String, ByteArray>()
+    private val configurations = ConcurrentHashMap<String, JsonObject>()
+    private val disabled = ConcurrentHashMap.newKeySet<String>()
+    private val revision = MutableStateFlow(0)
+    private val playing = MutableStateFlow(false)
+    private val created = AtomicInteger()
+    private val live = AtomicInteger()
+    private val peak = AtomicInteger()
+    private val entered = Channel<String>(Channel.UNLIMITED)
+    @Volatile private var gate = CompletableDeferred<Unit>()
+    private lateinit var registry: ExtensionRepositoryRegistry
+    private lateinit var database: MediaDatabase
+    private lateinit var server: MockWebServer
+    private lateinit var primary: FixtureExtensionPublisher
+    private lateinit var first: InstalledExtensionSource
+    private lateinit var second: InstalledExtensionSource
+    private var controller: SourceSessionController? = null
+    @Volatile private var profile = "first-profile"
+    private val code = """
+        var count = 0;
+        function getInfo(){return ++count}
+        async function search(query){
+            var reply = await fetch(query);
+            return {count:++count, setting:__settings['fixture-source'].token, body:await reply.text()};
+        }
+    """.trimIndent()
+
+    @Before fun open() = runBlocking<Unit> {
+        val context = RuntimeEnvironment.getApplication()
+        check(context.getDatabasePath("source-controller.db").parentFile!!.let { it.isDirectory || it.mkdirs() })
+        database = MediaDatabase(context, "source-controller.db")
+        server = MockWebServer().apply {
+            dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val origin = request.getHeader("X-Fixture-Origin")!!
+                    val bytes = if (request.path!!.endsWith("manifest.json")) envelopes[origin] else publishers[origin]?.artifacts?.get(request.path)
+                    return bytes?.let { MockResponse().setBody(Buffer().write(it)) } ?: MockResponse().setResponseCode(404)
+                }
+            }
+            start()
+        }
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            check(publishers.containsKey(request.url.host))
+            chain.proceed(request.newBuilder().url(server.url(request.url.encodedPath)).header("X-Fixture-Origin", request.url.host).build())
+                .newBuilder().request(request).build()
+        }.build()
+        primary = FixtureExtensionPublisher()
+        registry = ExtensionRepositoryRegistry(database, ExtensionFeedClient(client)) { primary.now + 100 }
+        first = install(primary)
+        second = install(FixtureExtensionPublisher("https://another-fixture.example/extensions/", scalar = 4))
+    }
+
+    private suspend fun install(publisher: FixtureExtensionPublisher, version: Int = 1, revoked: List<String> = emptyList()): InstalledExtensionSource {
+        val hostname = URI(publisher.base).host
+        publishers[hostname] = publisher
+        envelopes[hostname] = publisher.publish(version, revoked = revoked, codeOverride = code)
+        registry.add(publisher.trust)
+        registry.refresh(publisher.base)
+        val source = registry.cached(publisher.base)!!.feed.packages.single()
+        return registry.commitPackage(registry.stagePackage(publisher.base, source.identity, source.entrySha256, 7, 22, "armeabi-v7a"), 7, 22, "armeabi-v7a")
+    }
+
+    private fun runtime(conservative: Boolean = true): SourceSessionController = SourceSessionController(
+        registry, conservative, 7, 22, "armeabi-v7a", { profile }, { it !in disabled },
+        { configurations[it.baseUrl] ?: buildJsonObject { put("token", "$profile:${it.baseUrl}") } }, revision, playing,
+        { File("src/main/assets/extensions/predecessor-bootstrap.js").readText() },
+        { source ->
+            created.incrementAndGet()
+            peak.accumulateAndGet(live.incrementAndGet(), ::maxOf)
+            object : QuickJsSourceHost {
+                override suspend fun invoke(method: String, arguments: JsonElement): JsonElement {
+                    assertEquals("fetch", method)
+                    assertEquals(JsonPrimitive(source.sourceId), arguments.jsonObject["__src"])
+                    val query = arguments.jsonObject.getValue("url").jsonPrimitive.content
+                    entered.send(query)
+                    if (query.startsWith("hold")) gate.await()
+                    return buildJsonObject { put("status", 200); put("body", query) }
+                }
+                override fun close() { live.decrementAndGet() }
+            }
+        },
+    ).also { controller = it }
+
+    @After fun close() = runBlocking<Unit> {
+        controller?.close()
+        assertEquals(0, live.get())
+        server.shutdown(); database.close()
+        RuntimeEnvironment.getApplication().deleteDatabase("source-controller.db")
+    }
+
+    private suspend fun search(runtime: SourceSessionController, source: InstalledExtensionSource, query: String,
+        background: Boolean = false, route: String = query): JsonElement = runtime.call(source.ownerKey, route, SourceMethod.SEARCH,
+        JsonArray(listOf(JsonPrimitive(query))), background, 10_000)
+
+    private suspend fun next(): String = withTimeout(5000) { entered.receive() }
+
+    private suspend fun cancelled(request: Deferred<*>) {
+        val failure = withTimeout(5000) { runCatching { request.await() }.exceptionOrNull() }
+        assertTrue("Expected explicit source retirement, got $failure", failure is SourceWorkCancelled)
+    }
+
+    @Test fun inventoryNeverLoadsCodeAndDisabledOrRevokedSourcesCannotStart() = runBlocking<Unit> {
+        val runtime = runtime()
+        assertEquals(2, registry.installedSources().size)
+        assertEquals(0, created.get())
+        disabled.add(first.ownerKey)
+        try { runtime.call(first.ownerKey, "detail", SourceMethod.INFO); fail("Disabled source ran") } catch (_: IllegalStateException) { }
+        disabled.clear()
+        val hash = registry.loadInstalledPackage(first.ownerKey, 7, 22, "armeabi-v7a").artifacts.source.code.sha256
+        envelopes[URI(primary.base).host] = primary.publish(2, revoked = listOf(hash), includeSource = false)
+        registry.refresh(primary.base)
+        try { runtime.call(first.ownerKey, "detail", SourceMethod.INFO); fail("Revoked source ran") } catch (_: IllegalArgumentException) { }
+        assertEquals(0, created.get())
+    }
+
+    @Test fun conservativeAdmissionWaitsForCloseAndForegroundPreemptsBackground() = runBlocking<Unit>(Dispatchers.Default) {
+        val runtime = runtime()
+        val background = async { search(runtime, first, "hold-background", background = true) }
+        assertEquals("hold-background", next())
+        assertEquals(JsonPrimitive(1), runtime.call(second.ownerKey, "detail", SourceMethod.INFO))
+        cancelled(background)
+        assertEquals(1, peak.get())
+        assertEquals(0, live.get())
+    }
+
+    @Test fun twoContextsAreIsolatedAndNoThirdContextIsCreated() = runBlocking<Unit> {
+        val third = install(FixtureExtensionPublisher("https://third-fixture.example/extensions/"))
+        val runtime = runtime(conservative = false)
+        val one = async { search(runtime, first, "hold-one") }
+        assertEquals("hold-one", next())
+        val two = async { search(runtime, second, "hold-two") }
+        assertEquals("hold-two", next())
+        val three = async { runtime.call(third.ownerKey, "third", SourceMethod.INFO) }
+        assertEquals(2, live.get())
+        gate.complete(Unit)
+        assertEquals(JsonPrimitive("first-profile:${first.baseUrl}"), one.await().jsonObject["setting"])
+        assertEquals(JsonPrimitive("first-profile:${second.baseUrl}"), two.await().jsonObject["setting"])
+        assertEquals(JsonPrimitive(1), three.await())
+        assertEquals(2, peak.get())
+        assertEquals(3, created.get())
+    }
+
+    @Test fun concurrentCallsShareOneSourceLoadAndRouteCancellationReleasesQueuedWork() = runBlocking<Unit>(Dispatchers.Default) {
+        val runtime = runtime()
+        val one = async { search(runtime, first, "hold-one", route = "reader") }
+        assertEquals("hold-one", next())
+        val two = async(start = CoroutineStart.UNDISPATCHED) { runtime.call(first.ownerKey, "same-source", SourceMethod.INFO) }
+        gate.complete(Unit)
+        assertEquals(JsonPrimitive(1), one.await().jsonObject["count"])
+        assertEquals(JsonPrimitive(2), two.await())
+        assertEquals(1, created.get())
+        gate = CompletableDeferred()
+        val pending = async { search(runtime, first, "hold-reader", route = "reader") }
+        assertEquals("hold-reader", next())
+        val otherRoute = async(start = CoroutineStart.UNDISPATCHED) { runtime.call(first.ownerKey, "details", SourceMethod.INFO) }
+        runtime.cancelRoute("reader")
+        cancelled(pending)
+        assertEquals(JsonPrimitive(1), otherRoute.await())
+        assertEquals(0, live.get())
+    }
+
+    @Test fun queueIsBoundedAndCancellingWaitingRoutesDoesNotInterruptTheActiveSource() = runBlocking<Unit>(Dispatchers.Default) {
+        val runtime = runtime()
+        val running = async { search(runtime, first, "hold-active") }
+        assertEquals("hold-active", next())
+        val pending = (0 until 8).map { async(start = CoroutineStart.UNDISPATCHED) {
+            runtime.call(first.ownerKey, "queued", SourceMethod.INFO)
+        } }
+        try { runtime.call(second.ownerKey, "overflow", SourceMethod.INFO); fail("Unbounded source queue") } catch (_: SourceQueueFull) { }
+        runtime.cancelRoute("queued")
+        pending.forEach { cancelled(it) }
+        assertTrue(running.isActive)
+        gate.complete(Unit)
+        assertEquals(JsonPrimitive(1), running.await().jsonObject["count"])
+        assertEquals(1, created.get())
+    }
+
+    @Test fun uninstallCancelsAnActiveSourceWithoutLoadingTheOtherInstalledSources() = runBlocking<Unit> {
+        val runtime = runtime()
+        val request = async { search(runtime, first, "hold-uninstall") }
+        assertEquals("hold-uninstall", next())
+        registry.uninstallSource(first.ownerKey, first.lifecycle)
+        cancelled(request)
+        assertEquals(1, created.get())
+        assertEquals(JsonPrimitive(1), runtime.call(second.ownerKey, "other", SourceMethod.INFO))
+    }
+
+    @Test fun changedConfigurationAndProfileRetireTheOldContext() = runBlocking<Unit> {
+        val runtime = runtime()
+        val request = async { search(runtime, first, "hold-configuration") }
+        assertEquals("hold-configuration", next())
+        configurations[first.baseUrl] = buildJsonObject { put("token", "new-source-fixture") }
+        revision.value++
+        cancelled(request)
+        profile = "second-profile"
+        revision.value++
+        assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "new-profile", SourceMethod.INFO))
+        assertEquals(1, peak.get())
+    }
+
+    @Test fun removingARepositoryRetainsTheAlreadyInstalledActiveSource() = runBlocking<Unit> {
+        val runtime = runtime()
+        val request = async { search(runtime, first, "hold-repository") }
+        assertEquals("hold-repository", next())
+        registry.remove(primary.base)
+        gate.complete(Unit)
+        assertEquals(JsonPrimitive(1), request.await().jsonObject["count"])
+        assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "offline", SourceMethod.INFO))
+    }
+
+    @Test fun disableCancelsAnActiveContextAndDoesNotRunAgainUntilExplicitlyEnabled() = runBlocking<Unit> {
+        val runtime = runtime()
+        val request = async { search(runtime, first, "hold-disable") }
+        assertEquals("hold-disable", next())
+        disabled.add(first.ownerKey); revision.value++
+        cancelled(request)
+        try { runtime.call(first.ownerKey, "disabled", SourceMethod.INFO); fail("Disabled source restarted") } catch (_: IllegalStateException) { }
+        assertEquals(1, created.get())
+        disabled.clear(); revision.value++
+        assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "enabled", SourceMethod.INFO))
+    }
+
+    @Test fun updateAndPublisherRevocationRetireTheirExactInstalledContext() = runBlocking<Unit> {
+        val runtime = runtime()
+        val request = async { search(runtime, first, "hold-update") }
+        assertEquals("hold-update", next())
+        first = install(primary, version = 2)
+        cancelled(request)
+        val updated = async { search(runtime, first, "hold-key") }
+        assertEquals("hold-key", next())
+        registry.updateTrust(primary.trust, primary.trust.copy(revokedKeyIds = primary.trust.publicKeys.keys))
+        cancelled(updated)
+        assertEquals(JsonPrimitive(1), runtime.call(second.ownerKey, "independent-publisher", SourceMethod.INFO))
+    }
+
+    @Test fun switchingProfilesCancelsThePreviousProfilesWork() = runBlocking<Unit> {
+        val runtime = runtime()
+        val old = async { search(runtime, first, "hold-profile") }
+        assertEquals("hold-profile", next())
+        profile = "second-profile"; revision.value++
+        cancelled(old)
+        gate.complete(Unit)
+        assertEquals(JsonPrimitive("second-profile:${first.baseUrl}"), search(runtime, first, "new-profile").jsonObject["setting"])
+    }
+
+    @Test fun ordinaryPlaybackPreemptsBackgroundSourceWorkAndPreventsItsRestart() = runBlocking<Unit> {
+        val runtime = runtime()
+        val old = async { search(runtime, first, "hold-background", background = true) }
+        assertEquals("hold-background", next())
+        playing.value = true
+        cancelled(old)
+        val refused = async { search(runtime, second, "background-restart", background = true) }
+        cancelled(refused)
+        assertEquals(1, created.get())
+        assertEquals(JsonPrimitive(1), runtime.call(second.ownerKey, "explicit-details", SourceMethod.INFO))
+        playing.value = false
+        assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "background-resumed", SourceMethod.INFO, background = true))
+    }
+
+    @Test fun aQueuedTimeoutLeavesTheActiveSourceAloneAndCloseDrainsAllContexts() = runBlocking<Unit> {
+        val runtime = runtime()
+        val active = async { search(runtime, first, "hold-active") }
+        assertEquals("hold-active", next())
+        try {
+            runtime.call(second.ownerKey, "queued-timeout", SourceMethod.INFO, timeoutMillis = 50)
+            fail("Queued request did not time out")
+        } catch (_: TimeoutCancellationException) { }
+        assertTrue(active.isActive)
+        assertEquals(1, created.get())
+        runtime.close()
+        cancelled(active)
+        assertEquals(0, live.get())
+        try { runtime.call(first.ownerKey, "closed", SourceMethod.INFO); fail("Closed controller restarted") } catch (_: IllegalStateException) { }
+    }
+}
