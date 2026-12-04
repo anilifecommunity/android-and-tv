@@ -91,6 +91,24 @@ class ExtensionFeedTest {
         rejected { ExtensionRepositoryTrust("anilife-official", "http://example.org/extensions/", emptyMap()) }
     }
 
+    @Test fun `published parser correction verifies against the official key and advances the real prior generation`() {
+        fun raw(name: String) = javaClass.classLoader!!.getResourceAsStream("extension-contract/$name")!!.use { it.readBytes() }
+        val trust = ExtensionRepositoryTrust.Official
+        val priorBytes = raw("official-feed-sequence-2.json")
+        val currentBytes = raw("official-feed-sequence-3.json")
+        fun issuedAt(data: ByteArray) = ExtensionFeedVerifier.authenticate(data, trust).payload.getValue("issuedAt").jsonPrimitive.long
+        val prior = ExtensionFeedVerifier.accept(priorBytes, trust, issuedAt(priorBytes))
+        val current = ExtensionFeedVerifier.accept(currentBytes, trust, issuedAt(currentBytes), prior.state)
+        assertEquals(3L, current.state.sequence)
+        assertEquals("ebedeaddcefcd03f31d26ec423e971ce796abd161ef83334ee0dc22e054a352b", current.state.payloadSha256)
+        assertEquals(prior.state.packages.getValue("quickjs:mangapill"), current.state.packages.getValue("quickjs:mangapill"))
+        val novel = current.packages.single { it.sourceId == "gutenberg" }
+        assertEquals("1.0.4", novel.version)
+        assertEquals(4L, novel.versionCode)
+        ExtensionFeedVerifier.verifyArtifact(raw("official-gutenberg.js"), novel.code)
+        rejected { ExtensionFeedVerifier.accept(priorBytes, trust, issuedAt(currentBytes), current.state) }
+    }
+
     @Test fun `artifact integrity checks exact size and bytes before code can reach a loader`() {
         val raw = "reviewed source\n".toByteArray()
         val artifact = ExtensionArtifact("https://example.org/extensions/packages/${extensionSha256(raw)}.js", raw.size, extensionSha256(raw))

@@ -347,6 +347,7 @@ tasks.named("preBuild") { dependsOn(syncParityCorpus) }
 
 dependencies {
     implementation(project(":cloudstream-runtime"))
+    implementation(libs.cloudstream.jsoup)
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
 
     implementation(libs.androidx.core.ktx)
