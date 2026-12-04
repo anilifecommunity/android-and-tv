@@ -35,14 +35,15 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
 
     fun save(token: String) {
         val encrypted = encrypt(token)
-        prefs.edit()
-            .putString(slotKey, encrypted)
-            .remove(KEY_TOKEN_LEGACY)
-            .apply()
+        prefs.edit().putString(slotKey, encrypted).apply {
+            if (slotKey == KEY_TOKEN_ENCRYPTED) remove(KEY_TOKEN_LEGACY)
+        }.apply()
     }
 
     fun clear() {
-        prefs.edit().remove(slotKey).remove(KEY_TOKEN_LEGACY).apply()
+        prefs.edit().remove(slotKey).apply {
+            if (slotKey == KEY_TOKEN_ENCRYPTED) remove(KEY_TOKEN_LEGACY)
+        }.apply()
     }
 
     private fun migrateLegacyToken() {
@@ -93,7 +94,7 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
             hardwareSecretKey()
         }
 
-    private fun softwareSecretKey(): SecretKey {
+    private fun softwareSecretKey(): SecretKey = synchronized(KEY_LOCK) {
         val stored = prefs.getString(KEY_SOFTWARE_KEY, null)
         val bytes = if (stored != null) {
             Base64.decode(stored, Base64.NO_WRAP)
@@ -102,14 +103,14 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
                 prefs.edit().putString(KEY_SOFTWARE_KEY, Base64.encodeToString(generated, Base64.NO_WRAP)).apply()
             }
         }
-        return SecretKeySpec(bytes, "AES")
+        SecretKeySpec(bytes, "AES")
     }
 
     @RequiresApi(Build.VERSION_CODES.M)
-    private fun hardwareSecretKey(): SecretKey {
+    private fun hardwareSecretKey(): SecretKey = synchronized(KEY_LOCK) {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).run {
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).run {
             init(
                 KeyGenParameterSpec.Builder(
                     KEY_ALIAS,
@@ -150,5 +151,6 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
         const val GCM_TAG_BITS = 128
         private const val SOFTWARE_KEY_PREFIX = "s"
         private const val KEY_SOFTWARE_KEY = "legacy_api22_software_key"
+        private val KEY_LOCK = Any()
     }
 }

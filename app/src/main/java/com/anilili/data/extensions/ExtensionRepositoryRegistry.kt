@@ -312,7 +312,22 @@ internal class ExtensionRepositoryRegistry(
             && artifacts.source.identity == installed.identity && artifacts.source.entrySha256 == installed.entrySha256
             && artifacts.source.name == installed.name && artifacts.source.version == installed.version
             && artifacts.source.versionCode == installed.versionCode) { "Installed source headers disagree with signed bytes" }
-        return InstalledExtensionPackage(installed, artifacts)
+        return InstalledExtensionPackage(installed, artifacts, installationAuthority(installed))
+    }
+
+    /** Cheap invalidation token for active contexts; unchanged library writes do not reload code. */
+    suspend fun installedAuthority(ownerKey: String): String = database.registryTransaction {
+        installationAuthority(requireNotNull(installation(ownerKey)?.takeIf { it.active }) { "Source is not installed" })
+    }
+
+    private fun SQLiteDatabase.installationAuthority(installed: InstalledExtensionSource): String {
+        val row = requireNotNull(repository(installed.baseUrl)) { "Installed publisher approval is missing" }
+        return extensionSha256(extensionCanonical(JsonObject(mapOf(
+            "owner" to JsonPrimitive(installed.ownerKey), "origin" to JsonPrimitive(installed.baseUrl),
+            "identity" to JsonPrimitive(installed.identity), "entry" to JsonPrimitive(installed.entrySha256),
+            "installation" to JsonPrimitive(installed.lifecycle),
+            "trust" to extensionJson(trustBytes(row.trust), 32768), "history" to JsonPrimitive(row.stateSha256),
+        ))))
     }
 
     suspend fun uninstallSource(ownerKey: String, expectedLifecycle: Long) {

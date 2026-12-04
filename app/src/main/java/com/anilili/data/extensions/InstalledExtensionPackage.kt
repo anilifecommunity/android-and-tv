@@ -31,7 +31,7 @@ internal class ExtensionPackageBytes(val source: ExtensionPackage, code: ByteArr
     fun provenanceBytes(): ByteArray = provenance.copyOf()
 }
 
-internal data class InstalledExtensionPackage(val installation: InstalledExtensionSource, val artifacts: ExtensionPackageBytes)
+internal data class InstalledExtensionPackage(val installation: InstalledExtensionSource, val artifacts: ExtensionPackageBytes, val authoritySha256: String)
 
 internal data class ExtensionSourceReview(
     val repository: ExtensionRepositoryRecord,
