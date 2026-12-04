@@ -53,7 +53,7 @@ internal class ExtensionRepositoryRegistry(
 ) {
     private data class StageContext(val repository: ExtensionRepositoryRecord, val source: ExtensionPackage,
         val envelope: ByteArray, val ownerKey: String, val installationLifecycle: Long, val cachedArtifacts: List<ByteArray?>)
-    val changes get() = database.changes
+    val changes get() = database.registryChanges
 
     suspend fun repositories(): List<ExtensionRepositoryRecord> = database.registryTransaction {
         query("extension_repositories", null, "active=1", null, null, null, "last_synced_at DESC, base_url").use { rows ->

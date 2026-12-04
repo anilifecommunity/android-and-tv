@@ -22,12 +22,22 @@
       "target": "app/src/test/java/com/anilili/data/extensions/QuickJsHostBrokerTest.kt"
     }
   ],
+  "readingPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL3BhZ2VfY29udGVudC5kYXJ0",
+      "upstreamBlob": "8a3aac645d007d27ff0fe53f8e6cfc762020c2a2",
+      "originalSha256": "5a50bd0c7699cf6fe6d246800f132d84a4947791b68e906fbbc85f9e16c1f1c9",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
+      "adaptedSha256": "ac85603a44af158de97518bf7d3196f050257efaf2ab464781869120d200e63f"
+    }
+  ],
   "adaptations": [
     "Route message channels through bounded native host Promises with fixed failure messages.",
     "Use per-source VM namespaces with prototype-free source/settings maps.",
     "Release native timer work when clearing JavaScript timers.",
     "Keep legacy browser/responseType hints within bounded HTTP text and discard source console messages.",
     "Use standard JVM SHA256/AES-CTR and retained predecessor test vectors with bounded validated inputs.",
-    "Extract plain text using the bounded Jsoup parser with one entity decoding pass and optional paragraph boundaries; never render the result as HTML."
+    "Extract plain text using the bounded Jsoup parser with one entity decoding pass and optional paragraph boundaries; never render the result as HTML.",
+    "Decode ordered reading page/header references and chapter text off main with bounded URL/header/content validation; preserve literal text and structural legacy HTML extraction, ignore source-local filesystem paths and redact validation failures."
   ]
 }
