@@ -27,6 +27,7 @@ class SourcePackageInstallerTest {
     private lateinit var installer: SourcePackageInstaller
     private lateinit var source: ExtensionPackage
     private val publisher = FixtureExtensionPublisher()
+    private lateinit var envelope: ByteArray
     private val gate = CountDownLatch(1)
     private val requested = CountDownLatch(1)
 
@@ -34,7 +35,7 @@ class SourcePackageInstallerTest {
         val context = RuntimeEnvironment.getApplication()
         check(context.getDatabasePath("source-installer.db").parentFile!!.let { it.isDirectory || it.mkdirs() })
         database = MediaDatabase(context, "source-installer.db")
-        val envelope = publisher.publish(1)
+        envelope = publisher.publish(1)
         server = MockWebServer().apply {
             dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -63,6 +64,59 @@ class SourcePackageInstallerTest {
     }
 
     private suspend fun install() = installer.install(publisher.base, source.identity, source.entrySha256)
+
+    @Test fun manualInstallationPreemptsAndJoinsTheSameBackgroundOwner() = runBlocking<Unit> {
+        val background = async { installer.install(publisher.base, source.identity, source.entrySha256, background = true) }
+        withTimeout(5000) { installer.active.first { it.isNotEmpty() } }
+        assertFalse(installer.foregroundBusy.value)
+        assertTrue(withContext(Dispatchers.IO) { requested.await(5, TimeUnit.SECONDS) })
+        val manual = async { install() }
+        withTimeout(5000) { installer.foregroundBusy.first { it } }
+        withTimeout(5000) { background.join() }
+        assertTrue(background.isCancelled)
+        gate.countDown()
+        assertTrue(withTimeout(5000) { manual.await() }.active)
+        assertFalse(installer.foregroundBusy.value)
+    }
+
+    @Test fun automaticUpdatesUseVerifiedInstalledOriginsAndPreserveRollbackOnBadBytes() = runBlocking<Unit> {
+        gate.countDown()
+        val first = install()
+        envelope = publisher.publish(2)
+        assertEquals(1, SourceAutoUpdater(registry, installer).run())
+        val second = registry.installedSources().single()
+        assertEquals(2L, second.versionCode)
+        assertEquals(first.entrySha256, second.previousEntrySha256)
+        assertEquals(0, SourceAutoUpdater(registry, installer).run())
+        val kept = registry.rollbackSource(second.ownerKey, second.lifecycle, 7, 22, "armeabi-v7a")
+        val visited = mutableListOf<String>()
+        assertEquals(0, SourceAutoUpdater(registry, installer).run(kept.ownerKey, visited::add))
+        assertEquals(listOf(kept.ownerKey), visited)
+        assertEquals(kept, registry.installedSources().single())
+        envelope = publisher.publish(3)
+        publisher.artifacts.keys.filter { it.contains("/packages/") }.forEach { publisher.artifacts[it] = "bad-byte-fixture".toByteArray() }
+        assertEquals(0, SourceAutoUpdater(registry, installer).run())
+        assertEquals(kept, registry.installedSources().single())
+        registry.remove(publisher.base)
+        val requests = server.requestCount
+        assertEquals(0, SourceAutoUpdater(registry, installer).run())
+        assertEquals(requests, server.requestCount)
+    }
+
+    @Test fun automaticPassDoesNotInstallAnUnselectedOfferAndStaleLifecycleCannotCommit() = runBlocking<Unit> {
+        gate.countDown()
+        assertEquals(0, SourceAutoUpdater(registry, installer).run())
+        assertTrue(registry.installedSources().isEmpty())
+        val first = install()
+        envelope = publisher.publish(2); registry.refresh(publisher.base)
+        val next = registry.cached(publisher.base)!!.feed.packages.single()
+        registry.uninstallSource(first.ownerKey, first.lifecycle)
+        try {
+            installer.install(publisher.base, next.identity, next.entrySha256, background = true, expectedInstallationLifecycle = first.lifecycle)
+            fail("Stale background intent resurrected an uninstalled source")
+        } catch (_: IllegalStateException) { }
+        assertTrue(registry.installedSources().isEmpty())
+    }
 
     @Test fun oneLogicalOwnerCannotStartDuplicateDownloadsAndExplicitCancellationLeavesNoPackage() = runBlocking<Unit> {
         val work = async { install() }

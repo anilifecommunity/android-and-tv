@@ -800,6 +800,9 @@ object SettingsStore {
     private val _releaseNotifications = MutableStateFlow(true)
     val releaseNotifications = _releaseNotifications.asStateFlow()
 
+    private val _extensionAutoUpdates = MutableStateFlow(true)
+    val extensionAutoUpdates = _extensionAutoUpdates.asStateFlow()
+
     /**
      * Signed broadcasts from the project (see [com.anilili.data.announce.AnnouncementSource]).
      *
@@ -1380,6 +1383,7 @@ object SettingsStore {
     fun setAutoSyncAniList(value: Boolean) = save(AUTO_SYNC, value, _autoSyncAniList)
     fun setPreferDub(value: Boolean) = save(PREFER_DUB, value, _preferDub)
     fun setReleaseNotifications(value: Boolean) = save(RELEASE_NOTIFICATIONS, value, _releaseNotifications)
+    fun setExtensionAutoUpdates(value: Boolean) = save(EXTENSION_AUTO_UPDATES, value, _extensionAutoUpdates)
     fun setAnnouncements(value: Boolean) = save(ANNOUNCEMENTS, value, _announcements)
     fun setSyncSavedToAniList(value: Boolean) = save(SYNC_SAVED_TO_ANILIST, value, _syncSavedToAniList)
     fun setAutoSkipIntroOutro(value: Boolean) = save(AUTO_SKIP_INTRO_OUTRO, value, _autoSkipIntroOutro)
@@ -2195,6 +2199,7 @@ object SettingsStore {
         _autoSyncAniList.value = prefs[AUTO_SYNC] ?: true
         _preferDub.value = prefs[PREFER_DUB] ?: false
         _releaseNotifications.value = prefs[RELEASE_NOTIFICATIONS] ?: true
+        _extensionAutoUpdates.value = prefs[EXTENSION_AUTO_UPDATES] ?: true
         _announcements.value = prefs[ANNOUNCEMENTS] ?: true
         _syncSavedToAniList.value = prefs[SYNC_SAVED_TO_ANILIST] ?: true
         _autoSkipIntroOutro.value = prefs[AUTO_SKIP_INTRO_OUTRO] ?: false
@@ -2372,6 +2377,7 @@ object SettingsStore {
     private val AUTO_SYNC = booleanPreferencesKey("auto_sync_anilist")
     private val PREFER_DUB = booleanPreferencesKey("prefer_dub")
     private val RELEASE_NOTIFICATIONS = booleanPreferencesKey("release_notifications")
+    private val EXTENSION_AUTO_UPDATES = booleanPreferencesKey("extension_auto_updates_v1")
     private val ANNOUNCEMENTS = booleanPreferencesKey("announcements")
     private val SYNC_SAVED_TO_ANILIST = booleanPreferencesKey("sync_saved_to_anilist")
     private val AUTO_SKIP_INTRO_OUTRO = booleanPreferencesKey("auto_skip_intro_outro")
@@ -2516,6 +2522,7 @@ object SettingsStore {
         AUTO_SYNC,
         PREFER_DUB,
         RELEASE_NOTIFICATIONS,
+        EXTENSION_AUTO_UPDATES,
         ANNOUNCEMENTS,
         SYNC_SAVED_TO_ANILIST,
         AUTO_SKIP_INTRO_OUTRO,

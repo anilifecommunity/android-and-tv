@@ -28,6 +28,8 @@ internal class SourceSessionController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutex = Mutex()
     private val changed = MutableStateFlow(0L)
+    private val _foregroundBusy = MutableStateFlow(false)
+    val foregroundBusy = _foregroundBusy.asStateFlow()
     private val entries = linkedMapOf<Pair<String, String>, Entry>()
     private val requests = linkedMapOf<Job, Request>()
     private var closed = false
@@ -135,7 +137,10 @@ internal class SourceSessionController(
         extensionJson(it, 32768)
     })
 
-    private fun signal() { changed.value += 1 }
+    private fun signal() {
+        _foregroundBusy.value = requests.values.any { !it.background && it.job.isActive }
+        changed.value += 1
+    }
 
     private suspend fun acquire(request: Request): Entry {
         while (true) {
