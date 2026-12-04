@@ -35,6 +35,8 @@ import com.anilili.data.model.WatchedFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -2056,18 +2058,31 @@ object SettingsStore {
     }
 
     /** The encrypted profile auth file follows Profiles' existing swap/restart boundary. */
+    private val extensionConfigurationMutex = Mutex()
+
     internal suspend fun extensionSourceConfiguration(baseUrl: String, identity: String): JsonObject = withContext(Dispatchers.IO) {
-        val slot = extensionConfigurationSlot(baseUrl, identity)
-        val text = SecureTokenStore(requireNotNull(appContext), slot).load() ?: return@withContext JsonObject(emptyMap())
-        extensionJson(text.toByteArray(Charsets.UTF_8), 32768)
+        extensionConfigurationMutex.withLock { readExtensionSourceConfiguration(baseUrl, identity) }
     }
 
-    internal suspend fun setExtensionSourceConfiguration(baseUrl: String, identity: String, settings: JsonObject) = withContext(Dispatchers.IO) {
+    private fun readExtensionSourceConfiguration(baseUrl: String, identity: String): JsonObject {
         val slot = extensionConfigurationSlot(baseUrl, identity)
-        val bytes = extensionCanonical(settings)
-        extensionJson(bytes, 32768)
-        SecureTokenStore(requireNotNull(appContext), slot).save(bytes.toString(Charsets.UTF_8))
-        _extensionConfigurationRevision.update { it + 1 }
+        val text = SecureTokenStore(requireNotNull(appContext), slot).load() ?: return JsonObject(emptyMap())
+        return extensionJson(text.toByteArray(Charsets.UTF_8), 32768)
+    }
+
+    internal suspend fun setExtensionSourceConfiguration(baseUrl: String, identity: String, settings: JsonObject,
+        expected: JsonObject? = null, expectedProfileId: String? = null) = withContext(Dispatchers.IO) {
+        extensionConfigurationMutex.withLock {
+            check(expectedProfileId == null || expectedProfileId == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) {
+                "Source settings profile changed"
+            }
+            check(expected == null || readExtensionSourceConfiguration(baseUrl, identity) == expected) { "Source settings changed" }
+            val slot = extensionConfigurationSlot(baseUrl, identity)
+            val bytes = extensionCanonical(settings)
+            extensionJson(bytes, 32768)
+            SecureTokenStore(requireNotNull(appContext), slot).save(bytes.toString(Charsets.UTF_8))
+            _extensionConfigurationRevision.update { it + 1 }
+        }
     }
 
     internal fun extensionConfigurationSlot(baseUrl: String, identity: String): String {
