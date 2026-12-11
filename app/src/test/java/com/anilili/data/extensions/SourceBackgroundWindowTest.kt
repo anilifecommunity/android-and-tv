@@ -7,6 +7,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SourceBackgroundWindowTest {
+    @Test fun foregroundWindowsAreCountedAndCloseIsIdempotent() {
+        val before = SourceForegroundStatus.windows.value
+        val first = SourceForegroundStatus.enter()
+        val second = SourceForegroundStatus.enter()
+        try {
+            assertEquals(before + 2, SourceForegroundStatus.windows.value)
+            first.close(); first.close()
+            assertEquals(before + 1, SourceForegroundStatus.windows.value)
+        } finally { first.close(); second.close() }
+        assertEquals(before, SourceForegroundStatus.windows.value)
+    }
     @Test fun adaptedUpdaterMatchesItsPinnedReceipt() {
         val entry = kotlinx.serialization.json.Json.parseToJsonElement(java.io.File("src/main/assets/extensions/PREDECESSOR.json").readText())
             .jsonObject.getValue("updatePorts").jsonArray.single().jsonObject

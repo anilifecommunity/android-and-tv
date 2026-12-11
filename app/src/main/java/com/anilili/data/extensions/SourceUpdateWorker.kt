@@ -61,7 +61,8 @@ class SourceUpdateWorker(context: Context, params: WorkerParameters) : Coroutine
         SettingsStore.awaitLoaded()
         if (!SettingsStore.extensionAutoUpdates.value) return Result.success()
         val profile = Profiles.activeId.value
-        val busy = combine(PlaybackStatus.isPlaying, AppGraph.sourceSessions.foregroundBusy,
+        val foreground = combine(AppGraph.sourceSessions.foregroundBusy, SourceForegroundStatus.windows) { calls, windows -> calls || windows > 0 }
+        val busy = combine(PlaybackStatus.isPlaying, foreground,
             AppGraph.sourceInstaller.foregroundBusy, SettingsStore.extensionAutoUpdates, Profiles.activeId) { playing, reading, installing, enabled, active ->
             playing || reading || installing || !enabled || active != profile
         }

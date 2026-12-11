@@ -145,5 +145,5 @@ internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: 
         SourceMediaUnit(origin.profileId, origin.configurationSha256, media, unitId, locator, row.sourceText("title")?.takeIf { it.isNotBlank() } ?: "Untitled unit", ordinal,
             row.sourceCount("season"), scanlator, row.sourceText("date", 256), row.artwork("thumbnail", "thumbnailHeaders"),
             row.sourceText("description", 128 * 1024), row.sourceBoolean("filler"), row.sourceText("unavailable", 1024))
-    }
+    }.distinctBy { it.unitId }
 }

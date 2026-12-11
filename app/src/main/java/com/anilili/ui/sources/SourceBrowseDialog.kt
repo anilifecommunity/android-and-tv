@@ -1,0 +1,81 @@
+package com.anilili.ui.sources
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.*
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.anilili.data.extensions.InstalledExtensionSource
+import com.anilili.data.extensions.SourceForegroundStatus
+import com.anilili.ui.components.PageSearch
+import com.anilili.ui.dialogs.*
+
+@Composable
+internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit) {
+    val factory = remember(source.ownerKey) { object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey) as T
+    } }
+    val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}", factory = factory)
+    val state by vm.state.collectAsState()
+    val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    DisposableEffect(vm, lifecycle) {
+        var window: AutoCloseable? = null
+        fun start() { if (window == null) { window = SourceForegroundStatus.enter(); vm.show() } }
+        fun stop() { vm.stop(); window?.close(); window = null }
+        val observer = LifecycleEventObserver { _, event -> when (event) {
+            Lifecycle.Event.ON_START -> start()
+            Lifecycle.Event.ON_STOP -> stop()
+            else -> Unit
+        } }
+        lifecycle?.addObserver(observer)
+        if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) start()
+        onDispose { lifecycle?.removeObserver(observer); stop() }
+    }
+    val back = { if (state.detailsOpen) vm.back() else onDismiss() }
+    MidnightPage(onDismiss = back) {
+        Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
+            style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(vertical = 16.dp)) {
+            if (!state.detailsOpen) {
+                item {
+                    PageSearch(state.query, vm::query, "Search this source", "Clear catalogue search", resultSummary = "${state.items.size} results")
+                    MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
+                }
+                items(state.items, key = { "${it.ref.kind.name}:${it.ref.mediaKey}" }) { item ->
+                    MidnightSettingRow(item.title, description = listOfNotNull(item.ref.format, item.status).joinToString(" · ").ifEmpty { null },
+                        onClick = { vm.select(item) }, enabled = !state.busy)
+                }
+                if (!state.busy && state.page > 0 && state.items.isEmpty()) item { Text("No visible results on these pages.") }
+                if (state.more) item { MidnightQuietAction("Load more", vm::more, enabled = !state.busy) }
+            } else {
+                state.detail?.let { detail ->
+                    detail.description?.let { item { Text(it) } }
+                    val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
+                    if (credits.isNotEmpty()) item { Text(credits, style = MaterialTheme.typography.bodyMedium) }
+                    if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
+                }
+                state.units?.let { units ->
+                    if (units.isEmpty()) item { Text("This source returned no chapters or episodes.") }
+                    items(units, key = { it.unitId }) { unit ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(unit.title, style = MaterialTheme.typography.titleMedium)
+                            val subtitle = listOfNotNull(unit.season?.let { "Season $it" }, unit.ordinal, unit.scanlatorLabel, unit.unavailable).joinToString(" · ")
+                            if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+            if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            state.message?.let { message -> item { MidnightInlineNotice(message) } }
+        }
+        MidnightFilledAction(if (state.detailsOpen) "Back to results" else "Close", back)
+    }
+}
