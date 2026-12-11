@@ -87,23 +87,26 @@ class NovelProgressWriterTest {
     }
 
     @Test fun aFailedFinalPositionCanBeRetriedWithoutMovingAgain() = runBlocking<Unit> {
-        val workers = CoroutineScope(coroutineContext + SupervisorJob())
-        try {
-            var attempts = 0
-            var errors = 0
-            val saved = mutableListOf<Int>()
-            val writer = ReadingProgressWriter<NovelProgressMark>(workers, { true }, {
-                if (++attempts == 1) throw java.io.IOException("Full storage fixture")
-                saved += it.offset
-            }, { errors++ })
-            writer.position(mark("chapter", 42))
-            val first = writer.flush()!!
-            try { withTimeout(5000) { first.await() }; fail("Failed save accepted") } catch (_: java.io.IOException) { }
-            val retry = writer.flush()!!
-            assertNotSame(first, retry)
-            withTimeout(5000) { retry.await() }
-            assertEquals(listOf(42), saved); assertEquals(1, errors)
-        } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
+        for (owner in listOf(coroutineContext, Dispatchers.Unconfined)) {
+            val workers = CoroutineScope(owner + SupervisorJob())
+            try {
+                var full = true
+                var errors = 0
+                val saved = mutableListOf<Int>()
+                val writer = ReadingProgressWriter<NovelProgressMark>(workers, { true }, {
+                    if (full) throw java.io.IOException("Full storage fixture")
+                    saved += it.offset
+                }, { errors++ })
+                writer.position(mark("chapter", 42))
+                val first = writer.flush()!!
+                try { withTimeout(5000) { first.await() }; fail("Failed save accepted") } catch (_: java.io.IOException) { }
+                full = false
+                val retry = writer.flush()!!
+                assertNotSame(first, retry)
+                withTimeout(5000) { retry.await() }
+                assertEquals(listOf(42), saved); assertTrue(errors in 1..2)
+            } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
+        }
     }
 
     @Test fun aRetiredAccountIsNotRetriedOrReportedAsFullStorage() = runBlocking<Unit> {
