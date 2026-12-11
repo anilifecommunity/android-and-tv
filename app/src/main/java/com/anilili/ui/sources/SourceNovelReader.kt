@@ -1,6 +1,7 @@
 package com.anilili.ui.sources
 
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
@@ -10,14 +11,27 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.anilili.R
 import com.anilili.data.extensions.SourceMediaUnit
 import com.anilili.data.reading.NovelDocument
+import com.anilili.data.reading.ReaderPreferences
+import com.anilili.data.reading.novelWordSpacing
+import com.anilili.data.reading.withBlockUnits
 import com.anilili.ui.adaptive.focusHighlight
 import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.launch
@@ -29,15 +43,28 @@ import kotlin.math.roundToInt
 @Composable
 internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, message: String?,
     onPosition: (SourceMediaUnit, Int, Int) -> Unit, onRead: (SourceMediaUnit, Boolean) -> Unit, onClose: () -> Unit) {
+    var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
+    var settingsOpen by remember(reader) { mutableStateOf(false) }
+    var currentOffset by remember(reader) { mutableIntStateOf(reader.offset) }
+    val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
+    val preferences = settings?.effective
     MidnightPage(onDismiss = onClose) {
+        if (preferences != null) ReaderComfort(preferences)
         Text(reader.unit.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (reader.chapterLabel.isNotEmpty()) Text(reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
         if (reader.preview) MidnightInlineNotice("Preview: reading progress is not saved.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         val document = reader.document
-        if (document != null && document.hasContent) {
-            key(document, reader.unit) {
-                NovelTextViewport(document, reader.offset, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
+        if (preferences == null) {
+            if (settingsFailed) {
+                MidnightInlineNotice("Reader settings could not be loaded.")
+                MidnightQuietAction("Retry settings", { preferencesAttempt++ })
+            } else LinearProgressIndicator(Modifier.fillMaxWidth())
+            Spacer(Modifier.weight(1f))
+        } else if (document != null && document.hasContent) {
+            key(document, reader.unit, preferences) {
+                NovelTextViewport(document, currentOffset, preferences, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
+                    currentOffset = offset
                     onPosition(reader.unit, offset, permille)
                 }
             }
@@ -47,6 +74,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, me
             }
         }
         message?.let { MidnightInlineNotice(it) }
+        MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = settings != null)
         if (!busy && document == null) MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MidnightQuietAction("Previous", { reader.previous?.let { onRead(it, reader.preview) } }, Modifier.weight(1f), enabled = !busy && reader.previous != null && reader.previous.unavailable == null)
@@ -54,10 +82,43 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, me
         }
         MidnightFilledAction("Back to chapters", onClose)
     }
+    if (settingsOpen && settings != null) ReaderSettingsDialog(reader.unit, settings, onClose = { settingsOpen = false })
 }
 
 @Composable
-private fun NovelTextViewport(document: NovelDocument, restoredOffset: Int, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+    val fontSize = preferences.number("fontSize")
+    val lineHeight = fontSize * preferences.number("lineHeight")
+    val physicalLineHeight = with(LocalDensity.current) { maxOf(lineHeight.sp.toPx(), (fontSize * 2).sp.toPx()) }
+    // A large accessibility font in a narrow column must not create a text item above layout's height limit.
+    val maximum = (60_000 / physicalLineHeight).toInt().coerceIn(2, 2048)
+    var adapted by remember(source, maximum) { mutableStateOf<NovelDocument?>(if (maximum == 2048) source else null) }
+    LaunchedEffect(source, maximum) { if (adapted == null) adapted = source.withBlockUnits(maximum) }
+    val document = adapted
+    if (document == null) { Box(modifier) { LinearProgressIndicator(Modifier.fillMaxWidth()) }; return }
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    key(document, density.density, density.fontScale, configuration.screenWidthDp, configuration.screenHeightDp) {
+        NovelTextList(document, restoredOffset, preferences, modifier, onPosition)
+    }
+}
+
+@Composable
+private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+    val fontSize = preferences.number("fontSize")
+    val lineHeight = fontSize * preferences.number("lineHeight")
+    val initialOffset = remember(document) { restoredOffset }
+    val theme = preferences.text("theme")
+    val tone = when (theme) { "black" -> Color.Black; "sepia" -> Color(0xFF2A2118); else -> MaterialTheme.colorScheme.background }
+    val background = lerp(Color.Black, tone, preferences.number("novelBgOpacity").toFloat())
+    val foreground = if (background.luminance() < 0.35f) Color(0xFFE8EAED) else Color(0xFF121212)
+    val family = when (preferences.text("fontFamily")) {
+        "serif" -> FontFamily.Serif
+        "system" -> FontFamily.Default
+        else -> remember { FontFamily(Font(R.font.inter_regular)) }
+    }
+    val letter = preferences.number("letterSpacing")
+    val word = preferences.number("wordSpacing")
     val list = rememberLazyListState()
     val layouts = remember { mutableMapOf<Int, TextLayoutResult>() }
     var layoutRevision by remember { mutableIntStateOf(0) }
@@ -69,8 +130,8 @@ private fun NovelTextViewport(document: NovelDocument, restoredOffset: Int, modi
     LaunchedEffect(list) {
         list.interactionSource.interactions.collect { if (it is DragInteraction.Start) userMoved = true }
     }
-    LaunchedEffect(document, restoredOffset) {
-        val index = document.blockAt(restoredOffset) ?: return@LaunchedEffect
+    LaunchedEffect(document) {
+        val index = document.blockAt(initialOffset) ?: return@LaunchedEffect
         if (!userMoved) {
             list.scrollToItem(index)
             val layout = withTimeoutOrNull(3000) {
@@ -78,7 +139,7 @@ private fun NovelTextViewport(document: NovelDocument, restoredOffset: Int, modi
                 layouts[index]
             }
             if (layout != null && !userMoved) {
-                val within = (restoredOffset - document.blocks[index].start).coerceIn(0, document.blocks[index].text.length)
+                val within = (initialOffset - document.blocks[index].start).coerceIn(0, document.blocks[index].text.length)
                 val line = layout.getLineForOffset(within)
                 list.scrollToItem(index, layout.getLineTop(line).roundToInt().coerceAtLeast(0))
             }
@@ -97,18 +158,22 @@ private fun NovelTextViewport(document: NovelDocument, restoredOffset: Int, modi
             }
         }
     }
-    LazyColumn(modifier.focusRequester(focus).focusHighlight().focusable().onPreviewKeyEvent { event ->
+    LazyColumn(modifier.background(background).focusRequester(focus).focusHighlight().focusable().onPreviewKeyEvent { event ->
         val direction = when (event.key) { Key.DirectionDown, Key.PageDown -> 1; Key.DirectionUp, Key.PageUp -> -1; else -> 0 }
         if (event.type == KeyEventType.KeyDown && direction != 0 && (if (direction > 0) list.canScrollForward else list.canScrollBackward)) {
             userMoved = true
             scope.launch { list.scrollBy(direction * (list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset) * 0.75f) }
             true
         } else false
-    }, state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)) {
+    }, state = list, contentPadding = PaddingValues(horizontal = preferences.number("marginWidth").dp, vertical = 16.dp)) {
         itemsIndexed(document.blocks, key = { _, block -> block.start }) { index, block ->
             DisposableEffect(index) { onDispose { layouts.remove(index) } }
             val style = MaterialTheme.typography.bodyLarge
-            Text(block.text, style = style.copy(lineHeight = style.fontSize * 1.6f), onTextLayout = {
+            val text = remember(block, letter, word) { novelWordSpacing(block.text, letter, word) }
+            val paragraph = if (block.text.endsWith("\n\n")) preferences.number("paragraphSpacing").dp else 0.dp
+            Text(text, Modifier.padding(bottom = paragraph), color = foreground,
+                style = style.copy(fontFamily = family, fontSize = fontSize.sp, lineHeight = lineHeight.sp, letterSpacing = letter.sp,
+                    textAlign = if (preferences.flag("textAlignJustify")) TextAlign.Justify else TextAlign.Start), onTextLayout = {
                 layouts[index] = it; layoutRevision++
             })
         }

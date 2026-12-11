@@ -4,6 +4,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -26,6 +29,16 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
     var view by remember(reader) { mutableStateOf<SourcePageView?>(null) }
     var error by remember(reader) { mutableStateOf(false) }
     var turning by remember(reader) { mutableStateOf(false) }
+    var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
+    var settingsOpen by remember(reader) { mutableStateOf(false) }
+    val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
+    val preferences = settings?.effective
+    val background = when (preferences?.text("mangaBackground")) {
+        "white" -> Color.White
+        "gray" -> Color(0xFF121212)
+        "system" -> MaterialTheme.colorScheme.background
+        else -> Color.Black
+    }.toArgb()
     val scope = rememberCoroutineScope()
     val currentPosition by rememberUpdatedState(onPosition)
     fun turn(step: Int) {
@@ -42,12 +55,20 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
         }
     }
     MidnightPage(onDismiss = onClose) {
+        if (preferences != null) ReaderComfort(preferences)
         Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
         if (reader.preview) MidnightInlineNotice("Preview: reading progress is not saved.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (turning) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { MidnightInlineNotice(it) }
-        if (!busy && reader.pages.isEmpty()) {
+        if (preferences == null) {
+            if (settingsFailed) {
+                MidnightInlineNotice("Reader settings could not be loaded.")
+                MidnightQuietAction("Retry settings", { preferencesAttempt++ })
+            } else LinearProgressIndicator(Modifier.fillMaxWidth())
+            Spacer(Modifier.weight(1f))
+        } else if (!busy && reader.pages.isEmpty()) {
             Text("This chapter has no readable pages.")
             MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
             Spacer(Modifier.weight(1f))
@@ -55,15 +76,20 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
             key(reader, page, retry) {
                 val selected = reader.pages[page]
                 val selectedPage = page
-                AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->
+                var pageLoading by remember { mutableStateOf(true) }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
                     SourcePageView(context, open = { width, height ->
                         val budget = sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
                             hasConservativeMemoryBudget(context), width, height)
                         SourceTiledPage.open(AppGraph.sourceImages.load(selected), budget)
                     }, verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(selected.authority)) }, initialFraction = fraction,
                         position = { next -> fraction = next; currentPosition(reader.unit, selectedPage, next) },
-                        turn = ::turn, failed = { error = true }).also { view = it }
-                }, onRelease = { released -> if (view === released) view = null; released.dispose() })
+                        turn = ::turn, failed = { error = true }, initialPreferences = preferences, loading = { pageLoading = it }).also { view = it }
+                }, update = { it.configure(preferences, background) },
+                    onRelease = { released -> if (view === released) view = null; released.dispose() })
+                if (pageLoading) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                }
             }
             if (error) {
                 MidnightInlineNotice("The page or saved position is unavailable. Check storage and connection, then retry.")
@@ -85,6 +111,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
             MidnightQuietAction("Previous chapter", { reader.previous?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.previous?.unavailable == null && reader.previous != null)
             MidnightQuietAction("Next chapter", { reader.next?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.next?.unavailable == null && reader.next != null)
             MidnightQuietAction("Chapters", onClose)
+            MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = settings != null)
         }
     }
+    if (settingsOpen && settings != null) ReaderSettingsDialog(reader.unit, settings, onClose = { settingsOpen = false })
 }

@@ -138,7 +138,65 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
-      "adaptedSha256": "3d95e71e40e4feae94f6f74e8c04d7f18776adda66f23d302881d77ad2e13eec"
+      "adaptedSha256": "145856d8d90fd7ec8fa63a340219a378eb57f049c74664b53e655e327debe377"
+    }
+  ],
+  "readerPreferencePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfcHJlZnMuZGFydA==",
+      "upstreamBlob": "c587ca227ed12d10a14df22996cc2489283abc1a",
+      "originalSha256": "1bf2fad866c344167d022f54d7c62c37fb73b4e551fa10fe147b5e1531f1e600",
+      "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
+      "adaptedSha256": "3847223f9d163afd915fec1920e7f75ae0d14bb2c81ea25434cc4244c8a3b37e"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfb3ZlcnJpZGVzLmRhcnQ=",
+      "upstreamBlob": "1f64cde45fe69a217b09ca45504aa9564292c8df",
+      "originalSha256": "b30fcb0407c8f80fd1a8e46229728e2c7d279eb5a46b714e6edbbc01cb502a17",
+      "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
+      "adaptedSha256": "3847223f9d163afd915fec1920e7f75ae0d14bb2c81ea25434cc4244c8a3b37e"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfc2V0dGluZ3MuZGFydA==",
+      "upstreamBlob": "bfe7244648d70e539c493c6e1c026f58823e2459",
+      "originalSha256": "3d5bde826c66c7c2670cf762f7065730ff3ddff523d8686f575d722fa3f50579",
+      "target": "app/src/main/java/com/anilili/data/reading/ReaderDisplay.kt",
+      "adaptedSha256": "bc652e657e1fda8bd53fbad31e6c6eaf2c0e33dbdea36af7f5a01bfed15665b7"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9yZWFkZXJfY29tZm9ydC5kYXJ0",
+      "upstreamBlob": "f8dd521cfc823902f104abbf2dffcb7710dd2871",
+      "originalSha256": "5a9ee33e8f934418c0282396ade06305de8977c749a215d6bc93c3eef06f5659",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderComfort.kt",
+      "adaptedSha256": "59c3efd409a8857c9135a8483468b57687d08249f6b81964997fe97d67249376"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3ByZWZzX2RlZmF1bHRzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "c2aa9cd6d8af50ae850aea637adde1ec9ace0497",
+      "originalSha256": "df0b893fb959cf3b403c748b18368e11c91baf22f44004cc915033fd2c731778",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
+      "adaptedSha256": "1e7d76871de77ef5b26a04dc37a4faa406916a2589feedab509d39912cbe3b8f"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3ByZWZzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "e277f206295b62da112e4be9315bb46631fd15fc",
+      "originalSha256": "b4fb139b7c0001cfda433406e29d4c19420acd96162f400a23eee0ff8e7b94b3",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
+      "adaptedSha256": "1e7d76871de77ef5b26a04dc37a4faa406916a2589feedab509d39912cbe3b8f"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX292ZXJyaWRlc190ZXN0LmRhcnQ=",
+      "upstreamBlob": "6a49accb8d6143ad9260ff826b62fe3e3c0917a3",
+      "originalSha256": "cc8424ef01957d226388a6dbb9933d49cdbb265d714f8758858b5220ddb30c37",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
+      "adaptedSha256": "1e7d76871de77ef5b26a04dc37a4faa406916a2589feedab509d39912cbe3b8f"
+    },
+    {
+      "sourcePathB64": "dGVzdC9yZWFkaW5nL3JlYWRlcl9zZXR0aW5nc190ZXN0LmRhcnQ=",
+      "upstreamBlob": "7e433b84b183a4434dc4666d48450aa35c5c1c68",
+      "originalSha256": "53c55560d7731956aa4c1057a5917cc9eb8882edbfe3510017f3a53aece27a39",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderDisplayTest.kt",
+      "adaptedSha256": "3c7db71fd2f9135ad7edacd9288203a1c4ed7303c8b2fe0e64d49a3c4f5b2323"
     }
   ],
   "progressPorts": [
@@ -174,6 +232,7 @@
     }
   ],
   "adaptations": [
+    "Port the display/comfort subset of reader defaults, numeric coercion, background migration, independent title fit overrides, native fit geometry and standard colour matrices into existing profile-local storage and house controls. Restore the actual prior window brightness, awake flag, system bars and phone orientation on stop/disposal; TV does not lock orientation. Keep text anchors intact through word-spacing spans, style reflow and bounded large-font text subdivision. Retain current bitmap ownership and display loading truthfully. Remaining modes, auto-webtoon, double-page, custom tint, tap/volume/auto-scroll, pagination, translation and backup/cloud integration continue with their original cases; these subset ports do not claim the full preference/reader implementation.",
     "Adapt the pinned page painter and non-restarting refinement throttle to a physical-pixel native viewport with counted displayed frame ownership. Finish an in-flight tile before catching up to the newest viewport; batch cached tile publication and keep gesture geometry immediate. Expose native fit/zoom/pan and keyboard page/scroll controls through house reader chrome. Opaque image anchors retain duplicate occurrence and exact within-page progress without exporting URLs or headers; whole-chapter fractions and legacy page resumes remain compatible. Reject delayed reading saves/manual marks transactionally after guest/account/profile changes. RTL/webtoon modes, preferences, prefetch/offline/history integration continue separately.",
     "Adapt coarse-first tiled page ownership and physical-pixel viewport sampling to native bitmap leases, serialized byte-bounded detail caching and a bounded raster fallback. Preserve in-use frame references across eviction, close staging/decoder/cache owners deterministically and reject invalid dimensions/allocations. Keep the existing RAM policy and global image cache unchanged. Native reader/controller integration and the remaining scroll/prefetch cases are separate work; these primitives alone do not provide a reader.",
     "Port chapter navigation and its test cases with exact decimal ordinals and normalized visible scanlator groups. Keep the selected group and hand over only to a further chapter number; labels count chapter ordinals rather than duplicate release rows. Sort fully numbered inputs stably before navigation; unnumbered extras retain explicit source order.",

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.RectF
 import android.view.*
 import com.anilili.data.reading.*
@@ -14,18 +15,23 @@ import kotlin.math.min
 /** The view owns displayed leases; its worker owns the page and never draws on the UI thread. */
 internal class SourcePageView(context: Context, private val open: suspend (Int, Int) -> SourceTiledPage,
     private val verify: suspend () -> Unit, private val initialFraction: Double,
-    private val position: (Double) -> Unit, private val turn: (Int) -> Unit, private val failed: () -> Unit) : View(context) {
+    private val position: (Double) -> Unit, private val turn: (Int) -> Unit, private val failed: () -> Unit,
+    initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {}) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var requests: Channel<SourceTileViewport>? = null
     private var epoch = 0L
     private var disposed = false
     private var paused = false
+    private var initialized = false
     private var frame: SourceTileFrame? = null
     private var viewport: SourceTileViewport? = null
-    private var fitWidth = true
+    private var fitMode = initialPreferences.text("fitMode")
+    private var preferences: ReaderPreferences? = null
+    private var background = Color.BLACK
     private var drawnFraction: Double? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val focusPaint = Paint().apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 3f }
     private var lastX = 0f
     private var lastY = 0f
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -38,16 +44,19 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         isFocusable = true; isFocusableInTouchMode = true
         contentDescription = "Reading page. Use arrow keys to pan or change pages."
         setBackgroundColor(Color.BLACK)
+        initialized = true
     }
 
     private fun start() {
-        if (disposed || paused || worker != null || !isAttachedToWindow || !isShown || windowVisibility != VISIBLE || width <= 0 || height <= 0) return
+        if (!initialized || disposed || paused || worker != null || !isAttachedToWindow || !isShown || windowVisibility != VISIBLE || width <= 0 || height <= 0) return
         val number = ++epoch
         val channel = Channel<SourceTileViewport>(Channel.CONFLATED)
         requests = channel
         val windowWidth = width; val windowHeight = height
+        loading(true)
         worker = scope.launch {
             var page: SourceTiledPage? = null
+            var presented = false
             try {
                 withContext(Dispatchers.IO) {
                     val opened = open(windowWidth, windowHeight).also { page = it }
@@ -70,13 +79,14 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                             withContext(Dispatchers.Main.immediate) {
                                 if (number != epoch) throw CancellationException()
                                 replaceFrame(next); transferred = true
+                                if (!presented) { presented = true; loading(false) }
                             }
                         } finally { if (!transferred) next.close() }
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: OutOfMemoryError) { if (number == epoch) { replaceFrame(null); failed() } }
-            catch (_: Exception) { if (number == epoch) { replaceFrame(null); failed() } }
+            catch (_: OutOfMemoryError) { if (number == epoch) { replaceFrame(null); loading(false); failed() } }
+            catch (_: Exception) { if (number == epoch) { replaceFrame(null); loading(false); failed() } }
             finally { withContext(NonCancellable + Dispatchers.IO) { page?.close() } }
         }
     }
@@ -89,9 +99,11 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     }
 
     private fun stop() {
+        if (!initialized) return
         epoch++; requests?.close(); requests = null
         worker?.cancel(); worker = null
         replaceFrame(null)
+        loading(false)
     }
     fun dispose() { disposed = true; stop(); scope.cancel() }
     fun pause() { paused = true; stop() }
@@ -115,11 +127,26 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         start()
     }
 
-    private fun fitScale(imageWidth: Int, imageHeight: Int): Double = if (fitWidth) width.toDouble() / imageWidth
-        else min(width.toDouble() / imageWidth, height.toDouble() / imageHeight)
+    private fun fitScale(imageWidth: Int, imageHeight: Int): Double = readerFitScale(fitMode, imageWidth, imageHeight, width, height)
     fun fit(width: Boolean) {
-        fitWidth = width
+        fitMode = if (width) "width" else "contain"
         viewport?.let { update(it.rescale(fitScale(it.imageWidth, it.imageHeight), this.width / 2.0, height / 2.0)) }
+    }
+    fun configure(next: ReaderPreferences, backgroundColor: Int) {
+        if (next == preferences && backgroundColor == background) return
+        val fitChanged = next.text("fitMode") != preferences?.text("fitMode")
+        preferences = next; background = backgroundColor
+        paint.colorFilter = readerColorMatrix(next.text("colorFilter"))?.let(::ColorMatrixColorFilter)
+        setBackgroundColor(backgroundColor)
+        if (fitChanged) {
+            fitMode = next.text("fitMode")
+            viewport?.let { before ->
+                val fraction = if (before.maxTop > 0) before.top / before.maxTop else 0.0
+                val fitted = SourceTileViewport(before.imageWidth, before.imageHeight, width, height, fitScale(before.imageWidth, before.imageHeight))
+                update(SourceTileViewport(before.imageWidth, before.imageHeight, width, height, fitted.scale, top = fitted.maxTop * fraction))
+            }
+        }
+        invalidate()
     }
     fun zoom(factor: Double, x: Double = width / 2.0, y: Double = height / 2.0) {
         val before = viewport ?: return
@@ -142,8 +169,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
             }
         } finally { canvas.restoreToCount(saved) }
         if (isFocused) {
-            paint.color = Color.WHITE; paint.style = Paint.Style.STROKE; paint.strokeWidth = 3f
-            canvas.drawRect(2f, 2f, width - 2f, height - 2f, paint); paint.style = Paint.Style.FILL
+            canvas.drawRect(2f, 2f, width - 2f, height - 2f, focusPaint)
         }
         val fraction = if (band.maxTop == 0.0) 1.0 else band.top / band.maxTop
         if (fraction != drawnFraction) { drawnFraction = fraction; position(fraction) }
