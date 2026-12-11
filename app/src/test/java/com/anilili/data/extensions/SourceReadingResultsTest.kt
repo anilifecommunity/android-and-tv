@@ -49,6 +49,7 @@ class SourceReadingResultsTest {
         })
         assertEquals("One &lt;tag&gt;\n\nTwo", html.text)
         assertEquals("Chapter one", html.title)
+        assertEquals("Legacy &lt;literal&gt;", decodeSourceChapterText(JsonPrimitive("<p>Legacy &amp;lt;literal&amp;gt;</p><script>private</script>")).text)
         assertEquals("https://books.example/book.html#2", html.nextChapterLocator)
         assertFalse(html.toString().contains("One"))
     }

@@ -28,7 +28,7 @@
       "upstreamBlob": "8a3aac645d007d27ff0fe53f8e6cfc762020c2a2",
       "originalSha256": "5a50bd0c7699cf6fe6d246800f132d84a4947791b68e906fbbc85f9e16c1f1c9",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "ac85603a44af158de97518bf7d3196f050257efaf2ab464781869120d200e63f"
+      "adaptedSha256": "e4571d2ef8d9c8e9c9ac627591d76aef0de567a368245c0a30e74aa7efe74cf2"
     }
   ],
   "settingsPorts": [
@@ -38,6 +38,45 @@
       "originalSha256": "a3e1a4908966669d3a3d874b1e381d8ae352ddebe889bec3485087e01d02d5b2",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt",
       "adaptedSha256": "e958aefb02a6c9d8fb8edb0c20e654eed4d5407333278592de9b073728da8505"
+    }
+  ],
+  "catalogPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2l0ZW0uZGFydA==",
+      "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
+      "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
+      "adaptedSha256": "80cd89e7708464692ec1e6eb9d99df65a9d07af70250fab6c81f650b5f7ea505"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL2VwaXNvZGUuZGFydA==",
+      "upstreamBlob": "ee1e8d1d32317b04e5654748891ad78d08facc2d",
+      "originalSha256": "6c4befe5b3bca403b0bec462cb5f8c1317ad00d29586bd1ce3e88d5f179ed94f",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
+      "adaptedSha256": "80cd89e7708464692ec1e6eb9d99df65a9d07af70250fab6c81f650b5f7ea505"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2RldGFpbC5kYXJ0",
+      "upstreamBlob": "200bf182618c295a9c8df5abcb196f7ab0e0f629",
+      "originalSha256": "b49bfc8a50e87bca439bdad3b40070eef8709d10e267a2ed2d3a6f125b5095fc",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
+      "adaptedSha256": "80cd89e7708464692ec1e6eb9d99df65a9d07af70250fab6c81f650b5f7ea505"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvYmFzZV9wcm92aWRlci5kYXJ0",
+      "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
+      "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
+      "adaptedSha256": "178169a2e891b7934bef562b69d01883ff1bb4139d9c498f0223a012a8c11b2f"
+    }
+  ],
+  "compatibilityPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvcHJvdmlkZXJfbWFuYWdlci5kYXJ0",
+      "upstreamBlob": "7cd4c66c03248046ace2a4be446956d6dde0ccc1",
+      "originalSha256": "d11245f9e3148bdace1cab38576791fde691ba50761e632c30d4c35fcdc26919",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
+      "adaptedSha256": "e4571d2ef8d9c8e9c9ac627591d76aef0de567a368245c0a30e74aa7efe74cf2"
     }
   ],
   "updatePorts": [
@@ -58,6 +97,8 @@
     "Extract plain text using the bounded Jsoup parser with one entity decoding pass and optional paragraph boundaries; never render the result as HTML.",
     "Decode ordered reading page/header references and chapter text off main with bounded URL/header/content validation; preserve literal text and structural legacy HTML extraction, ignore source-local filesystem paths and redact validation failures.",
     "Retain the four source settings types and coercion/default rules with bounded forms, explicit unsupported-row notices and ambiguity rejection. Native Anilife controls save edits atomically to encrypted origin/profile-bound settings and preserve unknown fields.",
+    "Adapt source media/detail/unit contracts to typed native identities, retaining optional metadata, independent source paging and fractional/grouped chapter order. Source claims do not grant tracker identity. Guard exact origin/profile before source invocation and reject retired invocation receipts after decoding; raw locators/headers remain private and outside portable references. This bounded initial adapter does not claim every richer metadata/reader/video field yet.",
+    "Retain legacy getText precedence and raw HTML-string responses, structurally sanitizing legacy HTML while preserving explicit text payloads verbatim. Forward category hints and fall back between episode/chapter methods only when the primary is absent.",
     "Adapt installed-source updates through the same verified installer as manual updates, preserving selected origins and failed working versions. A bounded unique WorkManager job yields to foreground work, checkpoints an opaque owner cursor for fairness and skips the exact package rejected by a manual rollback. Native ecosystem updates follow their respective adapters."
   ]
 }

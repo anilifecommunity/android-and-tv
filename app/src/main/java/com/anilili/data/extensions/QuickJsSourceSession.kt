@@ -14,9 +14,9 @@ import kotlin.coroutines.resumeWithException
 
 internal enum class SourceMethod(val function: String, val fallback: String? = null) {
     INFO("getInfo"), SETTINGS("getSettings"), HOME("getHome"), HOME_PAGE("getHomePage"),
-    POPULAR("popular"), SEARCH("search"), DETAIL("getDetail"), EPISODES("getEpisodes"),
+    POPULAR("popular"), SEARCH("search"), DETAIL("getDetail"), EPISODES("getEpisodes", "getChapters"),
     STREAMS("getVideoSources"), PAGES("getPages"), CHAPTERS("getChapters", "getEpisodes"),
-    TEXT("getChapterContent", "getText");
+    TEXT("getText", "getChapterContent");
 
     val capability: String? get() = when (this) {
         INFO -> null

@@ -46,10 +46,16 @@ class SourceSessionControllerTest {
     private val code = """
         var count = 0;
         function getInfo(){return ++count}
-        async function search(query){
+        async function search(query, page, opts){
+            if (query === 'catalogue-fixture') return {items:[{id:'book',title:'native-'+page+'-'+opts.category,
+                url:'https://books.example/book?sourceToken=private-fixture',type:'novel'}],hasMore:true};
             var reply = await fetch(query);
             return {count:++count, setting:__settings['fixture-source'].token, body:await reply.text()};
         }
+        function getDetail(url, opts){if(!opts || opts.category!=='dub') throw new Error('category fixture'); return {id:'book',title:'Book',url:url,type:'novel',chapters:[
+            {id:'c1',title:'Chapter',url:'https://books.example/chapter#0',number:1.5}]};}
+        function getChapters(url, opts){return getDetail(url, opts).chapters;}
+        function getChapterContent(url){return {text:__settings['fixture-source'].token,title:'Chapter',nextUrl:''};}
     """.trimIndent()
 
     @Before fun open() = runBlocking<Unit> {
@@ -139,6 +145,56 @@ class SourceSessionControllerTest {
         registry.refresh(primary.base)
         try { runtime.call(first.ownerKey, "detail", SourceMethod.INFO); fail("Revoked source ran") } catch (_: IllegalArgumentException) { }
         assertEquals(0, created.get())
+    }
+
+    @Test fun boundResultsRejectForeignAndStaleAuthority() = runBlocking<Unit> {
+        val runtime = runtime()
+        val source = registry.loadInstalledPackage(first.ownerKey, 7, 22, "armeabi-v7a").artifacts.source
+        val own = SourceCatalogOrigin(first.baseUrl, source).ref("book", com.anilili.data.model.MediaKind.NOVEL, null)
+        val other = SourceCatalogOrigin(second.baseUrl, source).ref("book", com.anilili.data.model.MediaKind.NOVEL, null)
+        try { runtime.callWithReceipt(first.ownerKey, "catalogue", SourceMethod.INFO, expectedMedia = other); fail("Foreign locator sent to source") }
+        catch (_: IllegalArgumentException) { }
+        try { runtime.callWithReceipt(first.ownerKey, "catalogue", SourceMethod.INFO, expectedMedia = own, expectedProfile = "another-profile"); fail("Foreign profile admitted") }
+        catch (_: IllegalStateException) { }
+        assertEquals(0, created.get())
+        val result = runtime.callWithReceipt(first.ownerKey, "catalogue", SourceMethod.INFO, expectedMedia = own, expectedProfile = profile)
+        assertEquals(first, result.installation)
+        assertEquals(source.entrySha256, result.source.entrySha256)
+        assertEquals(JsonPrimitive(1), result.value)
+        assertEquals("SourceCallResult", result.toString())
+        runtime.requireCurrent(result)
+        configurations[first.baseUrl] = buildJsonObject { put("token", "private-new-configuration") }
+        try { runtime.requireCurrent(result); fail("Stale configuration receipt accepted") } catch (_: IllegalStateException) { }
+        profile = "another-profile"
+        try { runtime.requireCurrent(result); fail("Stale profile receipt accepted") } catch (_: IllegalStateException) { }
+    }
+
+    @Test fun typedCatalogueUsesNativeArgumentsAndCannotSendPrivateLocatorsToAnotherSourceOrProfile() = runBlocking<Unit> {
+        val runtime = runtime()
+        val catalogue = SourceCatalogRepository(runtime)
+        val page = catalogue.search(first.ownerKey, "catalogue", "catalogue-fixture", 3, "dub")
+        val item = page.items.single()
+        assertEquals("native-3-dub", item.title)
+        assertEquals(true, page.hasMore)
+        val detail = catalogue.detail(first.ownerKey, "catalogue", item, "dub")
+        val units = catalogue.units(first.ownerKey, "catalogue", item, "dub")
+        assertEquals(detail.units!!.single().ref, units.single().ref)
+        assertEquals("1.5", units.single().ordinal)
+        assertEquals("first-profile:${first.baseUrl}", catalogue.text(first.ownerKey, "reader", units.single()).text)
+        val before = created.get()
+        try { catalogue.detail(second.ownerKey, "catalogue", item); fail("Private locator reached another source") }
+        catch (_: IllegalArgumentException) { }
+        assertEquals(before, created.get())
+        configurations[first.baseUrl] = buildJsonObject { put("token", "another-source-account") }
+        try { catalogue.detail(first.ownerKey, "catalogue", item); fail("Old locator reached another source account") }
+        catch (_: IllegalStateException) { }
+        try { catalogue.text(first.ownerKey, "reader", units.single()); fail("Old chapter reached another source account") }
+        catch (_: IllegalStateException) { }
+        assertEquals(before, created.get())
+        profile = "another-profile"
+        try { catalogue.detail(first.ownerKey, "catalogue", item); fail("Private locator reached another profile") }
+        catch (_: IllegalStateException) { }
+        assertEquals(before, created.get())
     }
 
     @Test fun conservativeAdmissionWaitsForCloseAndForegroundPreemptsBackground() = runBlocking<Unit>(Dispatchers.Default) {

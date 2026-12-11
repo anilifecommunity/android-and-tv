@@ -15,4 +15,6 @@ app/src/main/assets/extensions/predecessor-bootstrap.js -text
 app/src/test/resources/extension-contract/official-* -text
 app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt text eol=lf
 app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt text eol=lf
+app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt text eol=lf
+app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt text eol=lf
 app/src/main/java/com/anilili/data/extensions/SourceUpdateWorker.kt text eol=lf
