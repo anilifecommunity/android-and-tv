@@ -22,9 +22,9 @@ import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, message: String?,
+internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<SourceMediaUnit>, busy: Boolean, message: String?,
     onPosition: (SourceMediaUnit, Int, Double) -> Unit, flush: suspend () -> Unit,
-    onRead: (SourceMediaUnit, Boolean) -> Unit, onClose: () -> Unit) {
+    onRead: (SourceMediaUnit, Boolean) -> Unit, onClose: () -> Unit, onRetrySave: () -> Unit, onLeaveUnsaved: (() -> Unit)?) {
     var page by remember(reader) { mutableIntStateOf(reader.page) }
     var fraction by remember(reader) { mutableDoubleStateOf(reader.fraction) }
     var retry by remember(reader) { mutableIntStateOf(0) }
@@ -33,6 +33,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
     var turning by remember(reader) { mutableStateOf(false) }
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
     var settingsOpen by remember(reader) { mutableStateOf(false) }
+    var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
     var touching by remember(reader, page, retry) { mutableStateOf(false) }
@@ -62,8 +63,9 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
     }.toArgb()
     val scope = rememberCoroutineScope()
     val currentPosition by rememberUpdatedState(onPosition)
+    val currentBusy by rememberUpdatedState(busy)
     fun turn(step: Int): Boolean {
-        if (turning || page + step !in reader.pages.indices) return false
+        if (currentBusy || turning || page + step !in reader.pages.indices) return false
         turning = true
         view?.pause()
         scope.launch {
@@ -85,6 +87,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (turning) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { MidnightInlineNotice(it) }
+        onLeaveUnsaved?.let { ReaderUnsavedExit(!busy, onRetrySave, it) }
         if (preferences == null) {
             if (settingsFailed) {
                 MidnightInlineNotice("Reader settings could not be loaded.")
@@ -109,7 +112,12 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
                         position = { next -> fraction = next; currentPosition(reader.unit, selectedPage, next) },
                         turn = ::turn, failed = { error = true }, initialPreferences = preferences, loading = { pageLoading = it },
                         ready = { presentedPage = selectedPage }, touching = { touching = it }).also { view = it }
-                }, update = { it.configure(preferences, background) },
+                }, update = {
+                    val enabled = !busy && !turning
+                    val resumed = enabled && !it.isEnabled
+                    it.isEnabled = enabled; it.configure(preferences, background)
+                    if (resumed) it.requestFocus()
+                },
                     onRelease = { released -> if (view === released) view = null; released.dispose() })
                 if (pageLoading) CircularProgressIndicator(Modifier.align(Alignment.Center))
                 }
@@ -125,7 +133,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 key(page, retry) {
-                    ReaderAutoScrollControl(preferences, autoScroll, busy || turning || pageLoading || touching || error || settingsOpen, paged = true) {
+                    ReaderAutoScrollControl(preferences, autoScroll, busy || turning || pageLoading || touching || error || message != null || settingsOpen || chaptersOpen, paged = true) {
                         turn(1)
                     }
                 }
@@ -138,9 +146,11 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MidnightQuietAction("Previous chapter", { reader.previous?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.previous?.unavailable == null && reader.previous != null)
             MidnightQuietAction("Next chapter", { reader.next?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.next?.unavailable == null && reader.next != null)
-            MidnightQuietAction("Chapters", onClose)
-            MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = settings != null)
+            MidnightQuietAction("Choose chapter", { chaptersOpen = true }, enabled = !busy && chapters.isNotEmpty())
+            MidnightQuietAction("Back to chapters", onClose)
+            MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = !busy && settings != null)
         }
     }
     if (settingsOpen && settings != null) ReaderSettingsDialog(reader.unit, settings, onClose = { settingsOpen = false })
+    if (chaptersOpen) ReaderChapterPicker(chapters, reader.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
 }

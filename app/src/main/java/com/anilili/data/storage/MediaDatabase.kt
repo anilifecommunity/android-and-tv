@@ -22,6 +22,8 @@ internal class AccountScope internal constructor(internal val profileId: String,
     override fun toString() = "AccountScope"
 }
 
+internal class StaleAccountScopeException : IllegalStateException("Reading account is no longer active")
+
 internal data class CloudBinding(val accountId: String, val remoteProfileId: String) {
     init { validateLocalId(accountId); validateLocalId(remoteProfileId) }
     val scope: String get() = "account:$accountId:$remoteProfileId"
@@ -168,7 +170,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
 
         fun accountScope() = AccountScope(profile, binding)
         fun requireAccountScope(expected: AccountScope) {
-            check(accountScope() == expected) { "Reading account is no longer active" }
+            if (accountScope() != expected) throw StaleAccountScopeException()
         }
 
         fun entities(collection: LocalCollection, kind: MediaKind? = null, limit: Int = 250, offset: Int = 0): List<LocalEntity> {

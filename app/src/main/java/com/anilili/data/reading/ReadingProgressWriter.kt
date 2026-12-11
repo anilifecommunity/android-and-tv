@@ -2,6 +2,7 @@ package com.anilili.data.reading
 
 import com.anilili.data.model.MediaRef
 import com.anilili.data.storage.AccountScope
+import com.anilili.data.storage.StaleAccountScopeException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
@@ -12,28 +13,34 @@ internal data class ImageProgressMark(val profileId: String, val media: MediaRef
     val total: Int, val pageId: String, val fraction: Double, val stamp: Pair<String?, Long>, val account: AccountScope)
 
 /** Coalesce one chapter's scroll ticks; await flush before admitting the next chapter's ticks. */
-internal class ReadingProgressWriter<T : Any>(scope: CoroutineScope, accept: (T) -> Boolean,
+internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope, accept: (T) -> Boolean,
     save: suspend (T) -> Unit, failed: () -> Unit) {
     private class Write<T>(val mark: T, val completion: CompletableDeferred<Unit>? = null)
-    private val queue = Channel<Write<T>>(Channel.CONFLATED)
+    private val queue = Channel<Write<T>>(Channel.CONFLATED, onUndeliveredElement = {
+        it.completion?.completeExceptionally(CancellationException("Reader progress writer is closed"))
+    })
     private var pending: T? = null
     private var barrier: Deferred<Unit>? = null
     private var lastNanos: Long? = null
 
     init { scope.launch {
-        try {
-            for (write in queue) {
-                try {
-                    if (accept(write.mark)) save(write.mark)
-                    write.completion?.complete(Unit)
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (error: Exception) { write.completion?.completeExceptionally(error); failed() }
+        for (write in queue) {
+            try {
+                if (accept(write.mark)) save(write.mark)
+                write.completion?.complete(Unit)
+            } catch (cancelled: CancellationException) { write.completion?.completeExceptionally(cancelled); throw cancelled }
+            catch (error: Error) { write.completion?.completeExceptionally(error); throw error }
+            catch (_: StaleAccountScopeException) { write.completion?.complete(Unit) }
+            catch (error: Exception) {
+                if (write.completion != null && barrier === write.completion && pending == null) pending = write.mark
+                write.completion?.completeExceptionally(error); failed()
             }
-        } finally { queue.cancel() }
-    } }
+        }
+    }.invokeOnCompletion { queue.cancel() } }
 
     fun position(mark: T) {
         pending = mark
+        if (barrier?.isCompleted == false) return
         val now = System.nanoTime()
         if (lastNanos == null || now - lastNanos!! >= 1_000_000_000L) {
             lastNanos = now; queue.trySend(Write(mark))
@@ -41,12 +48,21 @@ internal class ReadingProgressWriter<T : Any>(scope: CoroutineScope, accept: (T)
     }
 
     fun flush(): Deferred<Unit>? {
-        pending?.let {
-            val done = CompletableDeferred<Unit>()
-            barrier = done
-            if (queue.trySend(Write(it, done)).isFailure) done.completeExceptionally(IllegalStateException("Reader progress writer is closed"))
-        }
+        val mark = pending ?: return barrier
         pending = null; lastNanos = null
-        return barrier
+        val previous = barrier
+        val done = CompletableDeferred<Unit>()
+        barrier = done
+        if (!scope.isActive) {
+            done.completeExceptionally(IllegalStateException("Reader progress writer is closed"))
+            return done
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                previous?.join()
+                if (queue.trySend(Write(mark, done)).isFailure) done.completeExceptionally(IllegalStateException("Reader progress writer is closed"))
+            } catch (cancelled: CancellationException) { done.completeExceptionally(cancelled); throw cancelled }
+        }
+        return done
     }
 }

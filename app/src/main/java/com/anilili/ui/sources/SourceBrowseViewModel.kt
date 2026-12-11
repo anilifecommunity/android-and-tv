@@ -14,11 +14,12 @@ import kotlinx.coroutines.flow.*
 
 internal class SourceNovelReaderState(val unit: SourceMediaUnit, val preview: Boolean,
     val document: NovelDocument? = null, val offset: Int = 0, val previous: SourceMediaUnit? = null, val next: SourceMediaUnit? = null,
-    val chapterLabel: String = "", val account: AccountScope? = null)
+    val chapterLabel: String = "", val account: AccountScope? = null, val chapters: List<SourceMediaUnit> = emptyList())
 
 internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Boolean, val pages: List<SourcePageImage> = emptyList(),
     val pageIds: List<String> = emptyList(), val page: Int = 0, val fraction: Double = 0.0, val previous: SourceMediaUnit? = null,
-    val next: SourceMediaUnit? = null, val chapterLabel: String = "", val account: AccountScope? = null)
+    val next: SourceMediaUnit? = null, val chapterLabel: String = "", val account: AccountScope? = null,
+    val chapters: List<SourceMediaUnit> = emptyList())
 
 internal data class SourceBrowseState(
     val query: String = "", val submittedQuery: String = "", val items: List<SourceMediaItem> = emptyList(),
@@ -27,6 +28,7 @@ internal data class SourceBrowseState(
     val reader: SourceNovelReaderState? = null,
     val imageReader: SourceImageReaderState? = null,
     val message: String? = null,
+    val saveFailed: Boolean = false,
 )
 
 internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hideAdult: Boolean): SourceBrowseState {
@@ -52,13 +54,30 @@ internal class SourceBrowseViewModel(private val owner: String,
     private val progress = ReadingProgressWriter<NovelProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
         AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000,
             privateSession = false, textOffset = it.offset, textRevision = it.revision, account = it.account)
-    }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.") } })
+        clearSaveFailure(it.stamp)
+    }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.", saveFailed = true) } })
     private val imageProgress = ReadingProgressWriter<ImageProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
         AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = false,
             pageFraction = it.fraction, pageId = it.pageId, account = it.account)
-    }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.") } })
+        clearSaveFailure(it.stamp)
+    }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.", saveFailed = true) } })
 
     private fun flushProgress() = listOfNotNull(progress.flush(), imageProgress.flush())
+
+    private fun clearSaveFailure(snapshot: Pair<String?, Long>) {
+        if (snapshot == stamp()) _state.update { if (it.saveFailed) it.copy(saveFailed = false, message = null) else it }
+    }
+
+    private suspend fun saveBeforeNavigation(epoch: Long, snapshot: Pair<String?, Long>): Boolean {
+        try { flushProgress().awaitAll() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (current(epoch, snapshot)) _state.update { it.copy(message = "The previous position could not be saved. Check available storage, then try again.", saveFailed = true) }
+            return false
+        }
+        if (current(epoch, snapshot)) _state.update { it.copy(saveFailed = false) }
+        return current(epoch, snapshot)
+    }
 
     init {
         viewModelScope.launch {
@@ -139,26 +158,37 @@ internal class SourceBrowseViewModel(private val owner: String,
         }
     }
     fun back() {
-        flushProgress()
-        generation++; work?.cancel(); work = null
         if (_state.value.reader != null || _state.value.imageReader != null) {
-            _state.update { it.copy(reader = null, imageReader = null, busy = false, message = null) }
+            launch("The current position could not be saved. Check available storage and try again.") { epoch, snapshot ->
+                if (saveBeforeNavigation(epoch, snapshot)) _state.update { it.copy(reader = null, imageReader = null, message = null) }
+            }
             return
         }
+        generation++; work?.cancel(); work = null
         _state.update { it.copy(detailsOpen = false, detail = null, units = null, busy = false, message = null) }
+    }
+
+    fun leaveUnsavedReader(unit: SourceMediaUnit) {
+        val before = _state.value
+        if (before.busy || !before.saveFailed || (before.reader?.unit !== unit && before.imageReader?.unit !== unit) || resultStamp != stamp()) return
+        generation++; work?.cancel(); work = null
+        _state.update { it.copy(reader = null, imageReader = null, busy = false, message = null, saveFailed = false) }
+    }
+
+    fun retryReadingSave(unit: SourceMediaUnit) {
+        val before = _state.value
+        if (before.busy || !before.saveFailed || (before.reader?.unit !== unit && before.imageReader?.unit !== unit) || resultStamp != stamp()) return
+        launch("The current position could not be saved. Check available storage and try again.") { epoch, snapshot ->
+            saveBeforeNavigation(epoch, snapshot)
+        }
     }
 
     fun readNovel(unit: SourceMediaUnit, preview: Boolean = false) {
         if (unit.media.kind != MediaKind.NOVEL || unit.unavailable != null || unit !in _state.value.units.orEmpty() || resultStamp != stamp()) return
-        val previousSave = flushProgress()
         val chapters = _state.value.units.orEmpty()
-        _state.update { it.copy(reader = SourceNovelReaderState(unit, preview), imageReader = null) }
         launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
-            try { previousSave.awaitAll() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                if (current(epoch, snapshot)) _state.update { it.copy(message = "The previous position could not be saved. Check available storage.") }
-            }
+            if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            _state.update { it.copy(reader = SourceNovelReaderState(unit, preview), imageReader = null) }
             val text = catalogue.text(owner, route, unit)
             val account = AppGraph.mediaDatabase.accountScope(unit.profileId)
             val reader = withContext(Dispatchers.Default) {
@@ -168,7 +198,7 @@ internal class SourceBrowseViewModel(private val owner: String,
                 SourceNovelReaderState(unit, preview, document,
                     previous = adjacentReadingChapter(ordered, index, -1)?.let(ordered::get),
                     next = adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
-                    chapterLabel = "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}")
+                    chapterLabel = "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", chapters = ordered)
             }
             val document = reader.document!!
             val (permille, offset) = AppGraph.readingProgress.novelResume(unit.profileId, unit.media, unit.unitId, document.revision)
@@ -176,14 +206,14 @@ internal class SourceBrowseViewModel(private val owner: String,
             AppGraph.sourceSessions.requireCurrent(requireNotNull(text.authority))
             val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
             if (current(epoch, snapshot)) _state.update { it.copy(reader = SourceNovelReaderState(unit, preview, document, anchor,
-                reader.previous, reader.next, reader.chapterLabel, account)) }
+                reader.previous, reader.next, reader.chapterLabel, account, reader.chapters)) }
         }
     }
 
     fun readerPosition(unit: SourceMediaUnit, offset: Int, permille: Int) {
         val reader = _state.value.reader ?: return
         val document = reader.document ?: return
-        if (reader.unit !== unit || reader.preview || !document.hasContent || !visible.value || resultStamp != stamp()) return
+        if (_state.value.busy || reader.unit !== unit || reader.preview || !document.hasContent || !visible.value || resultStamp != stamp()) return
         progress.position(NovelProgressMark(unit.profileId, unit.media, unit.unitId, document.revision,
             offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), reader.account))
     }
@@ -191,31 +221,27 @@ internal class SourceBrowseViewModel(private val owner: String,
     fun readImages(unit: SourceMediaUnit, preview: Boolean = false) {
         if (unit.media.kind !in setOf(MediaKind.MANGA, MediaKind.COMIC) || unit.unavailable != null ||
             unit !in _state.value.units.orEmpty() || resultStamp != stamp()) return
-        val previousSave = flushProgress()
         val chapters = _state.value.units.orEmpty()
-        _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview), reader = null) }
         launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
-            try { previousSave.awaitAll() }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (current(epoch, snapshot)) _state.update { it.copy(message = "The previous position could not be saved. Check available storage.") } }
+            if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview), reader = null) }
             val pages = catalogue.pages(owner, route, unit)
             val account = AppGraph.mediaDatabase.accountScope(unit.profileId)
-            val ids = withContext(Dispatchers.Default) { sourcePageIds(pages) }
+            val (ids, ordered) = withContext(Dispatchers.Default) { sourcePageIds(pages) to ascendingReadingChapters(chapters) }
             val (page, fraction) = if (pages.isEmpty()) 0 to 0.0 else
                 AppGraph.readingProgress.imageResume(unit.profileId, unit.media, unit.unitId, ids)
-            val ordered = ascendingReadingChapters(chapters)
             val index = ordered.indexOf(unit)
             AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
             pages.firstOrNull()?.authority?.let { AppGraph.sourceSessions.requireCurrent(it) }
             if (current(epoch, snapshot)) _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview, pages, ids, page, fraction,
                 adjacentReadingChapter(ordered, index, -1)?.let(ordered::get), adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
-                "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", account)) }
+                "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", account, ordered)) }
         }
     }
 
     fun imagePosition(unit: SourceMediaUnit, page: Int, fraction: Double) {
         val reader = _state.value.imageReader ?: return
-        if (reader.unit !== unit || reader.preview || !visible.value || resultStamp != stamp() || page !in reader.pages.indices ||
+        if (_state.value.busy || reader.unit !== unit || reader.preview || !visible.value || resultStamp != stamp() || page !in reader.pages.indices ||
             !fraction.isFinite() || fraction !in 0.0..1.0) return
         val account = reader.account ?: return
         imageProgress.position(ImageProgressMark(unit.profileId, unit.media, unit.unitId, page, reader.pages.size,

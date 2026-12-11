@@ -45,10 +45,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
 
 @Composable
-internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, message: String?,
-    onPosition: (SourceMediaUnit, Int, Int) -> Unit, onRead: (SourceMediaUnit, Boolean) -> Unit, onClose: () -> Unit) {
+internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<SourceMediaUnit>, busy: Boolean, message: String?,
+    onPosition: (SourceMediaUnit, Int, Int) -> Unit, onRead: (SourceMediaUnit, Boolean) -> Unit, onClose: () -> Unit,
+    onRetrySave: () -> Unit, onLeaveUnsaved: (() -> Unit)?) {
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
     var settingsOpen by remember(reader) { mutableStateOf(false) }
+    var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var currentOffset by remember(reader) { mutableIntStateOf(reader.offset) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
@@ -68,7 +70,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, me
             Spacer(Modifier.weight(1f))
         } else if (document != null && document.hasContent) {
             key(document, reader.unit, preferences) {
-                NovelTextViewport(document, currentOffset, preferences, autoScroll, settingsOpen || busy, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
+                NovelTextViewport(document, currentOffset, preferences, autoScroll, settingsOpen || chaptersOpen || busy || message != null, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
                     currentOffset = offset
                     onPosition(reader.unit, offset, permille)
                 }
@@ -79,7 +81,9 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, me
             }
         }
         message?.let { MidnightInlineNotice(it) }
-        MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = settings != null)
+        onLeaveUnsaved?.let { ReaderUnsavedExit(!busy, onRetrySave, it) }
+        MidnightQuietAction("Choose chapter", { chaptersOpen = true }, enabled = !busy && chapters.isNotEmpty())
+        MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = !busy && settings != null)
         if (!busy && document == null) MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MidnightQuietAction("Previous", { reader.previous?.let { onRead(it, reader.preview) } }, Modifier.weight(1f), enabled = !busy && reader.previous != null && reader.previous.unavailable == null)
@@ -88,6 +92,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, me
         MidnightFilledAction("Back to chapters", onClose)
     }
     if (settingsOpen && settings != null) ReaderSettingsDialog(reader.unit, settings, onClose = { settingsOpen = false })
+    if (chaptersOpen) ReaderChapterPicker(chapters, reader.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
 }
 
 @Composable
@@ -135,6 +140,7 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
     val currentPosition by rememberUpdatedState(onPosition)
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(paused) { if (!paused && restored) focus.requestFocus() }
     val pixelDensity = LocalDensity.current.density
     ReaderAutoScrollControl(preferences, autoScroll, paused || touching || list.isScrollInProgress || !restored, paged = false) { step ->
         if (!list.canScrollForward) false else {
@@ -144,7 +150,7 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
             list.canScrollForward
         }
     }
-    ReaderVolumeKeys(preferences) { direction ->
+    if (!paused) ReaderVolumeKeys(preferences) { direction ->
         userMoved = true
         scope.launch { list.scrollBy(direction * (list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset) * 0.85f) }
     }
@@ -190,12 +196,12 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
         } finally { touching = false }
     }.focusRequester(focus).focusHighlight().focusable().onPreviewKeyEvent { event ->
         val direction = when (event.key) { Key.DirectionDown, Key.PageDown -> 1; Key.DirectionUp, Key.PageUp -> -1; else -> 0 }
-        if (event.type == KeyEventType.KeyDown && direction != 0 && (if (direction > 0) list.canScrollForward else list.canScrollBackward)) {
+        if (!paused && event.type == KeyEventType.KeyDown && direction != 0 && (if (direction > 0) list.canScrollForward else list.canScrollBackward)) {
             userMoved = true
             scope.launch { list.scrollBy(direction * (list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset) * 0.75f) }
             true
         } else false
-    }, state = list, contentPadding = PaddingValues(horizontal = preferences.number("marginWidth").dp, vertical = 16.dp)) {
+    }, state = list, userScrollEnabled = !paused, contentPadding = PaddingValues(horizontal = preferences.number("marginWidth").dp, vertical = 16.dp)) {
         itemsIndexed(document.blocks, key = { _, block -> block.start }) { index, block ->
             DisposableEffect(index) { onDispose { layouts.remove(index) } }
             val style = MaterialTheme.typography.bodyLarge

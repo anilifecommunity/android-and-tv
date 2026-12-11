@@ -186,6 +186,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isEnabled) return false
         if (event.pointerCount == 0 || (0 until event.pointerCount).any { !event.getX(it).isFinite() || !event.getY(it).isFinite() }) {
             gestureStart = null; touching(false); parent?.requestDisallowInterceptTouchEvent(false); return false
         }
@@ -221,6 +222,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     }
     override fun performClick(): Boolean { super.performClick(); return true }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (!isEnabled) return super.onKeyDown(keyCode, event)
         val before = viewport ?: return super.onKeyDown(keyCode, event)
         val mode = preferences?.text("readingMode") ?: "ltr"
         when (keyCode) {

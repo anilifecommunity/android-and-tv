@@ -138,7 +138,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
-      "adaptedSha256": "1e93986ced5d742c6d2f6b3e77bc43279f02d6277434c9d5d615a03d0c78e187"
+      "adaptedSha256": "912e1deb0f23e0403e6315310bbfc3fc4e9b2908ce22aa7295da9f96424cd7f9"
     }
   ],
   "readerPreferencePorts": [
@@ -240,6 +240,15 @@
       "adaptedSha256": "06ef7e82f77677f25148ff7a0172840727b7b6294eb979c482101657241e517a"
     }
   ],
+  "chapterPickerPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterPicker.kt",
+      "adaptedSha256": "69ab9b2a4c62c9aab4773ab1ce2212ef307a3e538436287c3cf9296fb1c58e27"
+    }
+  ],
   "progressPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkX3N0b3JlLmRhcnQ=",
@@ -273,6 +282,7 @@
     }
   ],
   "adaptations": [
+    "Adapt the pinned novel reader's lazy in-reader chapter choice/current-row anchor to the existing native image and novel readers, retaining the exact source units and tested fractional/group ordering. Use house controls and the existing source transition owner. Serialize final save barriers so newer scroll ticks cannot replace them; retain failed final positions for explicit retry and distinguish retired account scopes. Keep the old reader until a successful save, with explicit retry/unsaved-return recovery after an actual storage failure. These native reliability changes do not claim the remaining pagination/rich/offline/continuous reading features.",
     "Adapt the pinned automatic-reader pacing into a native monotonic frame clock: retain speed1-10, continuous15-260 logical pixels per second, paged14-1.5 second dwell, fractional carry,400ms touch grace and50ms delayed-frame clamp. Make the0.3-second ramp independent of refresh rate and never advance a paged view during touch pause. Use native frame/lifecycle ownership, house start/stop controls and persisted speed/control visibility; running is never persisted. Pause for actual reader loading/settings/touch, preserve normal progress ownership, stop at content end and resume with a fresh clock after foreground return. No draggable predecessor UI or Flutter ticker is copied.",
     "Adapt opt-in reader volume-key dispatch from the pinned native dispatchKeyEvent/onPause and Dart lifecycle bridge to the actual native reader window, including dialog windows. Preserve press/repeat/release behavior, inversion and immediate pause/disposal release without intercepting mute or unrelated keys. Restore the actual previous callback and never overwrite a newer wrapper. Image page turns use their existing flush owner; novel reading scrolls the existing text viewport. TV retains remote controls and never captures volume keys. No Flutter channel, app-wide singleton or default-enabled interception is introduced.",
     "Adapt the single-fetch page queue to a one-adjacent-file native window using the existing guarded private image staging owner. Complete an already-started read-ahead before a waiting foreground load, transfer matching bytes exactly once and discard obsolete adjacent bytes. Revalidate cached authority before use, retain cancellation/error cleanup and retry failed read-ahead through the normal page path. Stage only after a visible frame, stop/cancel/clear at the reader lifecycle boundary and do not enlarge bitmap caches. Multi-adjacent preload preferences and continuous-reader scheduling remain separate required work.",
