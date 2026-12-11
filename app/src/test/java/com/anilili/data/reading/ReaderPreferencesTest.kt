@@ -82,6 +82,19 @@ class ReaderPreferencesTest {
         catch (_: IllegalArgumentException) { }
     }
 
+    @Test fun tapZonesPersistResetAndStayIndependentAcrossProfilesAndModes() = runBlocking<Unit> {
+        val custom = ReaderTapLayout.default(false).withAction(0, ReaderTapAction.nextChapter)
+        store.set("profile1", "tapZonesPaged", JsonPrimitive(custom.encode()))
+        database.close(); database = MediaDatabase(context, "reader-prefs.db"); store = ReaderPreferencesStore(database)
+        assertEquals(ReaderTapAction.nextChapter, store.load("profile1").effective.tapLayout(false).actionAt(.1, .1))
+        assertEquals(ReaderTapAction.scrollUp, store.load("profile1").effective.tapLayout(true).actionAt(.1, .1))
+        assertEquals(ReaderTapAction.prevPage, store.load("profile2").effective.tapLayout(false).actionAt(.1, .1))
+        store.set("profile1", "tapZonesPaged", null)
+        assertEquals(ReaderTapAction.prevPage, store.load("profile1").effective.tapLayout(false).actionAt(.1, .1))
+        try { store.set("profile1", "tapZonesPaged", JsonPrimitive("x".repeat(8193))); fail("Unbounded layout accepted") }
+        catch (_: IllegalArgumentException) { }
+    }
+
     @Test fun atomicEditsKeepOtherFieldsAndRejectInvalidOrSecretKeys() = runBlocking<Unit> {
         coroutineScope {
             awaitAll(async { store.set("profile1", "fontSize", JsonPrimitive(24)) }, async { store.set("profile1", "theme", JsonPrimitive("sepia")) })

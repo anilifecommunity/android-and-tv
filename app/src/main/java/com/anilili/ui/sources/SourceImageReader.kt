@@ -33,6 +33,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var turning by remember(reader) { mutableStateOf(false) }
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
     var settingsOpen by remember(reader) { mutableStateOf(false) }
+    var controlsVisible by remember(reader) { mutableStateOf(true) }
     var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
@@ -78,11 +79,22 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         }
         return true
     }
+    fun tapAction(action: ReaderTapAction) {
+        if (currentBusy || turning || settingsOpen || chaptersOpen) return
+        when (action) {
+            ReaderTapAction.toggleMenu -> controlsVisible = !controlsVisible
+            ReaderTapAction.prevChapter -> reader.previous?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
+            ReaderTapAction.nextChapter -> reader.next?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
+            else -> Unit
+        }
+    }
     MidnightPage(onDismiss = onClose) {
         if (preferences != null) ReaderComfort(preferences)
         if (preferences != null && !busy && reader.pages.isNotEmpty()) ReaderVolumeKeys(preferences) { turn(it) }
-        Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
+        if (controlsVisible) {
+            Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
+        } else MidnightQuietAction("Show controls", { controlsVisible = true })
         if (reader.preview) MidnightInlineNotice("Preview: reading progress is not saved.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (turning) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -112,7 +124,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                         position = { next -> fraction = next; currentPosition(reader.unit, selectedPage, next) },
                         turn = ::turn, failed = { error = true }, initialPreferences = preferences, loading = { pageLoading = it },
                         ready = { presentedPage = selectedPage }, touching = { touching = it },
-                        menu = { if (!currentBusy) settingsOpen = true }).also { view = it }
+                        menu = { if (!currentBusy) settingsOpen = true }, action = ::tapAction).also { view = it }
                 }, update = {
                     val enabled = !busy && !turning
                     val resumed = enabled && !it.isEnabled
@@ -127,24 +139,27 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                 MidnightInlineNotice("The page or saved position is unavailable. Check storage and connection, then retry.")
                 MidnightQuietAction("Retry page", { error = false; retry++ })
             }
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (controlsVisible) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MidnightQuietAction("Previous page", { turn(-1) }, enabled = !turning && page > 0)
                 Text("${page + 1} / ${reader.pages.size}")
                 MidnightQuietAction("Next page", { turn(1) }, enabled = !turning && page < reader.pages.lastIndex)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 key(page, retry) {
-                    ReaderAutoScrollControl(preferences, autoScroll, busy || turning || pageLoading || touching || error || message != null || settingsOpen || chaptersOpen, paged = true) {
+                    ReaderAutoScrollControl(preferences, autoScroll, busy || turning || pageLoading || touching || error || message != null || settingsOpen || chaptersOpen,
+                        paged = true, showButton = controlsVisible) {
                         if (currentBusy || turning || pageLoading || touching || error || settingsOpen || chaptersOpen) true else turn(1)
                     }
                 }
-                MidnightQuietAction("Fit width", { view?.fit(true) })
-                MidnightQuietAction("Fit page", { view?.fit(false) })
-                MidnightQuietAction("Zoom out", { view?.zoom(1 / 1.5) })
-                MidnightQuietAction("Zoom in", { view?.zoom(1.5) })
+                if (controlsVisible) {
+                    MidnightQuietAction("Fit width", { view?.fit(true) })
+                    MidnightQuietAction("Fit page", { view?.fit(false) })
+                    MidnightQuietAction("Zoom out", { view?.zoom(1 / 1.5) })
+                    MidnightQuietAction("Zoom in", { view?.zoom(1.5) })
+                }
             }
         } else Spacer(Modifier.weight(1f))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (controlsVisible) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MidnightQuietAction("Previous chapter", { reader.previous?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.previous?.unavailable == null && reader.previous != null)
             MidnightQuietAction("Next chapter", { reader.next?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.next?.unavailable == null && reader.next != null)
             MidnightQuietAction("Choose chapter", { chaptersOpen = true }, enabled = !busy && chapters.isNotEmpty())

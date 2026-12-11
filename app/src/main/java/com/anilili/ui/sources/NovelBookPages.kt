@@ -35,7 +35,8 @@ import kotlinx.coroutines.sync.withLock
 
 @Composable
 internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
-    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, controlsVisible: Boolean,
+    onAction: (ReaderTapAction) -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
     val background = novelReaderBackground(preferences)
     val style = novelReaderStyle(preferences, background)
     val measuredStyle = remember(style) { style.copy(color = Color.Unspecified) }
@@ -83,7 +84,8 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
     Column(modifier.background(background)) {
         key(pager.settledPage) {
             ReaderAutoScrollControl(preferences, autoScroll,
-                paused || touching || !restored || pager.isScrollInProgress || painted[pager.settledPage] != true, paged = true) {
+                paused || touching || !restored || pager.isScrollInProgress || painted[pager.settledPage] != true,
+                paged = true, showButton = controlsVisible) {
                 if (pages == null || !restored || currentPaused || touching || pager.isScrollInProgress) true else turn(1)
             }
         }
@@ -116,6 +118,13 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
                 HorizontalPager(state = pager, userScrollEnabled = !paused && restored, verticalAlignment = Alignment.Top,
                     modifier = Modifier.fillMaxSize().padding(horizontal = margin, vertical = 16.dp)
                         .alpha(if (restored) 1f else 0f).focusRequester(focus).focusHighlight()
+                        .readerTapInput(preferences, scroll = false, rtl = direction == LayoutDirection.Rtl, enabled = !paused && restored) { action ->
+                            when (action) {
+                                ReaderTapAction.nextPage, ReaderTapAction.scrollDown -> scope.launch { turn(1) }
+                                ReaderTapAction.prevPage, ReaderTapAction.scrollUp -> scope.launch { turn(-1) }
+                                else -> onAction(action)
+                            }
+                        }
                         .pointerInput(Unit) {
                             try {
                                 awaitEachGesture {
@@ -157,7 +166,7 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
             }
             if (!restored && !failed) CircularProgressIndicator(Modifier.align(Alignment.Center))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (controlsVisible) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             MidnightQuietAction("Previous", { scope.launch { turn(-1) } }, Modifier.weight(1f), enabled = !paused && restored && pager.settledPage > 0)
             Text(pages?.let { "${pager.settledPage + 1} / ${it.size}" } ?: "Preparing pages", Modifier.weight(1f),
                 textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.anilili.data.extensions.SourceMediaUnit
 import com.anilili.data.reading.NovelDocument
 import com.anilili.data.reading.ReaderPreferences
+import com.anilili.data.reading.ReaderTapAction
 import com.anilili.data.reading.novelWordSpacing
 import com.anilili.data.reading.withBlockUnits
 import com.anilili.ui.adaptive.focusHighlight
@@ -43,15 +44,27 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
     onRetrySave: () -> Unit, onLeaveUnsaved: (() -> Unit)?) {
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
     var settingsOpen by remember(reader) { mutableStateOf(false) }
+    var controlsVisible by remember(reader) { mutableStateOf(true) }
     var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var currentOffset by remember(reader) { mutableIntStateOf(reader.offset) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
     val preferences = settings?.effective
+    fun tapAction(action: ReaderTapAction) {
+        if (busy || settingsOpen || chaptersOpen || message != null) return
+        when (action) {
+            ReaderTapAction.toggleMenu -> controlsVisible = !controlsVisible
+            ReaderTapAction.prevChapter -> reader.previous?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
+            ReaderTapAction.nextChapter -> reader.next?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
+            else -> Unit
+        }
+    }
     MidnightPage(onDismiss = onClose) {
         if (preferences != null) ReaderComfort(preferences)
-        Text(reader.unit.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (reader.chapterLabel.isNotEmpty()) Text(reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
+        if (controlsVisible) {
+            Text(reader.unit.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (reader.chapterLabel.isNotEmpty()) Text(reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
+        } else MidnightQuietAction("Show controls", { controlsVisible = true })
         if (reader.preview) MidnightInlineNotice("Preview: reading progress is not saved.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         val document = reader.document
@@ -64,7 +77,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
         } else if (document != null && document.hasContent) {
             key(document, reader.unit, novelLayoutKey(preferences)) {
                 NovelTextViewport(document, currentOffset, preferences, autoScroll, settingsOpen || chaptersOpen || busy || message != null,
-                    { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
+                    { settingsOpen = true }, controlsVisible, ::tapAction, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
                     currentOffset = offset
                     onPosition(reader.unit, offset, permille)
                 }
@@ -76,6 +89,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
         }
         message?.let { MidnightInlineNotice(it) }
         onLeaveUnsaved?.let { ReaderUnsavedExit(!busy, onRetrySave, it) }
+        if (controlsVisible) {
         MidnightQuietAction("Choose chapter", { chaptersOpen = true }, enabled = !busy && chapters.isNotEmpty())
         MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = !busy && settings != null)
         if (!busy && document == null) MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
@@ -84,6 +98,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
             MidnightQuietAction("Next chapter", { reader.next?.let { onRead(it, reader.preview) } }, Modifier.weight(1f), enabled = !busy && reader.next != null && reader.next.unavailable == null)
         }
         MidnightFilledAction("Back to chapters", onClose)
+        }
     }
     if (settingsOpen && settings != null) ReaderSettingsDialog(reader.unit, settings, onClose = { settingsOpen = false })
     if (chaptersOpen) ReaderChapterPicker(chapters, reader.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
@@ -91,7 +106,8 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
 
 @Composable
 private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
-    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, controlsVisible: Boolean,
+    onAction: (ReaderTapAction) -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
     val fontSize = preferences.number("fontSize")
     val lineHeight = fontSize * preferences.number("lineHeight")
     val physicalLineHeight = with(LocalDensity.current) { maxOf(lineHeight.sp.toPx(), (fontSize * 2).sp.toPx()) }
@@ -104,14 +120,15 @@ private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, prefer
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     key(document, density.density, density.fontScale, configuration.screenWidthDp, configuration.screenHeightDp) {
-        if (preferences.flag("novelPaginated")) NovelBookPages(document, restoredOffset, preferences, autoScroll, paused, onMenu, modifier, onPosition)
-        else NovelTextList(document, restoredOffset, preferences, autoScroll, paused, onMenu, modifier, onPosition)
+        if (preferences.flag("novelPaginated")) NovelBookPages(document, restoredOffset, preferences, autoScroll, paused, onMenu, controlsVisible, onAction, modifier, onPosition)
+        else NovelTextList(document, restoredOffset, preferences, autoScroll, paused, onMenu, controlsVisible, onAction, modifier, onPosition)
     }
 }
 
 @Composable
 private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
-    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, controlsVisible: Boolean,
+    onAction: (ReaderTapAction) -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
     val initialOffset = remember(document) { restoredOffset }
     val background = novelReaderBackground(preferences)
     val style = novelReaderStyle(preferences, background)
@@ -129,7 +146,8 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
     LaunchedEffect(paused) { if (!paused && restored) focus.requestFocus() }
     val pixelDensity = LocalDensity.current.density
     Column(modifier.background(background)) {
-    ReaderAutoScrollControl(preferences, autoScroll, paused || touching || list.isScrollInProgress || !restored, paged = false) { step ->
+    ReaderAutoScrollControl(preferences, autoScroll, paused || touching || list.isScrollInProgress || !restored,
+        paged = false, showButton = controlsVisible) { step ->
         if (!list.canScrollForward) false else {
             userMoved = true
             try { list.scrollBy(step.pixels * pixelDensity) }
@@ -174,7 +192,16 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
     }
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
     val margin = minOf(preferences.number("marginWidth").dp, maxWidth / 4)
-    LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) {
+    LazyColumn(Modifier.fillMaxSize().readerTapInput(preferences, scroll = true, rtl = false, enabled = !paused && restored) { action ->
+        when (action) {
+            ReaderTapAction.scrollUp, ReaderTapAction.prevPage, ReaderTapAction.scrollDown, ReaderTapAction.nextPage -> {
+                val step = if (action == ReaderTapAction.scrollUp || action == ReaderTapAction.prevPage) -1 else 1
+                userMoved = true
+                scope.launch { list.scrollBy(step * (list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset) * .85f) }
+            }
+            else -> onAction(action)
+        }
+    }.pointerInput(Unit) {
         try {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)

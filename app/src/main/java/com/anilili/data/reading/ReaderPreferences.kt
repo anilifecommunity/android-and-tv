@@ -28,6 +28,7 @@ private fun number(default: Double, range: ClosedFloatingPointRange<Double>) = R
     !it.isString && it.doubleOrNull?.let { number -> number.isFinite() && number in range } == true
 }
 private fun flag(default: Boolean) = ReaderPreferenceField(JsonPrimitive(default)) { !it.isString && it.booleanOrNull != null }
+private fun tapZones() = ReaderPreferenceField(JsonPrimitive("")) { it.isString && it.content.length <= ReaderTapLayout.MAXIMUM_JSON }
 
 internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "fontSize" to number(16.0, 8.0..72.0), "lineHeight" to number(1.6, 1.0..3.0),
@@ -43,6 +44,7 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "volumeKeys" to flag(false), "invertVolumeKeys" to flag(false),
     "autoScrollSpeed" to number(3.0, 1.0..10.0), "autoScrollButton" to flag(true),
     "novelPaginated" to flag(false), "novelTextDirection" to choice("auto", "auto", "ltr", "rtl"),
+    "tapZonesPaged" to tapZones(), "tapZonesScroll" to tapZones(),
     "orientation" to choice("system", "system", "portrait", "landscape"),
 )
 

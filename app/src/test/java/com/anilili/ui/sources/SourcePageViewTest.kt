@@ -7,6 +7,8 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import com.anilili.data.reading.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,6 +22,37 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
+    @Test fun imageTapActionsIgnoreADragReturningToItsOriginCancellationAndDisabledInput() {
+        val actions = mutableListOf<ReaderTapAction>()
+        val turns = mutableListOf<Int>()
+        val view = SourcePageView(RuntimeEnvironment.getApplication(), open = { _, _ -> error("No image requested") },
+            verify = {}, initialFraction = 0.0, position = {}, turn = { turns.add(it); true }, failed = {}, action = actions::add)
+        fun event(action: Int, x: Float, y: Float, time: Long) {
+            val event = MotionEvent.obtain(0, time, action, x, y, 0)
+            try { view.onTouchEvent(event) } finally { event.recycle() }
+        }
+        try {
+            view.layout(0, 0, 300, 400)
+            org.robolectric.util.ReflectionHelpers.setField(view, "viewport", SourceTileViewport(300, 400, 300, 400, 1.0))
+            event(MotionEvent.ACTION_DOWN, 270f, 200f, 0); event(MotionEvent.ACTION_UP, 270f, 200f, 100)
+            assertEquals(listOf(1), turns); assertTrue(actions.isEmpty())
+            event(MotionEvent.ACTION_DOWN, 150f, 200f, 200); event(MotionEvent.ACTION_UP, 150f, 200f, 300)
+            assertEquals(listOf(ReaderTapAction.toggleMenu), actions)
+            actions.clear(); turns.clear()
+            event(MotionEvent.ACTION_DOWN, 150f, 200f, 400); event(MotionEvent.ACTION_MOVE, 190f, 200f, 450)
+            event(MotionEvent.ACTION_UP, 150f, 200f, 500)
+            event(MotionEvent.ACTION_DOWN, 150f, 200f, 600); event(MotionEvent.ACTION_CANCEL, 150f, 200f, 650)
+            event(MotionEvent.ACTION_UP, 150f, 200f, 700)
+            event(MotionEvent.ACTION_DOWN, 150f, 200f, 800); view.isEnabled = false
+            event(MotionEvent.ACTION_UP, 150f, 200f, 900)
+            assertTrue(actions.isEmpty()); assertTrue(turns.isEmpty())
+            view.isEnabled = true
+            assertTrue(view.isClickable)
+            assertTrue(view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertEquals(listOf(ReaderTapAction.toggleMenu), actions)
+        } finally { view.dispose() }
+    }
+
     @Test fun readerMenuWorksBeforeAnImageLoadsAndDoesNotCaptureDisabledInput() {
         var opened = 0
         val view = SourcePageView(RuntimeEnvironment.getApplication(), open = { _, _ -> error("No image requested") },

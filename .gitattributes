@@ -47,3 +47,6 @@ app/src/main/java/com/anilili/data/reading/NovelPagination.kt text eol=lf
 app/src/main/java/com/anilili/ui/sources/NovelPageLayout.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/NovelPaginationTest.kt text eol=lf
 app/src/test/java/com/anilili/ui/sources/NovelPageLayoutTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReaderTapZones.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReaderTapZonesTest.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/ReaderTapZonesDialog.kt text eol=lf
