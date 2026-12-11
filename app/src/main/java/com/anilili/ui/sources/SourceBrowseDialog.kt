@@ -46,11 +46,13 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         onDispose { lifecycle?.removeObserver(observer); stop() }
     }
     state.reader?.let { reader ->
-        SourceNovelReader(reader, state.busy, state.message, vm::readerPosition, vm::readNovel, vm::back)
+        SourceNovelReader(reader, reader.chapters, state.busy, state.message, vm::readerPosition, vm::readNovel, vm::back, { vm.retryReadingSave(reader.unit) },
+            if (state.saveFailed) ({ vm.leaveUnsavedReader(reader.unit) }) else null)
         return
     }
     state.imageReader?.let { reader ->
-        SourceImageReader(reader, state.busy, state.message, vm::imagePosition, vm::flushImagePosition, vm::readImages, vm::back)
+        SourceImageReader(reader, reader.chapters, state.busy, state.message, vm::imagePosition, vm::flushImagePosition, vm::readImages, vm::back, { vm.retryReadingSave(reader.unit) },
+            if (state.saveFailed) ({ vm.leaveUnsavedReader(reader.unit) }) else null)
         return
     }
     val back = { if (state.detailsOpen) vm.back() else onDismiss() }
