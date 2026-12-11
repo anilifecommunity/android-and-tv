@@ -28,12 +28,15 @@ import com.anilili.data.extensions.SourcePackageInstaller
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
-import com.anilili.data.reading.ReadingProgressStore
+import com.anilili.data.reading.*
+import com.anilili.data.model.ReadingDownload
+import com.anilili.data.model.ReadingDownloadFailure
+import com.anilili.data.storage.AccountScope
 import com.anilili.playback.PlaybackStatus
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.anilili.data.remote.LegacyTrustAnchors.withLegacyTrustAnchors
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -54,6 +57,74 @@ object AppGraph {
     internal val sourceCatalog by lazy { SourceCatalogRepository(sourceSessions) }
     internal val sourceImages by lazy {
         SourceImageRepository(applicationContext, hasConservativeMemoryBudget(applicationContext), sourceSessions::requireCurrent)
+    }
+    private val readingScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
+    internal val readingDownloads by lazy { ReadingDownloadStore(mediaDatabase) }
+    internal val readingChapterFiles by lazy { ReadingChapterFiles(applicationContext, sourceImages, ::requireReadingAccount) }
+    private val readingDownloadJobs by lazy { ReadingDownloadJobs(applicationContext, ::requireReadingAccount) }
+    private val readingDownloadInvalidations by lazy {
+        MutableStateFlow(0L).also { revision -> readingScope.launch {
+            SettingsStore.awaitLoaded()
+            val accounts = combine(mediaDatabase.changes, Profiles.activeId) { _, profile -> mediaDatabase.accountScope(profile ?: "default") }.distinctUntilChanged()
+            combine(accounts, sourceRegistry.changes, SettingsStore.extensionConfigurationRevision, SettingsStore.extensionSourceChoices) { a, b, c, d -> listOf(a, b, c, d) }
+                .drop(1).collect { revision.update { it + 1 } }
+        } }
+    }
+    internal val readingDownloadQueue by lazy {
+        val paused = combine(PlaybackStatus.isPlaying, sourceSessions.foregroundBusy) { playing, browsing -> playing || browsing }
+            .stateIn(readingScope, SharingStarted.Eagerly, PlaybackStatus.isPlaying.value || sourceSessions.foregroundBusy.value)
+        ReadingDownloadQueue(readingDownloads, readingDownloadJobs,
+            account = { SettingsStore.awaitLoaded(); mediaDatabase.accountScope(Profiles.activeId.value ?: "default") },
+            verify = ::requireReadingAccount, paused = paused, invalidations = readingDownloadInvalidations,
+            execute = ::downloadReadingChapter, discard = readingChapterFiles::remove)
+    }
+    private suspend fun requireReadingAccount(account: AccountScope) {
+        SettingsStore.awaitLoaded()
+        check((Profiles.activeId.value ?: "default") == account.profileId)
+        mediaDatabase.transaction(account.profileId) { requireAccountScope(account) }
+        check((Profiles.activeId.value ?: "default") == account.profileId)
+    }
+
+    private suspend fun downloadReadingChapter(account: AccountScope, record: ReadingDownload, job: ReadingDownloadJob,
+        progress: suspend (ReadingDownload) -> Unit): ReadingDownload {
+        val unit = job.unit(account, record)
+        val pages = sourceCatalog.pages(record.sourceOwnerKey, job.route, unit, background = true)
+        check(pages.isNotEmpty())
+        val ids = sourcePageIds(pages)
+        val saved = arrayOfNulls<ReadingChapterPage>(pages.size)
+        val next = java.util.concurrent.atomic.AtomicInteger()
+        val connections = if (hasConservativeMemoryBudget(applicationContext)) 2 else 4
+        val progressLock = Mutex(); var completed = 0; var bytes = 0L
+        fun requireSpace(additional: Long) {
+            if (com.anilili.playback.DownloadStorage.freeBytes(applicationContext) <= com.anilili.playback.DownloadStorage.HEADROOM_BYTES + additional)
+                throw ReadingDownloadException(ReadingDownloadFailure.STORAGE)
+        }
+        coroutineScope {
+            List(minOf(connections, pages.size)) { launch(Dispatchers.IO) {
+                while (true) {
+                    val index = next.getAndIncrement(); if (index >= pages.size) break
+                    requireReadingAccount(account)
+                    var page = try { readingChapterFiles.stagedPage(account, record, index, ids[index]) }
+                        catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+                    if (page == null) {
+                        requireSpace(connections * 2L * com.anilili.data.extensions.MAX_SOURCE_IMAGE_BYTES)
+                        repeat(3) { attempt -> if (page == null) {
+                            try { sourceImages.load(pages[index]).use { page = readingChapterFiles.savePage(account, record, index, ids[index], it) } }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (failure: Exception) { if (attempt == 2) throw failure; delay(400L * (attempt + 1)) }
+                        } }
+                    }
+                    saved[index] = requireNotNull(page)
+                    progressLock.withLock {
+                        completed++; bytes += requireNotNull(page).bytes
+                        progress(record.copy(pageCount = pages.size, pagesDone = completed, bytes = bytes))
+                    }
+                }
+            } }.joinAll()
+        }
+        val ready = saved.map { requireNotNull(it) }
+        requireSpace(ready.sumOf { it.bytes } + 1024L * pages.size + 65557)
+        return readingChapterFiles.publish(account, record, ready)
     }
     internal val sourceInstaller by lazy {
         SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),

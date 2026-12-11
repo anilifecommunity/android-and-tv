@@ -8,9 +8,10 @@ import kotlinx.serialization.json.*
 internal class SourceCatalogRepository(private val sessions: SourceSessionController) {
     private suspend fun <T> read(owner: String, route: String, method: SourceMethod, arguments: JsonArray,
         expectedMedia: MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
+        background: Boolean = false,
         decode: suspend (SourceCatalogOrigin, JsonElement) -> T): T {
         check(expectedMedia == null || expectedConfiguration != null) { "Private source locator needs a current configuration binding" }
-        val result = sessions.callWithReceipt(owner, route, method, arguments, expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration)
+        val result = sessions.callWithReceipt(owner, route, method, arguments, background = background, expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration)
         val decoded = decode(SourceCatalogOrigin(result.installation.baseUrl, result.source, result.profileId, result.configurationSha256, result.resources), result.value)
         sessions.requireCurrent(result)
         return decoded
@@ -42,9 +43,9 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
             buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId, item.configurationSha256) { origin, value -> decodeSourceMediaUnits(origin, item.ref, value) }
     }
 
-    suspend fun pages(owner: String, route: String, unit: SourceMediaUnit): List<SourcePageImage> {
+    suspend fun pages(owner: String, route: String, unit: SourceMediaUnit, background: Boolean = false): List<SourcePageImage> {
         require(unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC))
-        return read(owner, route, SourceMethod.PAGES, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256) { origin, value ->
+        return read(owner, route, SourceMethod.PAGES, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256, background = background) { origin, value ->
             origin.requireOwned(unit.media); decodeSourcePages(value).map { SourcePageImage(it.url, it.headers, origin.resourceAuthority) }
         }
     }

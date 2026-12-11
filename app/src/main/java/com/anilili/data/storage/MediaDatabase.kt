@@ -197,13 +197,13 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             if (it.moveToFirst()) LocalEntity(collection, storageJson.parseToJsonElement(it.getString(0)).jsonObject) else null
         }
 
-        fun readingDownloads(limit: Int, offset: Int = 0, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false): List<LocalEntity> {
+        fun readingDownloads(limit: Int, offset: Int = 0, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false, oldestFirst: Boolean = false): List<LocalEntity> {
             require(limit in 1..1000 && offset >= 0)
             val args = mutableListOf(profile, scope)
             val filter = status?.let { args.add(storageJson.encodeToJsonElement(ReadingDownloadStatus.serializer(), it).jsonPrimitive.content); " AND download_status=?" }.orEmpty()
             val ageFilter = if (hideAdult) " AND (is_adult IS NULL OR is_adult=0)" else ""
             return db.query("reading_downloads", arrayOf("payload"), "profile_id=? AND scope=?$filter$ageFilter", args.toTypedArray(),
-                null, null, "created_at DESC, entity_key", "$offset,$limit").use { rows ->
+                null, null, "created_at ${if (oldestFirst) "ASC" else "DESC"}, entity_key", "$offset,$limit").use { rows ->
                 buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.READING_DOWNLOAD, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
             }
         }

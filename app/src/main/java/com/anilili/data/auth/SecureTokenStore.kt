@@ -53,7 +53,7 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
             .onFailure { prefs.edit().remove(KEY_TOKEN_LEGACY).apply() }
     }
 
-    private fun encrypt(value: String): String {
+    internal fun encrypt(value: String): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             // Some TV boxes ship a broken Keystore HAL and throw on key access; losing
             // hardware-backing there beats crashing the login. decrypt() picks the key
@@ -74,7 +74,7 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
             Base64.encodeToString(ciphertext, Base64.NO_WRAP)
     }
 
-    private fun decrypt(encoded: String): String {
+    internal fun decrypt(encoded: String): String {
         val parts = encoded.split(':')
         val softwareKey = parts.size == 3 && parts[0] == SOFTWARE_KEY_PREFIX
         val valueOffset = if (softwareKey) 1 else 0
