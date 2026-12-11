@@ -34,6 +34,10 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private val focusPaint = Paint().apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 3f }
     private var lastX = 0f
     private var lastY = 0f
+    private var gestureStart: SourceTileViewport? = null
+    private var gestureX = 0f
+    private var gestureY = 0f
+    private var pinched = false
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             zoom(detector.scaleFactor.toDouble(), detector.focusX.toDouble(), detector.focusY.toDouble()); return true
@@ -100,6 +104,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
 
     private fun stop() {
         if (!initialized) return
+        gestureStart = null
         epoch++; requests?.close(); requests = null
         worker?.cancel(); worker = null
         replaceFrame(null)
@@ -120,6 +125,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        gestureStart = null
         if (w <= 0 || h <= 0) { stop(); return }
         viewport?.let { before ->
             update(SourceTileViewport(before.imageWidth, before.imageHeight, w, h, before.scale, before.left, before.top))
@@ -135,6 +141,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     fun configure(next: ReaderPreferences, backgroundColor: Int) {
         if (next == preferences && backgroundColor == background) return
         val fitChanged = next.text("fitMode") != preferences?.text("fitMode")
+        if (next.text("readingMode") != preferences?.text("readingMode")) gestureStart = null
         preferences = next; background = backgroundColor
         paint.colorFilter = readerColorMatrix(next.text("colorFilter"))?.let(::ColorMatrixColorFilter)
         setBackgroundColor(backgroundColor)
@@ -149,6 +156,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         invalidate()
     }
     fun zoom(factor: Double, x: Double = width / 2.0, y: Double = height / 2.0) {
+        if (!factor.isFinite() || factor <= 0 || !x.isFinite() || !y.isFinite()) return
         val before = viewport ?: return
         val minimum = min(width.toDouble() / before.imageWidth, height.toDouble() / before.imageHeight)
         update(before.rescale((before.scale * factor).coerceIn(minimum, maxOf(minimum, 8.0)), x, y))
@@ -176,26 +184,48 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.pointerCount == 0 || (0 until event.pointerCount).any { !event.getX(it).isFinite() || !event.getY(it).isFinite() }) {
+            gestureStart = null; parent?.requestDisallowInterceptTouchEvent(false); return false
+        }
         pinch.onTouchEvent(event)
+        if (event.pointerCount > 1) pinched = true
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); lastX = event.x; lastY = event.y; requestFocus() }
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                lastX = event.x; lastY = event.y; gestureX = event.x; gestureY = event.y
+                gestureStart = viewport; pinched = false; requestFocus()
+            }
             MotionEvent.ACTION_MOVE -> {
                 if (!pinch.isInProgress && event.pointerCount == 1) viewport?.let {
-                    update(it.shift((event.x - lastX).toDouble(), (event.y - lastY).toDouble()))
+                    update(it.shift(event.x.toDouble() - lastX, event.y.toDouble() - lastY))
                 }
                 lastX = event.x; lastY = event.y
             }
-            MotionEvent.ACTION_UP -> { performClick(); parent?.requestDisallowInterceptTouchEvent(false) }
-            MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+            MotionEvent.ACTION_UP -> {
+                val start = gestureStart
+                gestureStart = null
+                val mode = preferences?.text("readingMode") ?: "ltr"
+                val threshold = maxOf(48.0 * resources.displayMetrics.density, (if (mode == "vertical_paged") height else width) * .15)
+                val step = if (!pinched && start != null) readerSwipeStep(mode, start,
+                    event.x.toDouble() - gestureX, event.y.toDouble() - gestureY, threshold) else null
+                if (step != null) turn(step) else performClick()
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            MotionEvent.ACTION_CANCEL -> { gestureStart = null; parent?.requestDisallowInterceptTouchEvent(false) }
         }
         return true
     }
     override fun performClick(): Boolean { super.performClick(); return true }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val before = viewport ?: return super.onKeyDown(keyCode, event)
+        val mode = preferences?.text("readingMode") ?: "ltr"
+        when (keyCode) {
+            KeyEvent.KEYCODE_PAGE_UP -> { turn(-1); return true }
+            KeyEvent.KEYCODE_PAGE_DOWN -> { turn(1); return true }
+        }
         val next = when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_PAGE_UP -> before.shift(0.0, height * 0.75)
-            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> before.shift(0.0, -height * 0.75)
+            KeyEvent.KEYCODE_DPAD_UP -> before.shift(0.0, height * 0.75)
+            KeyEvent.KEYCODE_DPAD_DOWN -> before.shift(0.0, -height * 0.75)
             KeyEvent.KEYCODE_DPAD_LEFT -> before.shift(width * 0.75, 0.0)
             KeyEvent.KEYCODE_DPAD_RIGHT -> before.shift(-width * 0.75, 0.0)
             KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS -> { zoom(1.5); return true }
@@ -203,8 +233,11 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
             else -> return super.onKeyDown(keyCode, event)
         }
         if (next.left == before.left && next.top == before.top) {
-            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                turn(if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1); return true
+            if (mode == "vertical_paged" && keyCode in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) {
+                turn(if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1); return true
+            }
+            if (mode != "vertical_paged" && keyCode in setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                turn(readerHorizontalPageStep(mode, keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)); return true
             }
             return super.onKeyDown(keyCode, event)
         }

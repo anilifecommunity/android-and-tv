@@ -34,3 +34,5 @@ app/src/main/java/com/anilili/data/reading/ReaderDisplay.kt text eol=lf
 app/src/main/java/com/anilili/ui/sources/ReaderComfort.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReaderDisplayTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReaderPaging.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReaderPagingTest.kt text eol=lf

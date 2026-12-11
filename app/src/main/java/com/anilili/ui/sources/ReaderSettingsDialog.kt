@@ -20,7 +20,7 @@ import kotlinx.serialization.json.*
 private val readerLabels = linkedMapOf("fontSize" to "Text size", "lineHeight" to "Line spacing", "marginWidth" to "Side margins",
     "theme" to "Page theme", "fontFamily" to "Font", "textAlignJustify" to "Justify text", "paragraphSpacing" to "Paragraph spacing",
     "letterSpacing" to "Letter spacing", "wordSpacing" to "Word spacing", "novelBgOpacity" to "Background tone",
-    "fitMode" to "Default page fit", "mangaBackground" to "Page background", "colorFilter" to "Colour filter",
+    "fitMode" to "Default page fit", "readingMode" to "Page direction", "mangaBackground" to "Page background", "colorFilter" to "Colour filter",
     "keepScreenOn" to "Keep screen awake", "fullscreen" to "Hide system bars", "brightness" to "Brightness", "orientation" to "Orientation")
 private val readerChoices = mapOf(
     "fontSize" to (8..72 step 2).map { JsonPrimitive(it) },
@@ -34,6 +34,7 @@ private val readerChoices = mapOf(
     "theme" to listOf("dark", "black", "sepia").map(::JsonPrimitive),
     "fontFamily" to listOf("inter", "serif", "system").map(::JsonPrimitive),
     "fitMode" to listOf("contain", "width", "height", "original", "smart").map(::JsonPrimitive),
+    "readingMode" to listOf("ltr", "rtl", "vertical_paged").map(::JsonPrimitive),
     "mangaBackground" to listOf("black", "white", "gray", "system").map(::JsonPrimitive),
     "colorFilter" to listOf("none", "grayscale", "invert", "sepia").map(::JsonPrimitive),
     "orientation" to listOf("system", "portrait", "landscape").map(::JsonPrimitive),
@@ -43,6 +44,9 @@ private fun label(value: JsonPrimitive, field: String) = when {
     value.content == "true" -> "On"
     value.content == "false" -> "Off"
     value.content == "inherit" -> "Follow profile default"
+    value.content == "ltr" -> "Left to right"
+    value.content == "rtl" -> "Right to left"
+    value.content == "vertical_paged" -> "Vertical pages"
     else -> value.content.replaceFirstChar { it.uppercaseChar() }
 }
 
@@ -53,8 +57,8 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val novel = unit.media.kind == MediaKind.NOVEL
-    val fields = (if (novel) readerLabels.keys.filter { it !in setOf("fitMode", "mangaBackground", "colorFilter") }
-        else listOf("fitMode", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation"))
+    val fields = (if (novel) readerLabels.keys.filter { it !in setOf("fitMode", "readingMode", "mangaBackground", "colorFilter") }
+        else listOf("fitMode", "readingMode", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation"))
         .filter { it != "orientation" || !AppGraph.isTv }
     fun save(field: String, value: JsonPrimitive) {
         if ((Profiles.activeId.value ?: "default") != unit.profileId || saving) return
@@ -62,6 +66,7 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
         scope.launch {
             try {
                 if (field == "titleFit") AppGraph.readerPreferences.set(unit.profileId, "fitMode", value.takeUnless { it.content == "inherit" }, unit.media)
+                else if (field == "titleMode") AppGraph.readerPreferences.set(unit.profileId, "readingMode", value.takeUnless { it.content == "inherit" }, unit.media)
                 else AppGraph.readerPreferences.set(unit.profileId, field, value)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { failed = true }
@@ -75,6 +80,8 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
             if (!novel) item {
                 MidnightSettingRow("Page fit for this title", value = state.fitOverride ?: "Follow profile default", enabled = !saving,
                     onClick = { selected = "titleFit" })
+                MidnightSettingRow("Page direction for this title", value = state.modeOverride?.let { label(JsonPrimitive(it), "readingMode") } ?: "Follow profile default",
+                    enabled = !saving, onClick = { selected = "titleMode" })
             }
             items(fields, key = { it }) { field ->
                 MidnightSettingRow(readerLabels.getValue(field), value = label(state.defaults.value(field), field), enabled = !saving,
@@ -85,10 +92,11 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
         MidnightQuietAction("Close", onClose)
     }
     selected?.let { field ->
-        val values = if (field == "titleFit") listOf(JsonPrimitive("inherit")) + readerChoices.getValue("fitMode")
+        val values = if (field in setOf("titleFit", "titleMode")) listOf(JsonPrimitive("inherit")) + readerChoices.getValue(if (field == "titleFit") "fitMode" else "readingMode")
             else readerChoices[field] ?: listOf(JsonPrimitive(true), JsonPrimitive(false))
-        val current = if (field == "titleFit") JsonPrimitive(state.fitOverride ?: "inherit") else state.defaults.value(field)
-        MidnightChoicePicker("Reader", if (field == "titleFit") "Page fit for this title" else readerLabels.getValue(field), values, current,
+        val current = when (field) { "titleFit" -> JsonPrimitive(state.fitOverride ?: "inherit"); "titleMode" -> JsonPrimitive(state.modeOverride ?: "inherit"); else -> state.defaults.value(field) }
+        val title = when (field) { "titleFit" -> "Page fit for this title"; "titleMode" -> "Page direction for this title"; else -> readerLabels.getValue(field) }
+        MidnightChoicePicker("Reader", title, values, current,
             { label(it, field) }, { save(field, it) }, onDismiss = { selected = null })
     }
 }

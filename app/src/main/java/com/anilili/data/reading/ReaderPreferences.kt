@@ -36,6 +36,7 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "paragraphSpacing" to number(8.0, 0.0..64.0), "letterSpacing" to number(0.0, -2.0..12.0),
     "wordSpacing" to number(0.0, 0.0..24.0), "novelBgOpacity" to number(1.0, 0.0..1.0),
     "fitMode" to choice("contain", "contain", "width", "height", "original", "smart"),
+    "readingMode" to choice("ltr", "ltr", "rtl", "vertical_paged"),
     "mangaBackground" to choice("black", "black", "white", "gray", "system"),
     "colorFilter" to choice("none", "none", "grayscale", "invert", "sepia"),
     "keepScreenOn" to flag(true), "fullscreen" to flag(true), "brightness" to number(-1.0, -1.0..1.0),
@@ -43,9 +44,9 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
 )
 
 internal data class ReaderPreferenceState(val defaults: ReaderPreferences = ReaderPreferences(),
-    val effective: ReaderPreferences = ReaderPreferences(), val fitOverride: String? = null)
+    val effective: ReaderPreferences = ReaderPreferences(), val fitOverride: String? = null, val modeOverride: String? = null)
 
-/** Reuses the profile-local settings collection, retaining independent typed title fit overrides. */
+/** Reuses profile-local settings, retaining independent typed title fit and direction overrides. */
 internal class ReaderPreferencesStore(private val database: MediaDatabase) {
     private val key = "readerPreferences"
     private fun MediaDatabase.Transaction.raw(): JsonObject {
@@ -54,21 +55,26 @@ internal class ReaderPreferencesStore(private val database: MediaDatabase) {
         require(parsed["defaults"] == null || parsed["defaults"] is JsonObject) { "Invalid reader settings" }
         return parsed
     }
-    private fun titleKey(ref: MediaRef) = "readerFit-" + extensionSha256("${ref.kind}:${ref.mediaKey}".toByteArray(Charsets.UTF_8))
+    private fun titleKey(ref: MediaRef, field: String) = (if (field == "fitMode") "readerFit-" else "readerMode-") +
+        extensionSha256("${ref.kind}:${ref.mediaKey}".toByteArray(Charsets.UTF_8))
     suspend fun load(profile: String, ref: MediaRef? = null): ReaderPreferenceState = database.transaction(profile) {
         val raw = raw()
         val defaults = (raw["defaults"] as? JsonObject).orEmpty()
-        val fit = ref?.let { entity(LocalCollection.LOCAL_SETTING, titleKey(it))?.value?.get("value") as? JsonPrimitive }
-            ?.takeIf(READER_PREFERENCE_FIELDS.getValue("fitMode").valid)
-        ReaderPreferenceState(ReaderPreferences(JsonObject(defaults)), ReaderPreferences(JsonObject(defaults + if (fit == null) emptyMap() else mapOf("fitMode" to fit))), fit?.content)
+        val overrides = listOf("fitMode", "readingMode").mapNotNull { field ->
+            val value = ref?.let { entity(LocalCollection.LOCAL_SETTING, titleKey(it, field))?.value?.get("value") as? JsonPrimitive }
+                ?.takeIf(READER_PREFERENCE_FIELDS.getValue(field).valid)
+            value?.let { field to it }
+        }.toMap()
+        ReaderPreferenceState(ReaderPreferences(JsonObject(defaults)), ReaderPreferences(JsonObject(defaults + overrides)),
+            overrides["fitMode"]?.content, overrides["readingMode"]?.content)
     }
     suspend fun set(profile: String, field: String, value: JsonPrimitive?, ref: MediaRef? = null) {
         val definition = requireNotNull(READER_PREFERENCE_FIELDS[field])
         require(value == null || definition.valid(value))
-        require(ref == null || field == "fitMode")
+        require(ref == null || field in setOf("fitMode", "readingMode"))
         database.transaction(profile) {
             if (ref != null) {
-                val key = titleKey(ref)
+                val key = titleKey(ref, field)
                 if (value == null) remove(LocalCollection.LOCAL_SETTING, key)
                 else put(LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", key); put("value", value) }))
                 return@transaction

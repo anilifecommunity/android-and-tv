@@ -70,6 +70,22 @@ class ReaderPreferencesTest {
         database.transaction("profile1") { assertTrue(outbox().isEmpty()) }
     }
 
+    @Test fun titleDirectionAndFitOverrideAndResetIndependently() = runBlocking<Unit> {
+        store.set("profile1", "readingMode", JsonPrimitive("rtl"))
+        store.set("profile1", "fitMode", JsonPrimitive("width"))
+        store.set("profile1", "readingMode", JsonPrimitive("vertical_paged"), ref())
+        assertNull(store.load("profile1", ref()).fitOverride)
+        assertEquals("vertical_paged", store.load("profile1", ref()).effective.text("readingMode"))
+        store.set("profile1", "fitMode", JsonPrimitive("height"), ref())
+        assertEquals("vertical_paged", store.load("profile1", ref()).effective.text("readingMode"))
+        assertEquals("rtl", store.load("profile1", ref("other")).effective.text("readingMode"))
+        store.set("profile1", "readingMode", null, ref())
+        assertEquals("rtl", store.load("profile1", ref()).effective.text("readingMode"))
+        assertEquals("height", store.load("profile1", ref()).fitOverride)
+        store.set("profile1", "fitMode", null, ref())
+        assertEquals("width", store.load("profile1", ref()).effective.text("fitMode"))
+    }
+
     @Test fun editsPreserveFutureFieldsAndCannotOverwriteMalformedSavedSettings() = runBlocking<Unit> {
         fun record(raw: String) = LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", "readerPreferences"); put("value", raw) })
         val forward = buildJsonObject { put("defaults", buildJsonObject { put("fontSize", 20); put("future", "retain") }) }.toString()
