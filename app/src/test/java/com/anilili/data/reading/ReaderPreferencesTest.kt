@@ -1,0 +1,88 @@
+package com.anilili.data.reading
+
+import android.app.Application
+import com.anilili.data.model.*
+import com.anilili.data.storage.*
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class ReaderPreferencesTest {
+    private val context: Application get() = RuntimeEnvironment.getApplication()
+    private lateinit var database: MediaDatabase
+    private lateinit var store: ReaderPreferencesStore
+    private fun ref(source: String = "source", kind: MediaKind = MediaKind.MANGA): MediaRef {
+        val identity = MediaSourceRef("js", "repository", source, "title", IdentityProvenance("fixture"))
+        return MediaRef(kind, identity.mediaKey(kind), emptyList(), sourceRef = identity)
+    }
+    @Before fun start() { context.deleteDatabase("reader-prefs.db"); database = MediaDatabase(context, "reader-prefs.db"); store = ReaderPreferencesStore(database) }
+    @After fun stop() { database.close() }
+
+    @Test fun pinnedDisplayAndComfortDefaultsAndLegacyBackgroundAreRetained() {
+        val prefs = ReaderPreferences()
+        assertEquals(16.0, prefs.number("fontSize"), 0.0); assertEquals(1.6, prefs.number("lineHeight"), 0.0)
+        assertEquals(20.0, prefs.number("marginWidth"), 0.0); assertEquals(8.0, prefs.number("paragraphSpacing"), 0.0)
+        assertEquals("inter", prefs.text("fontFamily")); assertEquals("dark", prefs.text("theme"))
+        assertEquals("contain", prefs.text("fitMode")); assertEquals("black", prefs.text("mangaBackground")); assertEquals("none", prefs.text("colorFilter"))
+        assertTrue(prefs.flag("keepScreenOn")); assertTrue(prefs.flag("fullscreen")); assertFalse(prefs.flag("textAlignJustify"))
+        assertEquals(-1.0, prefs.number("brightness"), 0.0); assertEquals("system", prefs.text("orientation"))
+        assertEquals("system", ReaderPreferences(buildJsonObject { put("background", "dark") }).text("mangaBackground"))
+        assertEquals("white", ReaderPreferences(buildJsonObject { put("background", "dark"); put("mangaBackground", "white") }).text("mangaBackground"))
+    }
+
+    @Test fun profileDefaultsAndTypedTitleOverridesPersistAndResetIndependently() = runBlocking<Unit> {
+        store.set("profile1", "fontSize", JsonPrimitive(20))
+        store.set("profile1", "fitMode", JsonPrimitive("width"))
+        assertEquals(20.0, store.load("profile1").effective.number("fontSize"), 0.0)
+        assertEquals("width", store.load("profile1", ref()).effective.text("fitMode"))
+        store.set("profile1", "fitMode", JsonPrimitive("height"), ref())
+        assertEquals("height", store.load("profile1", ref()).effective.text("fitMode"))
+        assertEquals("width", store.load("profile1", ref()).defaults.text("fitMode"))
+        assertEquals("width", store.load("profile1", ref("other")).effective.text("fitMode"))
+        assertEquals("width", store.load("profile1", ref(kind = MediaKind.COMIC)).effective.text("fitMode"))
+        assertEquals("contain", store.load("profile2", ref()).effective.text("fitMode"))
+        database.close(); database = MediaDatabase(context, "reader-prefs.db"); store = ReaderPreferencesStore(database)
+        assertEquals("height", store.load("profile1", ref()).fitOverride)
+        store.set("profile1", "fitMode", null, ref())
+        assertNull(store.load("profile1", ref()).fitOverride)
+        assertEquals("width", store.load("profile1", ref()).effective.text("fitMode"))
+    }
+
+    @Test fun atomicEditsKeepOtherFieldsAndRejectInvalidOrSecretKeys() = runBlocking<Unit> {
+        coroutineScope {
+            awaitAll(async { store.set("profile1", "fontSize", JsonPrimitive(24)) }, async { store.set("profile1", "theme", JsonPrimitive("sepia")) })
+        }
+        assertEquals(24.0, store.load("profile1").effective.number("fontSize"), 0.0)
+        assertEquals("sepia", store.load("profile1").effective.text("theme"))
+        for ((key, value) in listOf("fontSize" to JsonPrimitive(Double.NaN), "fontSize" to JsonPrimitive(1000), "theme" to JsonPrimitive("future"),
+            "fullscreen" to JsonPrimitive("true"), "providerToken" to JsonPrimitive("private"))) {
+            try { store.set("profile1", key, value); fail("Invalid preference accepted") } catch (_: IllegalArgumentException) { }
+        }
+        database.transaction("profile1") { activateBinding(CloudBinding("account1", "remote1")) }
+        assertEquals(24.0, store.load("profile1").effective.number("fontSize"), 0.0)
+        database.transaction("profile1") { assertTrue(outbox().isEmpty()) }
+    }
+
+    @Test fun editsPreserveFutureFieldsAndCannotOverwriteMalformedSavedSettings() = runBlocking<Unit> {
+        fun record(raw: String) = LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", "readerPreferences"); put("value", raw) })
+        val forward = buildJsonObject { put("defaults", buildJsonObject { put("fontSize", 20); put("future", "retain") }) }.toString()
+        database.transaction("profile1") { put(record(forward)) }
+        store.set("profile1", "theme", JsonPrimitive("sepia"))
+        database.transaction("profile1") {
+            val saved = storageJson.parseToJsonElement(entity(LocalCollection.LOCAL_SETTING, "readerPreferences")!!.value.getValue("value").jsonPrimitive.content).jsonObject
+            assertEquals(JsonPrimitive("retain"), saved.getValue("defaults").jsonObject["future"])
+        }
+        val malformed = "{\"defaults\":\"unexpected\"}"
+        database.transaction("profile1") { put(record(malformed)) }
+        try { store.set("profile1", "theme", JsonPrimitive("black")); fail("Malformed preferences overwritten") }
+        catch (_: IllegalArgumentException) { }
+        database.transaction("profile1") { assertEquals(record(malformed), entity(LocalCollection.LOCAL_SETTING, "readerPreferences")) }
+    }
+}

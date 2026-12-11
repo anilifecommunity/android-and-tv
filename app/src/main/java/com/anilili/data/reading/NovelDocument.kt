@@ -2,6 +2,7 @@ package com.anilili.data.reading
 
 import com.anilili.data.extensions.extensionSha256
 import kotlin.math.roundToInt
+import kotlinx.coroutines.*
 
 internal class NovelTextBlock(val start: Int, val text: String) {
     override fun toString() = "NovelTextBlock"
@@ -24,20 +25,36 @@ internal class NovelDocument(val blocks: List<NovelTextBlock>, val length: Int, 
     }
 }
 
-internal fun novelDocument(text: String): NovelDocument {
-    require(text.length <= 4 * 1024 * 1024 && Charsets.UTF_8.newEncoder().canEncode(text))
-    val blocks = buildList {
+private fun novelTextBlocks(text: String, maximum: Int, base: Int = 0): List<NovelTextBlock> {
+    return buildList {
         var start = 0
         while (start < text.length) {
             // Bound even a source's single enormous paragraph; keep UTF-16 pairs and all whitespace.
-            var end = minOf(start + 2048, text.length)
+            var end = minOf(start + maximum, text.length)
             if (end < text.length && text[end - 1].isHighSurrogate()) end--
-            for (index in end - 1 downTo start + 512) {
+            for (index in end - 1 downTo start + maximum / 4) {
                 if (text[index] == '\n') { end = index + 1; break }
             }
-            add(NovelTextBlock(start, text.substring(start, end)))
+            add(NovelTextBlock(base + start, text.substring(start, end)))
             start = end
         }
     }
+}
+
+internal suspend fun NovelDocument.withBlockUnits(maximum: Int): NovelDocument = withContext(Dispatchers.Default) {
+    require(maximum in 2..2048)
+    if (blocks.all { it.text.length <= maximum }) return@withContext this@withBlockUnits
+    val shorter = buildList {
+        for (block in blocks) {
+            currentCoroutineContext().ensureActive()
+            addAll(novelTextBlocks(block.text, maximum, block.start))
+        }
+    }
+    NovelDocument(shorter, length, revision, hasContent)
+}
+
+internal fun novelDocument(text: String): NovelDocument {
+    require(text.length <= 4 * 1024 * 1024 && Charsets.UTF_8.newEncoder().canEncode(text))
+    val blocks = novelTextBlocks(text, 2048)
     return NovelDocument(blocks, text.length, "text-sha256-" + extensionSha256(text.toByteArray(Charsets.UTF_8)), text.any { !it.isWhitespace() })
 }
