@@ -488,6 +488,8 @@ enum class DefaultQuality(
     P480("480", "480p", 480),
     P360("360", "360p · Data Saver", 360);
 
+    val selectsFixedRendition: Boolean get() = this == P1080 || this == P720 || this == P480
+
     /** Best matching height from [heights], or null to leave adaptive selection alone. */
     fun pickHeight(heights: List<Int>): Int? = when (this) {
         AUTO -> null
@@ -496,7 +498,7 @@ enum class DefaultQuality(
         // use the lowest one so playback still starts instead of rejecting the source.
         else -> {
             val target = requireNotNull(maxHeight)
-            heights.filter { it <= target }.maxOrNull() ?: heights.minOrNull()
+            bestVideoHeightAtMost(heights, target)
         }
     }
 
@@ -505,6 +507,9 @@ enum class DefaultQuality(
             entries.firstOrNull { it.storedValue == value } ?: HIGHEST
     }
 }
+
+internal fun bestVideoHeightAtMost(heights: List<Int>, target: Int): Int? =
+    heights.filter { it <= target }.maxOrNull() ?: heights.minOrNull()
 
 /** How native video is sized inside the player window. */
 enum class PlayerContentScale(
