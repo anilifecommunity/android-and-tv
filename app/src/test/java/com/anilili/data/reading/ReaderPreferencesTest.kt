@@ -34,6 +34,7 @@ class ReaderPreferencesTest {
         assertTrue(prefs.flag("keepScreenOn")); assertTrue(prefs.flag("fullscreen")); assertFalse(prefs.flag("textAlignJustify"))
         assertFalse(prefs.flag("volumeKeys")); assertFalse(prefs.flag("invertVolumeKeys"))
         assertEquals(3.0, prefs.number("autoScrollSpeed"), 0.0); assertTrue(prefs.flag("autoScrollButton"))
+        assertFalse(prefs.flag("novelPaginated")); assertEquals("auto", prefs.text("novelTextDirection"))
         assertEquals(-1.0, prefs.number("brightness"), 0.0); assertEquals("system", prefs.text("orientation"))
         assertEquals("system", ReaderPreferences(buildJsonObject { put("background", "dark") }).text("mangaBackground"))
         assertEquals("white", ReaderPreferences(buildJsonObject { put("background", "dark"); put("mangaBackground", "white") }).text("mangaBackground"))
@@ -67,6 +68,18 @@ class ReaderPreferencesTest {
         assertTrue(enabled.flag("volumeKeys")); assertTrue(enabled.flag("invertVolumeKeys"))
         assertEquals(7.0, enabled.number("autoScrollSpeed"), 0.0); assertFalse(enabled.flag("autoScrollButton"))
         assertFalse(store.load("profile2").effective.flag("volumeKeys"))
+    }
+
+    @Test fun novelPagesAndTextDirectionPersistWithoutChangingMangaDirection() = runBlocking<Unit> {
+        store.set("profile1", "novelPaginated", JsonPrimitive(true))
+        store.set("profile1", "novelTextDirection", JsonPrimitive("rtl"))
+        database.close(); database = MediaDatabase(context, "reader-prefs.db"); store = ReaderPreferencesStore(database)
+        val enabled = store.load("profile1").effective
+        assertTrue(enabled.flag("novelPaginated")); assertEquals("rtl", enabled.text("novelTextDirection"))
+        assertEquals("ltr", enabled.text("readingMode"))
+        assertFalse(store.load("profile2").effective.flag("novelPaginated"))
+        try { store.set("profile1", "novelTextDirection", JsonPrimitive("sideways")); fail("Unknown direction accepted") }
+        catch (_: IllegalArgumentException) { }
     }
 
     @Test fun atomicEditsKeepOtherFieldsAndRejectInvalidOrSecretKeys() = runBlocking<Unit> {

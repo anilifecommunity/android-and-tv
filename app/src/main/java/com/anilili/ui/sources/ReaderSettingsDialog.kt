@@ -23,7 +23,8 @@ private val readerLabels = linkedMapOf("fontSize" to "Text size", "lineHeight" t
     "fitMode" to "Default page fit", "readingMode" to "Page direction", "mangaBackground" to "Page background", "colorFilter" to "Colour filter",
     "keepScreenOn" to "Keep screen awake", "fullscreen" to "Hide system bars", "brightness" to "Brightness", "orientation" to "Orientation",
     "volumeKeys" to "Use volume keys to read", "invertVolumeKeys" to "Reverse volume reading keys",
-    "autoScrollSpeed" to "Auto-scroll speed", "autoScrollButton" to "Show auto-scroll control")
+    "autoScrollSpeed" to "Auto-scroll speed", "autoScrollButton" to "Show auto-scroll control",
+    "novelPaginated" to "Book pages for novels", "novelTextDirection" to "Novel text direction")
 private val readerChoices = mapOf(
     "fontSize" to (8..72 step 2).map { JsonPrimitive(it) },
     "lineHeight" to (10..30 step 2).map { JsonPrimitive(it / 10.0) },
@@ -38,6 +39,7 @@ private val readerChoices = mapOf(
     "fontFamily" to listOf("inter", "serif", "system").map(::JsonPrimitive),
     "fitMode" to listOf("contain", "width", "height", "original", "smart").map(::JsonPrimitive),
     "readingMode" to listOf("ltr", "rtl", "vertical_paged").map(::JsonPrimitive),
+    "novelTextDirection" to listOf("auto", "ltr", "rtl").map(::JsonPrimitive),
     "mangaBackground" to listOf("black", "white", "gray", "system").map(::JsonPrimitive),
     "colorFilter" to listOf("none", "grayscale", "invert", "sepia").map(::JsonPrimitive),
     "orientation" to listOf("system", "portrait", "landscape").map(::JsonPrimitive),

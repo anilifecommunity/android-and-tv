@@ -17,7 +17,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private val verify: suspend () -> Unit, private val initialFraction: Double,
     private val position: (Double) -> Unit, private val turn: (Int) -> Boolean, private val failed: () -> Unit,
     initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {},
-    private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}) : View(context) {
+    private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}, private val menu: () -> Unit = {}) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var requests: Channel<SourceTileViewport>? = null
@@ -223,6 +223,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     override fun performClick(): Boolean { super.performClick(); return true }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (!isEnabled) return super.onKeyDown(keyCode, event)
+        if (keyCode == KeyEvent.KEYCODE_MENU) { menu(); return true }
         val before = viewport ?: return super.onKeyDown(keyCode, event)
         val mode = preferences?.text("readingMode") ?: "ltr"
         when (keyCode) {

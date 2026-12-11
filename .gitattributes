@@ -43,3 +43,7 @@ app/src/test/java/com/anilili/data/reading/SourcePagePrefetchTest.kt text eol=lf
 app/src/main/java/com/anilili/data/reading/ReaderAutoScrollClock.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReaderAutoScrollClockTest.kt text eol=lf
 app/src/main/java/com/anilili/ui/sources/ReaderChapterPicker.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/NovelPagination.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/NovelPageLayout.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/NovelPaginationTest.kt text eol=lf
+app/src/test/java/com/anilili/ui/sources/NovelPageLayoutTest.kt text eol=lf

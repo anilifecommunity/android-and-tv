@@ -111,7 +111,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                     }, verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(selected.authority)) }, initialFraction = fraction,
                         position = { next -> fraction = next; currentPosition(reader.unit, selectedPage, next) },
                         turn = ::turn, failed = { error = true }, initialPreferences = preferences, loading = { pageLoading = it },
-                        ready = { presentedPage = selectedPage }, touching = { touching = it }).also { view = it }
+                        ready = { presentedPage = selectedPage }, touching = { touching = it },
+                        menu = { if (!currentBusy) settingsOpen = true }).also { view = it }
                 }, update = {
                     val enabled = !busy && !turning
                     val resumed = enabled && !it.isEnabled
@@ -134,7 +135,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 key(page, retry) {
                     ReaderAutoScrollControl(preferences, autoScroll, busy || turning || pageLoading || touching || error || message != null || settingsOpen || chaptersOpen, paged = true) {
-                        turn(1)
+                        if (currentBusy || turning || pageLoading || touching || error || settingsOpen || chaptersOpen) true else turn(1)
                     }
                 }
                 MidnightQuietAction("Fit width", { view?.fit(true) })

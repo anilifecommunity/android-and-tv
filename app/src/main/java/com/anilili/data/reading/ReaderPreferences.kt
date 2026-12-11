@@ -42,6 +42,7 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "keepScreenOn" to flag(true), "fullscreen" to flag(true), "brightness" to number(-1.0, -1.0..1.0),
     "volumeKeys" to flag(false), "invertVolumeKeys" to flag(false),
     "autoScrollSpeed" to number(3.0, 1.0..10.0), "autoScrollButton" to flag(true),
+    "novelPaginated" to flag(false), "novelTextDirection" to choice("auto", "auto", "ltr", "rtl"),
     "orientation" to choice("system", "system", "portrait", "landscape"),
 )
 

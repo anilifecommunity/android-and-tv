@@ -2,6 +2,7 @@ package com.anilili.data.reading
 
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class NovelDocumentTest {
     @Test fun hugeParagraphsAreBoundedWithoutLosingUnicodeOrWhitespace() {
@@ -40,5 +41,22 @@ class NovelDocumentTest {
         for (text in listOf("\uD800", "x".repeat(4 * 1024 * 1024 + 1))) {
             try { novelDocument(text); fail("Invalid chapter accepted") } catch (_: IllegalArgumentException) { }
         }
+    }
+
+    @Test fun paragraphGapsUseRealBoundariesWithoutChangingTextOrAnchors() = runBlocking {
+        val text = "first\n\nsecond\n\nthird"
+        val document = novelDocument(text)
+        assertEquals(listOf("first\n\n", "second\n\n", "third"), document.blocks.map { it.text })
+        assertEquals(listOf(0, 7, 15), document.blocks.map { it.start })
+        val narrow = document.withBlockUnits(2)
+        assertEquals(text, narrow.blocks.joinToString("") { it.text })
+        assertEquals(document.revision, narrow.revision)
+        assertTrue(narrow.blocks.all { it.text.length in 1..2 })
+        assertEquals(2, narrow.blocks.count { it.text.endsWith("\n\n") })
+        assertEquals(text.substring(3, 18), document.sliceBlocks(3, 18).joinToString("") { it.text })
+        assertEquals(3, document.sliceBlocks(3, 18).first().start)
+        assertTrue(document.sliceBlocks(0, 0).isEmpty())
+        assertFalse(document.sliceBlocks(0, 6).last().paragraphEnd)
+        assertTrue(document.sliceBlocks(6, 7).single().paragraphEnd)
     }
 }
