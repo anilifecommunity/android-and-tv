@@ -42,11 +42,17 @@ internal class ReadingDownloadQueue(
     val message = _message.asStateFlow()
 
     init {
+        val initialRevision = invalidations.value
         scope.launch {
-            merge(invalidations.drop(1).map { true }, paused.drop(1)).collect { retire ->
-                if (retire) operations.withLock {
-                    recovery = true
-                    synchronized(activeLock) { running?.job?.cancel(); _active.value = null }
+            var revision = initialRevision
+            combine(invalidations, paused) { _, _ -> Unit }.collect {
+                operations.withLock {
+                    val current = invalidations.value
+                    if (current != revision || paused.value) {
+                        recovery = true
+                        synchronized(activeLock) { running?.job?.cancel(); _active.value = null }
+                    }
+                    revision = current
                 }
                 wake.trySend(Unit)
             }

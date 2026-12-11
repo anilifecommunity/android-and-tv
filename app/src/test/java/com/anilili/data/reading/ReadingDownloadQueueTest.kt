@@ -181,7 +181,8 @@ class ReadingDownloadQueueTest {
         val first = queue(); queued(first, units(20)); first.shutdown()
         val second = queue()
         retireAfterCheck = true; paused.value = false
-        withTimeout(5000) { second.message.first { it != null } }
+        withTimeout(5000) { invalidations.first { it > 0 } }
+        second.shutdown()
         assertTrue(store.page(owner).all { it.failure == null })
         assertEquals(20L, store.count(owner)); assertEquals(0L, store.count(current))
     }
