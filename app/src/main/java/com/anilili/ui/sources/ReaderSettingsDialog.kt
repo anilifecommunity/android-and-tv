@@ -24,7 +24,7 @@ private val readerLabels = linkedMapOf("fontSize" to "Text size", "lineHeight" t
     "keepScreenOn" to "Keep screen awake", "fullscreen" to "Hide system bars", "brightness" to "Brightness", "orientation" to "Orientation",
     "volumeKeys" to "Use volume keys to read", "invertVolumeKeys" to "Reverse volume reading keys",
     "autoScrollSpeed" to "Auto-scroll speed", "autoScrollButton" to "Show auto-scroll control",
-    "novelPaginated" to "Book pages for novels", "novelTextDirection" to "Novel text direction")
+    "novelPaginated" to "Book pages for novels", "novelTextDirection" to "Novel text direction", "doublePageLandscape" to "Two pages in landscape")
 private val readerChoices = mapOf(
     "fontSize" to (8..72 step 2).map { JsonPrimitive(it) },
     "lineHeight" to (10..30 step 2).map { JsonPrimitive(it / 10.0) },
@@ -63,8 +63,8 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val novel = unit.media.kind == MediaKind.NOVEL
-    val fields = (if (novel) readerLabels.keys.filter { it !in setOf("fitMode", "readingMode", "mangaBackground", "colorFilter") }
-        else listOf("fitMode", "readingMode", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation", "volumeKeys", "invertVolumeKeys", "autoScrollSpeed", "autoScrollButton"))
+    val fields = (if (novel) readerLabels.keys.filter { it !in setOf("fitMode", "readingMode", "mangaBackground", "colorFilter", "doublePageLandscape") }
+        else listOf("fitMode", "readingMode", "doublePageLandscape", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation", "volumeKeys", "invertVolumeKeys", "autoScrollSpeed", "autoScrollButton"))
         .filter { it !in setOf("orientation", "volumeKeys", "invertVolumeKeys") || !AppGraph.isTv }
     fun save(field: String, value: JsonPrimitive) {
         if ((Profiles.activeId.value ?: "default") != unit.profileId || saving) return

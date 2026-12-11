@@ -11,6 +11,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.*
 import com.anilili.data.AppGraph
 import com.anilili.data.device.hasConservativeMemoryBudget
@@ -28,7 +31,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var page by remember(reader) { mutableIntStateOf(reader.page) }
     var fraction by remember(reader) { mutableDoubleStateOf(reader.fraction) }
     var retry by remember(reader) { mutableIntStateOf(0) }
-    var view by remember(reader) { mutableStateOf<SourcePageView?>(null) }
+    val views = remember(reader) { mutableMapOf<Int, SourcePageView>() }
     var error by remember(reader) { mutableStateOf(false) }
     var turning by remember(reader) { mutableStateOf(false) }
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
@@ -37,8 +40,6 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
-    var touching by remember(reader, page, retry) { mutableStateOf(false) }
-    var pageLoading by remember(reader, page, retry) { mutableStateOf(true) }
     val images = remember(reader) { SourcePagePrefetch(reader.pages.size,
         fetch = { AppGraph.sourceImages.load(reader.pages[it]) },
         verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(reader.pages[it].authority)) }) }
@@ -56,6 +57,19 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     }
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
     val preferences = settings?.effective
+    val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val mode = preferences?.text("readingMode") ?: "ltr"
+    val spreads = remember(reader, preferences?.flag("doublePageLandscape"), landscape, mode) {
+        if (preferences?.flag("doublePageLandscape") == true && landscape && mode != "vertical_paged")
+            readerPageSpreads(reader.pages.size, mode == "rtl") else null
+    }
+    val visiblePages = spreads?.firstOrNull { page in it } ?: listOf(page)
+    val loads = remember(reader, visiblePages, retry) { mutableStateMapOf<Int, Boolean>().apply { visiblePages.forEach { put(it, true) } } }
+    val touches = remember(reader, visiblePages, retry) { mutableStateMapOf<Int, Boolean>() }
+    val positions = remember(reader, visiblePages, retry) { mutableStateMapOf<Int, Double>() }
+    val ready = remember(reader, visiblePages, retry) { mutableStateMapOf<Int, Boolean>() }
+    val pageLoading = loads.values.any { it }
+    val touching = touches.values.any { it }
     val background = when (preferences?.text("mangaBackground")) {
         "white" -> Color.White
         "gray" -> Color(0xFF121212)
@@ -65,14 +79,17 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val scope = rememberCoroutineScope()
     val currentPosition by rememberUpdatedState(onPosition)
     val currentBusy by rememberUpdatedState(busy)
+    fun target(step: Int) = if (spreads == null) (page + step).takeIf { it in reader.pages.indices }
+        else readerSpreadTurn(spreads, page, step)
     fun turn(step: Int): Boolean {
-        if (currentBusy || turning || page + step !in reader.pages.indices) return false
+        val nextPage = target(step) ?: return false
+        if (currentBusy || turning) return false
         turning = true
-        view?.pause()
+        views.values.forEach { it.pause() }
         scope.launch {
             try {
                 flush()
-                page += step; fraction = 0.0; error = false
+                page = nextPage; fraction = 0.0; error = false
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = true; retry++ }
             finally { turning = false }
@@ -111,27 +128,47 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
             Spacer(Modifier.weight(1f))
         } else if (reader.pages.isNotEmpty()) {
-            key(reader, page, retry) {
-                val selected = reader.pages[page]
-                val selectedPage = page
+            key(reader, visiblePages, retry) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(Modifier.fillMaxSize()) {
+                for (selectedPage in visiblePages) key(selectedPage) {
+                val selected = reader.pages[selectedPage]
+                AndroidView(modifier = Modifier.weight(1f).fillMaxHeight(), factory = { context ->
                     SourcePageView(context, open = { width, height ->
                         val budget = sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
-                            hasConservativeMemoryBudget(context), width, height)
+                            hasConservativeMemoryBudget(context), width, height, slots = visiblePages.size)
                         SourceTiledPage.open(images.load(selectedPage), budget)
-                    }, verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(selected.authority)) }, initialFraction = fraction,
-                        position = { next -> fraction = next; currentPosition(reader.unit, selectedPage, next) },
-                        turn = ::turn, failed = { error = true }, initialPreferences = preferences, loading = { pageLoading = it },
-                        ready = { presentedPage = selectedPage }, touching = { touching = it },
-                        menu = { if (!currentBusy) settingsOpen = true }, action = ::tapAction).also { view = it }
+                    }, verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(selected.authority)) },
+                        initialFraction = if (selectedPage == page) fraction else 0.0,
+                        position = { next ->
+                            positions[selectedPage] = next
+                            if (!currentBusy && !turning) readerSpreadPosition(visiblePages, positions)?.let { (realPage, position) ->
+                                page = realPage; fraction = position; currentPosition(reader.unit, realPage, position)
+                            }
+                        },
+                        turn = ::turn, failed = { error = true; positions.remove(selectedPage); ready.remove(selectedPage) }, initialPreferences = preferences,
+                        loading = {
+                            loads[selectedPage] = it
+                            if (it) { positions.remove(selectedPage); ready.remove(selectedPage); presentedPage = -1 }
+                        },
+                        ready = {
+                            ready[selectedPage] = true
+                            if (visiblePages.all { ready[it] == true }) presentedPage = visiblePages.maxOrNull() ?: selectedPage
+                        }, touching = { touches[selectedPage] = it },
+                        menu = { if (!currentBusy) settingsOpen = true }, action = ::tapAction,
+                        crossPage = { right -> readerSpreadNeighbor(visiblePages, selectedPage, right)?.let { views[it]?.requestFocus() } == true }
+                    ).also { views[selectedPage] = it }
                 }, update = {
                     val enabled = !busy && !turning
                     val resumed = enabled && !it.isEnabled
                     it.isEnabled = enabled; it.configure(preferences, background)
-                    if (resumed) it.requestFocus()
+                    if (resumed && selectedPage == page) it.requestFocus()
                 },
-                    onRelease = { released -> if (view === released) view = null; released.dispose() })
+                    onRelease = { released -> if (views[selectedPage] === released) views.remove(selectedPage); released.dispose() })
+                }
+                }
+                }
                 if (pageLoading) CircularProgressIndicator(Modifier.align(Alignment.Center))
                 }
             }
@@ -140,9 +177,9 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                 MidnightQuietAction("Retry page", { error = false; retry++ })
             }
             if (controlsVisible) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MidnightQuietAction("Previous page", { turn(-1) }, enabled = !turning && page > 0)
-                Text("${page + 1} / ${reader.pages.size}")
-                MidnightQuietAction("Next page", { turn(1) }, enabled = !turning && page < reader.pages.lastIndex)
+                MidnightQuietAction("Previous page", { turn(-1) }, enabled = !busy && !turning && target(-1) != null)
+                Text((if (visiblePages.size == 2) "${visiblePages.minOrNull()!! + 1}–${visiblePages.maxOrNull()!! + 1}" else "${page + 1}") + " / ${reader.pages.size}")
+                MidnightQuietAction("Next page", { turn(1) }, enabled = !busy && !turning && target(1) != null)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 key(page, retry) {
@@ -152,10 +189,11 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                     }
                 }
                 if (controlsVisible) {
-                    MidnightQuietAction("Fit width", { view?.fit(true) })
-                    MidnightQuietAction("Fit page", { view?.fit(false) })
-                    MidnightQuietAction("Zoom out", { view?.zoom(1 / 1.5) })
-                    MidnightQuietAction("Zoom in", { view?.zoom(1.5) })
+                    val both = if (visiblePages.size == 2) " both pages" else ""
+                    MidnightQuietAction("Fit width$both", { views.values.forEach { it.fit(true) } }, enabled = !busy && !turning)
+                    MidnightQuietAction("Fit page$both", { views.values.forEach { it.fit(false) } }, enabled = !busy && !turning)
+                    MidnightQuietAction("Zoom out$both", { views.values.forEach { it.zoom(1 / 1.5) } }, enabled = !busy && !turning)
+                    MidnightQuietAction("Zoom in$both", { views.values.forEach { it.zoom(1.5) } }, enabled = !busy && !turning)
                 }
             }
         } else Spacer(Modifier.weight(1f))

@@ -18,7 +18,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private val position: (Double) -> Unit, private val turn: (Int) -> Boolean, private val failed: () -> Unit,
     initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {},
     private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}, private val menu: () -> Unit = {},
-    private val action: (ReaderTapAction) -> Unit = { if (it == ReaderTapAction.toggleMenu) menu() }) : View(context) {
+    private val action: (ReaderTapAction) -> Unit = { if (it == ReaderTapAction.toggleMenu) menu() },
+    private val crossPage: (Boolean) -> Boolean = { false }) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var requests: Channel<SourceTileViewport>? = null
@@ -256,6 +257,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
             else -> return super.onKeyDown(keyCode, event)
         }
         if (next.left == before.left && next.top == before.top) {
+            if (keyCode in setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT) &&
+                crossPage(keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) return true
             if (mode == "vertical_paged" && keyCode in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) {
                 return turn(if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1) || super.onKeyDown(keyCode, event)
             }
