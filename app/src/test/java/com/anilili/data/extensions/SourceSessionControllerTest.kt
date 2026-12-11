@@ -185,6 +185,12 @@ class SourceSessionControllerTest {
         try { catalogue.detail(second.ownerKey, "catalogue", item); fail("Private locator reached another source") }
         catch (_: IllegalArgumentException) { }
         assertEquals(before, created.get())
+        configurations[first.baseUrl] = buildJsonObject { put("token", "another-source-account") }
+        try { catalogue.detail(first.ownerKey, "catalogue", item); fail("Old locator reached another source account") }
+        catch (_: IllegalStateException) { }
+        try { catalogue.text(first.ownerKey, "reader", units.single()); fail("Old chapter reached another source account") }
+        catch (_: IllegalStateException) { }
+        assertEquals(before, created.get())
         profile = "another-profile"
         try { catalogue.detail(first.ownerKey, "catalogue", item); fail("Private locator reached another profile") }
         catch (_: IllegalStateException) { }

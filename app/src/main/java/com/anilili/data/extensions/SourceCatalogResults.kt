@@ -5,7 +5,7 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
 /** Source-owned locators and headers are ephemeral, never portable library or route payloads. */
-internal class SourceMediaItem(val profileId: String, val ref: MediaRef, val locator: String, val title: String, val englishTitle: String?,
+internal class SourceMediaItem(val profileId: String, val configurationSha256: String?, val ref: MediaRef, val locator: String, val title: String, val englishTitle: String?,
     val cover: SourcePageImage?, val banner: SourcePageImage?, val genres: List<String>, val status: String?,
     val isAdult: Boolean?, val score: Double?, val quality: String?, val dubBadge: String?,
     val subCount: Long?, val dubCount: Long?, val claimedAliases: List<MediaAlias>) {
@@ -17,7 +17,7 @@ internal class SourceMediaDetail(val item: SourceMediaItem, val description: Str
     val units: List<SourceMediaUnit>?) {
     override fun toString(): String = "SourceMediaDetail"
 }
-internal class SourceMediaUnit(val profileId: String, val media: MediaRef, val unitId: String, val locator: String, val title: String,
+internal class SourceMediaUnit(val profileId: String, val configurationSha256: String?, val media: MediaRef, val unitId: String, val locator: String, val title: String,
     val ordinal: String?, val season: Long?, val scanlator: String?, val date: String?, val thumbnail: SourcePageImage?,
     val description: String?, val filler: Boolean?, val unavailable: String?) {
     val ref = MediaUnitRef(media.target, unitId)
@@ -25,7 +25,7 @@ internal class SourceMediaUnit(val profileId: String, val media: MediaRef, val u
     override fun toString(): String = "SourceMediaUnit"
 }
 
-internal class SourceCatalogOrigin(val baseUrl: String, val source: ExtensionPackage, val profileId: String = "default") {
+internal class SourceCatalogOrigin(val baseUrl: String, val source: ExtensionPackage, val profileId: String = "default", val configurationSha256: String? = null) {
     init { require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl) }
     private val repository = "origin-" + extensionSha256(baseUrl.toByteArray(Charsets.UTF_8))
     private val evidence = IdentityProvenance("signed-extension-package")
@@ -109,7 +109,7 @@ private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement): 
         origin.source.visibility == "adult" -> true
         else -> row.sourceBoolean("isAdult") ?: if (origin.source.visibility == "general") false else null
     }
-    return SourceMediaItem(origin.profileId, ref, locator, title, row.sourceText("englishTitle"), row.artwork("cover"), row.artwork("banner", "bannerHeaders"),
+    return SourceMediaItem(origin.profileId, origin.configurationSha256, ref, locator, title, row.sourceText("englishTitle"), row.artwork("cover"), row.artwork("banner", "bannerHeaders"),
         genres, row.sourceText("status", 64), adult, score, row.sourceText("quality", 128), row.sourceText("dubBadge", 128),
         row.sourceCount("subCount"), row.sourceCount("dubCount"), aliases)
 }
@@ -142,7 +142,7 @@ internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: 
             primitive.content.also { text -> require(text.length <= 64 && SOURCE_ORDINAL.matches(text)) }
         }
         val unitId = "u-" + extensionSha256(extensionCanonical(JsonArray(listOf(JsonPrimitive(id), JsonPrimitive(locator), scanlator?.let(::JsonPrimitive) ?: JsonNull))))
-        SourceMediaUnit(origin.profileId, media, unitId, locator, row.sourceText("title")?.takeIf { it.isNotBlank() } ?: "Untitled unit", ordinal,
+        SourceMediaUnit(origin.profileId, origin.configurationSha256, media, unitId, locator, row.sourceText("title")?.takeIf { it.isNotBlank() } ?: "Untitled unit", ordinal,
             row.sourceCount("season"), scanlator, row.sourceText("date", 256), row.artwork("thumbnail", "thumbnailHeaders"),
             row.sourceText("description", 128 * 1024), row.sourceBoolean("filler"), row.sourceText("unavailable", 1024))
     }

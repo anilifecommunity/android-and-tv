@@ -89,7 +89,7 @@ internal class SourceSessionController(
 
     suspend fun callWithReceipt(ownerKey: String, route: String, method: SourceMethod,
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000,
-        expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null): SourceCallResult =
+        expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null): SourceCallResult =
         withContext(Dispatchers.Default) {
             require(EXTENSION_HASH.matches(ownerKey) && route.length in 1..128 && route.none { it < ' ' })
             require(timeoutMillis in 1..60_000)
@@ -115,6 +115,7 @@ internal class SourceSessionController(
                             val installed = registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi)
                             expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.artifacts.source).requireOwned(it) }
                             val values = settings(installed.installation)
+                            check(expectedConfiguration == null || configuration(values) == expectedConfiguration) { "Source request configuration changed" }
                             val binding = Binding(installed.installation, installed.authoritySha256, configuration(values))
                             if (entry.binding != binding) {
                                 entry.session?.close()

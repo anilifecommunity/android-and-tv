@@ -7,10 +7,11 @@ import kotlinx.serialization.json.*
 /** Typed native consumers reuse the exact verified invocation, without another package/CAS load. */
 internal class SourceCatalogRepository(private val sessions: SourceSessionController) {
     private suspend fun <T> read(owner: String, route: String, method: SourceMethod, arguments: JsonArray,
-        expectedMedia: MediaRef? = null, expectedProfile: String? = null,
+        expectedMedia: MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
         decode: suspend (SourceCatalogOrigin, JsonElement) -> T): T {
-        val result = sessions.callWithReceipt(owner, route, method, arguments, expectedMedia = expectedMedia, expectedProfile = expectedProfile)
-        val decoded = decode(SourceCatalogOrigin(result.installation.baseUrl, result.source, result.profileId), result.value)
+        check(expectedMedia == null || expectedConfiguration != null) { "Private source locator needs a current configuration binding" }
+        val result = sessions.callWithReceipt(owner, route, method, arguments, expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration)
+        val decoded = decode(SourceCatalogOrigin(result.installation.baseUrl, result.source, result.profileId, result.configurationSha256), result.value)
         sessions.requireCurrent(result)
         return decoded
     }
@@ -29,7 +30,7 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
 
     suspend fun detail(owner: String, route: String, item: SourceMediaItem, category: String = "sub"): SourceMediaDetail {
         require(category in setOf("sub", "dub"))
-        return read(owner, route, SourceMethod.DETAIL, buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId) { origin, value ->
+        return read(owner, route, SourceMethod.DETAIL, buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId, item.configurationSha256) { origin, value ->
             origin.requireOwned(item.ref)
             decodeSourceMediaDetail(origin, value, item.ref)
         }
@@ -38,19 +39,19 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
     suspend fun units(owner: String, route: String, item: SourceMediaItem, category: String = "sub"): List<SourceMediaUnit> {
         require(category in setOf("sub", "dub"))
         return read(owner, route, if (item.ref.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL)) SourceMethod.CHAPTERS else SourceMethod.EPISODES,
-            buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId) { origin, value -> decodeSourceMediaUnits(origin, item.ref, value) }
+            buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId, item.configurationSha256) { origin, value -> decodeSourceMediaUnits(origin, item.ref, value) }
     }
 
     suspend fun pages(owner: String, route: String, unit: SourceMediaUnit): List<SourcePageImage> {
         require(unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC))
-        return read(owner, route, SourceMethod.PAGES, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId) { origin, value ->
+        return read(owner, route, SourceMethod.PAGES, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256) { origin, value ->
             origin.requireOwned(unit.media); decodeSourcePages(value)
         }
     }
 
     suspend fun text(owner: String, route: String, unit: SourceMediaUnit): SourceChapterText {
         require(unit.media.kind == MediaKind.NOVEL)
-        return read(owner, route, SourceMethod.TEXT, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId) { origin, value ->
+        return read(owner, route, SourceMethod.TEXT, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256) { origin, value ->
             origin.requireOwned(unit.media); decodeSourceChapterText(value)
         }
     }
