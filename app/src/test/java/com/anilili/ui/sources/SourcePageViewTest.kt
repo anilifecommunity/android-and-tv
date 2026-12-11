@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.KeyEvent
 import com.anilili.data.reading.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,6 +20,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
+    @Test fun readerMenuWorksBeforeAnImageLoadsAndDoesNotCaptureDisabledInput() {
+        var opened = 0
+        val view = SourcePageView(RuntimeEnvironment.getApplication(), open = { _, _ -> error("No image requested") },
+            verify = {}, initialFraction = 0.0, position = {}, turn = { false }, failed = {}, menu = { opened++ })
+        try {
+            assertTrue(view.onKeyDown(KeyEvent.KEYCODE_MENU, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU)))
+            assertEquals(1, opened)
+            view.isEnabled = false
+            view.onKeyDown(KeyEvent.KEYCODE_MENU, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+            assertEquals(1, opened)
+        } finally { view.dispose() }
+    }
+
     @Test fun swappingHidingAndDisposingFramesReleaseEveryDisplayedLease() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
         val view = SourcePageView(RuntimeEnvironment.getApplication(), open = { _, _ -> error("Detached view opened a page") },

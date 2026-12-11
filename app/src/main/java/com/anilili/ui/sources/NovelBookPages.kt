@@ -1,0 +1,168 @@
+package com.anilili.ui.sources
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.anilili.data.reading.*
+import com.anilili.ui.adaptive.focusHighlight
+import com.anilili.ui.dialogs.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+@Composable
+internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
+    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+    val background = novelReaderBackground(preferences)
+    val style = novelReaderStyle(preferences, background)
+    val measuredStyle = remember(style) { style.copy(color = Color.Unspecified) }
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val measureGate = remember(measurer) { Mutex() }
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+    var pages by remember(document) { mutableStateOf<NovelPagination?>(null) }
+    var restored by remember(document) { mutableStateOf(false) }
+    var failed by remember(document) { mutableStateOf(false) }
+    var retry by remember(document) { mutableIntStateOf(0) }
+    var touching by remember(document) { mutableStateOf(false) }
+    var restoreAnchor by remember(document) { mutableIntStateOf(restoredOffset) }
+    val latestAnchor by rememberUpdatedState(restoredOffset)
+    val currentPaused by rememberUpdatedState(paused)
+    val currentPosition by rememberUpdatedState(onPosition)
+    val painted = remember(document) { mutableStateMapOf<Int, Boolean>() }
+    val pager = rememberPagerState(pageCount = { pages?.size ?: 1 })
+    suspend fun turn(step: Int): Boolean {
+        val count = pages?.size ?: return false
+        val target = pager.settledPage + step
+        if (!restored || currentPaused || target !in 0 until count) return false
+        try { pager.scrollToPage(target) }
+        catch (_: CancellationException) { currentCoroutineContext().ensureActive() }
+        return true
+    }
+    LaunchedEffect(paused, restored) { if (!paused && restored) focus.requestFocus() }
+    LaunchedEffect(pages) {
+        val pagination = pages ?: return@LaunchedEffect
+        var lastPage: Int? = null
+        var offset = restoreAnchor
+        snapshotFlow { Triple(pager.settledPage, pager.isScrollInProgress,
+            restored && !currentPaused && painted[pager.settledPage] == true) }.collect { (page, moving, ready) ->
+            if (ready && !moving && page in 0 until pagination.size) {
+                if (lastPage != page) {
+                    offset = if (lastPage == null) restoreAnchor.coerceIn(pagination.start(page), pagination.end(page)) else pagination.start(page)
+                    lastPage = page
+                }
+                currentPosition(offset, document.permille(offset, page == pagination.size - 1))
+            }
+        }
+    }
+    Column(modifier.background(background)) {
+        key(pager.settledPage) {
+            ReaderAutoScrollControl(preferences, autoScroll,
+                paused || touching || !restored || pager.isScrollInProgress || painted[pager.settledPage] != true, paged = true) {
+                if (pages == null || !restored || currentPaused || touching || pager.isScrollInProgress) true else turn(1)
+            }
+        }
+        if (!paused && restored) ReaderVolumeKeys(preferences) { step -> scope.launch { turn(step) } }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val margin = minOf(preferences.number("marginWidth").dp, maxWidth / 4)
+            val width = constraints.maxWidth - with(density) { margin.roundToPx() } * 2
+            val height = constraints.maxHeight - with(density) { 16.dp.roundToPx() } * 2
+            val paragraph = preferences.number("paragraphSpacing").dp
+            val gap = with(density) { paragraph.roundToPx() }
+            val letter = preferences.number("letterSpacing")
+            val word = preferences.number("wordSpacing")
+            LaunchedEffect(document, measurer, width, height, measuredStyle, gap, letter, word, retry) {
+                pages = null; restored = false; failed = false; painted.clear()
+                val anchor = latestAnchor
+                try {
+                    val next = withContext(Dispatchers.Default) {
+                        measureGate.withLock { layoutNovelPages(document, measurer, measuredStyle, width, height, gap, letter, word) }
+                    }
+                    restoreAnchor = anchor
+                    pages = next
+                    pager.scrollToPage(next.pageAt(anchor))
+                    restored = true
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: OutOfMemoryError) { pages = null; failed = true }
+                catch (_: Exception) { pages = null; failed = true }
+            }
+            val pagination = pages
+            if (pagination != null) {
+                HorizontalPager(state = pager, userScrollEnabled = !paused && restored, verticalAlignment = Alignment.Top,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = margin, vertical = 16.dp)
+                        .alpha(if (restored) 1f else 0f).focusRequester(focus).focusHighlight()
+                        .pointerInput(Unit) {
+                            try {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    touching = true
+                                    do { val event = awaitPointerEvent(PointerEventPass.Initial) } while (event.changes.any { it.pressed })
+                                    touching = false
+                                }
+                            } finally { touching = false }
+                        }.onPreviewKeyEvent { event ->
+                            if (!paused && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+                                onMenu(); return@onPreviewKeyEvent true
+                            }
+                            val step = when (event.key) {
+                                Key.PageDown, Key.DirectionDown -> 1
+                                Key.PageUp, Key.DirectionUp -> -1
+                                Key.DirectionRight -> readerHorizontalPageStep(if (direction == LayoutDirection.Rtl) "rtl" else "ltr", true)
+                                Key.DirectionLeft -> readerHorizontalPageStep(if (direction == LayoutDirection.Rtl) "rtl" else "ltr", false)
+                                else -> 0
+                            }
+                            if (!paused && restored && event.type == KeyEventType.KeyDown && step != 0 &&
+                                pager.settledPage + step in 0 until pagination.size) { scope.launch { turn(step) }; true } else false
+                        }.focusable()) { page ->
+                    val blocks = remember(document, pagination, page) { document.sliceBlocks(pagination.start(page), pagination.end(page)) }
+                    DisposableEffect(pagination, page) { onDispose { painted.remove(page) } }
+                    Column(Modifier.fillMaxWidth()) {
+                        for (block in blocks) {
+                            val text = remember(block, letter, word) { novelWordSpacing(block.text, letter, word) }
+                            Text(text, Modifier.padding(bottom = if (block.paragraphEnd) paragraph else 0.dp), style = style,
+                                onTextLayout = { painted[page] = true })
+                        }
+                    }
+                }
+            } else if (failed) {
+                Column {
+                    MidnightInlineNotice("This text does not fit book pages with these settings. Choose scrolling in Reader settings.")
+                    MidnightQuietAction("Retry pages", { retry++ })
+                }
+            }
+            if (!restored && !failed) CircularProgressIndicator(Modifier.align(Alignment.Center))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            MidnightQuietAction("Previous", { scope.launch { turn(-1) } }, Modifier.weight(1f), enabled = !paused && restored && pager.settledPage > 0)
+            Text(pages?.let { "${pager.settledPage + 1} / ${it.size}" } ?: "Preparing pages", Modifier.weight(1f),
+                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            MidnightQuietAction("Next", { scope.launch { turn(1) } }, Modifier.weight(1f),
+                enabled = !paused && restored && pager.settledPage + 1 < (pages?.size ?: 1))
+        }
+    }
+}

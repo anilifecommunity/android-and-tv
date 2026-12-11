@@ -13,9 +13,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.focus.FocusRequester
@@ -24,13 +21,9 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.anilili.R
 import com.anilili.data.extensions.SourceMediaUnit
 import com.anilili.data.reading.NovelDocument
 import com.anilili.data.reading.ReaderPreferences
@@ -69,8 +62,9 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
             } else LinearProgressIndicator(Modifier.fillMaxWidth())
             Spacer(Modifier.weight(1f))
         } else if (document != null && document.hasContent) {
-            key(document, reader.unit, preferences) {
-                NovelTextViewport(document, currentOffset, preferences, autoScroll, settingsOpen || chaptersOpen || busy || message != null, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
+            key(document, reader.unit, novelLayoutKey(preferences)) {
+                NovelTextViewport(document, currentOffset, preferences, autoScroll, settingsOpen || chaptersOpen || busy || message != null,
+                    { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
                     currentOffset = offset
                     onPosition(reader.unit, offset, permille)
                 }
@@ -86,8 +80,8 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
         MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = !busy && settings != null)
         if (!busy && document == null) MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MidnightQuietAction("Previous", { reader.previous?.let { onRead(it, reader.preview) } }, Modifier.weight(1f), enabled = !busy && reader.previous != null && reader.previous.unavailable == null)
-            MidnightQuietAction("Next", { reader.next?.let { onRead(it, reader.preview) } }, Modifier.weight(1f), enabled = !busy && reader.next != null && reader.next.unavailable == null)
+            MidnightQuietAction("Previous chapter", { reader.previous?.let { onRead(it, reader.preview) } }, Modifier.weight(1f), enabled = !busy && reader.previous != null && reader.previous.unavailable == null)
+            MidnightQuietAction("Next chapter", { reader.next?.let { onRead(it, reader.preview) } }, Modifier.weight(1f), enabled = !busy && reader.next != null && reader.next.unavailable == null)
         }
         MidnightFilledAction("Back to chapters", onClose)
     }
@@ -97,7 +91,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
 
 @Composable
 private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
-    autoScroll: MutableState<Boolean>, paused: Boolean, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
     val fontSize = preferences.number("fontSize")
     val lineHeight = fontSize * preferences.number("lineHeight")
     val physicalLineHeight = with(LocalDensity.current) { maxOf(lineHeight.sp.toPx(), (fontSize * 2).sp.toPx()) }
@@ -110,25 +104,17 @@ private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, prefer
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     key(document, density.density, density.fontScale, configuration.screenWidthDp, configuration.screenHeightDp) {
-        NovelTextList(document, restoredOffset, preferences, autoScroll, paused, modifier, onPosition)
+        if (preferences.flag("novelPaginated")) NovelBookPages(document, restoredOffset, preferences, autoScroll, paused, onMenu, modifier, onPosition)
+        else NovelTextList(document, restoredOffset, preferences, autoScroll, paused, onMenu, modifier, onPosition)
     }
 }
 
 @Composable
 private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
-    autoScroll: MutableState<Boolean>, paused: Boolean, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
-    val fontSize = preferences.number("fontSize")
-    val lineHeight = fontSize * preferences.number("lineHeight")
+    autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
     val initialOffset = remember(document) { restoredOffset }
-    val theme = preferences.text("theme")
-    val tone = when (theme) { "black" -> Color.Black; "sepia" -> Color(0xFF2A2118); else -> MaterialTheme.colorScheme.background }
-    val background = lerp(Color.Black, tone, preferences.number("novelBgOpacity").toFloat())
-    val foreground = if (background.luminance() < 0.35f) Color(0xFFE8EAED) else Color(0xFF121212)
-    val family = when (preferences.text("fontFamily")) {
-        "serif" -> FontFamily.Serif
-        "system" -> FontFamily.Default
-        else -> remember { FontFamily(Font(R.font.inter_regular)) }
-    }
+    val background = novelReaderBackground(preferences)
+    val style = novelReaderStyle(preferences, background)
     val letter = preferences.number("letterSpacing")
     val word = preferences.number("wordSpacing")
     val list = rememberLazyListState()
@@ -142,6 +128,7 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
     val scope = rememberCoroutineScope()
     LaunchedEffect(paused) { if (!paused && restored) focus.requestFocus() }
     val pixelDensity = LocalDensity.current.density
+    Column(modifier.background(background)) {
     ReaderAutoScrollControl(preferences, autoScroll, paused || touching || list.isScrollInProgress || !restored, paged = false) { step ->
         if (!list.canScrollForward) false else {
             userMoved = true
@@ -185,7 +172,9 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
             }
         }
     }
-    LazyColumn(modifier.background(background).pointerInput(Unit) {
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+    val margin = minOf(preferences.number("marginWidth").dp, maxWidth / 4)
+    LazyColumn(Modifier.fillMaxSize().pointerInput(Unit) {
         try {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -194,24 +183,26 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
                 touching = false
             }
         } finally { touching = false }
-    }.focusRequester(focus).focusHighlight().focusable().onPreviewKeyEvent { event ->
+    }.focusRequester(focus).focusHighlight().onPreviewKeyEvent { event ->
+        if (!paused && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+            onMenu(); return@onPreviewKeyEvent true
+        }
         val direction = when (event.key) { Key.DirectionDown, Key.PageDown -> 1; Key.DirectionUp, Key.PageUp -> -1; else -> 0 }
         if (!paused && event.type == KeyEventType.KeyDown && direction != 0 && (if (direction > 0) list.canScrollForward else list.canScrollBackward)) {
             userMoved = true
             scope.launch { list.scrollBy(direction * (list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset) * 0.75f) }
             true
         } else false
-    }, state = list, userScrollEnabled = !paused, contentPadding = PaddingValues(horizontal = preferences.number("marginWidth").dp, vertical = 16.dp)) {
+    }.focusable(), state = list, userScrollEnabled = !paused, contentPadding = PaddingValues(horizontal = margin, vertical = 16.dp)) {
         itemsIndexed(document.blocks, key = { _, block -> block.start }) { index, block ->
             DisposableEffect(index) { onDispose { layouts.remove(index) } }
-            val style = MaterialTheme.typography.bodyLarge
             val text = remember(block, letter, word) { novelWordSpacing(block.text, letter, word) }
-            val paragraph = if (block.text.endsWith("\n\n")) preferences.number("paragraphSpacing").dp else 0.dp
-            Text(text, Modifier.padding(bottom = paragraph), color = foreground,
-                style = style.copy(fontFamily = family, fontSize = fontSize.sp, lineHeight = lineHeight.sp, letterSpacing = letter.sp,
-                    textAlign = if (preferences.flag("textAlignJustify")) TextAlign.Justify else TextAlign.Start), onTextLayout = {
+            val paragraph = if (block.paragraphEnd) preferences.number("paragraphSpacing").dp else 0.dp
+            Text(text, Modifier.padding(bottom = paragraph), style = style, onTextLayout = {
                 layouts[index] = it; layoutRevision++
             })
         }
+    }
+    }
     }
 }

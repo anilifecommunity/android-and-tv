@@ -138,7 +138,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
-      "adaptedSha256": "912e1deb0f23e0403e6315310bbfc3fc4e9b2908ce22aa7295da9f96424cd7f9"
+      "adaptedSha256": "39732de71b164637a81926df5ed684698cef3372a7c0aa19ca27d646e6aeef07"
     }
   ],
   "readerPreferencePorts": [
@@ -147,14 +147,14 @@
       "upstreamBlob": "c587ca227ed12d10a14df22996cc2489283abc1a",
       "originalSha256": "1bf2fad866c344167d022f54d7c62c37fb73b4e551fa10fe147b5e1531f1e600",
       "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
-      "adaptedSha256": "e5f182c71039b13d5c10efc9b30d2d2c6d2bcc648bc30d65184ff352e14648ad"
+      "adaptedSha256": "6d4a2dfaa85416991b11a7aa781563e7150bc9458bec72653976d648358dcc37"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfb3ZlcnJpZGVzLmRhcnQ=",
       "upstreamBlob": "1f64cde45fe69a217b09ca45504aa9564292c8df",
       "originalSha256": "b30fcb0407c8f80fd1a8e46229728e2c7d279eb5a46b714e6edbbc01cb502a17",
       "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
-      "adaptedSha256": "e5f182c71039b13d5c10efc9b30d2d2c6d2bcc648bc30d65184ff352e14648ad"
+      "adaptedSha256": "6d4a2dfaa85416991b11a7aa781563e7150bc9458bec72653976d648358dcc37"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfc2V0dGluZ3MuZGFydA==",
@@ -175,21 +175,21 @@
       "upstreamBlob": "c2aa9cd6d8af50ae850aea637adde1ec9ace0497",
       "originalSha256": "df0b893fb959cf3b403c748b18368e11c91baf22f44004cc915033fd2c731778",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "65ae04f568163b8fe83fab9ec40d2eac304d73932fddedeabc4d575cd1e24a23"
+      "adaptedSha256": "9900608c9d1d91d04e84623f2c759aa7072d729ec9f7822afc94d59133e9ae14"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3ByZWZzX3Rlc3QuZGFydA==",
       "upstreamBlob": "e277f206295b62da112e4be9315bb46631fd15fc",
       "originalSha256": "b4fb139b7c0001cfda433406e29d4c19420acd96162f400a23eee0ff8e7b94b3",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "65ae04f568163b8fe83fab9ec40d2eac304d73932fddedeabc4d575cd1e24a23"
+      "adaptedSha256": "9900608c9d1d91d04e84623f2c759aa7072d729ec9f7822afc94d59133e9ae14"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX292ZXJyaWRlc190ZXN0LmRhcnQ=",
       "upstreamBlob": "6a49accb8d6143ad9260ff826b62fe3e3c0917a3",
       "originalSha256": "cc8424ef01957d226388a6dbb9933d49cdbb265d714f8758858b5220ddb30c37",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "65ae04f568163b8fe83fab9ec40d2eac304d73932fddedeabc4d575cd1e24a23"
+      "adaptedSha256": "9900608c9d1d91d04e84623f2c759aa7072d729ec9f7822afc94d59133e9ae14"
     },
     {
       "sourcePathB64": "dGVzdC9yZWFkaW5nL3JlYWRlcl9zZXR0aW5nc190ZXN0LmRhcnQ=",
@@ -249,6 +249,36 @@
       "adaptedSha256": "69ab9b2a4c62c9aab4773ab1ce2212ef307a3e538436287c3cf9296fb1c58e27"
     }
   ],
+  "novelPaginationPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9wYWdpbmF0b3IuZGFydA==",
+      "upstreamBlob": "ddbb56acaa8c9b71075ddb1a181448a80de8f180",
+      "originalSha256": "775dc551b677c825d642d53261bdedfb29f7b79d5b23ef7bc6363957b938f0ec",
+      "target": "app/src/main/java/com/anilili/data/reading/NovelPagination.kt",
+      "adaptedSha256": "88488402ca97fbf90c76b566d40b70960baedaaa66015aafcd89484368db6762"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9wYWdpbmF0b3IuZGFydA==",
+      "upstreamBlob": "ddbb56acaa8c9b71075ddb1a181448a80de8f180",
+      "originalSha256": "775dc551b677c825d642d53261bdedfb29f7b79d5b23ef7bc6363957b938f0ec",
+      "target": "app/src/main/java/com/anilili/ui/sources/NovelPageLayout.kt",
+      "adaptedSha256": "d34c14a115fe2f879c36b3eb6d3c5023dd867bb31b9d2baf0d5835b057c1bb38"
+    },
+    {
+      "sourcePathB64": "dGVzdC9yZWFkZXIvbm92ZWxfcGFnaW5hdG9yX3Rlc3QuZGFydA==",
+      "upstreamBlob": "830dbaf15fe850b8cc5e46ca1a72514d5b43f359",
+      "originalSha256": "edf48635436bfbf2d52cfa947462bd089bec1618b69d6cc7e950d2e539037027",
+      "target": "app/src/test/java/com/anilili/data/reading/NovelPaginationTest.kt",
+      "adaptedSha256": "c5d951010686a3a091148ce4813815f3ce032842af9de81c2baa55e42faf2b34"
+    },
+    {
+      "sourcePathB64": "dGVzdC9yZWFkZXIvbm92ZWxfcGFnaW5hdG9yX3Rlc3QuZGFydA==",
+      "upstreamBlob": "830dbaf15fe850b8cc5e46ca1a72514d5b43f359",
+      "originalSha256": "edf48635436bfbf2d52cfa947462bd089bec1618b69d6cc7e950d2e539037027",
+      "target": "app/src/test/java/com/anilili/ui/sources/NovelPageLayoutTest.kt",
+      "adaptedSha256": "102afc3a0b53f10fcf0f409f11d3e69a68c134cd06c7b9a236d4c9601ebf8ee5"
+    }
+  ],
   "progressPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkX3N0b3JlLmRhcnQ=",
@@ -282,6 +312,7 @@
     }
   ],
   "adaptations": [
+    "Adapt the pinned styled-range novel pagination and all five original test cases to a compact native character-offset index and measured native text layout. Bound probes and index allocation, preserve Unicode and whitespace, cancel retired layouts, and retain exact character anchors across book/scroll modes and typography changes. Keep source text plain and use existing reader controls/settings, including an accessible remote Menu action. Impossible layouts offer settings/scrolling without truncating content. Rich source markup, continuous image reading and offline integration remain separate required work.",
     "Adapt the pinned novel reader's lazy in-reader chapter choice/current-row anchor to the existing native image and novel readers, retaining the exact source units and tested fractional/group ordering. Use house controls and the existing source transition owner. Serialize final save barriers so newer scroll ticks cannot replace them; retain failed final positions for explicit retry and distinguish retired account scopes. Keep the old reader until a successful save, with explicit retry/unsaved-return recovery after an actual storage failure. These native reliability changes do not claim the remaining pagination/rich/offline/continuous reading features.",
     "Adapt the pinned automatic-reader pacing into a native monotonic frame clock: retain speed1-10, continuous15-260 logical pixels per second, paged14-1.5 second dwell, fractional carry,400ms touch grace and50ms delayed-frame clamp. Make the0.3-second ramp independent of refresh rate and never advance a paged view during touch pause. Use native frame/lifecycle ownership, house start/stop controls and persisted speed/control visibility; running is never persisted. Pause for actual reader loading/settings/touch, preserve normal progress ownership, stop at content end and resume with a fresh clock after foreground return. No draggable predecessor UI or Flutter ticker is copied.",
     "Adapt opt-in reader volume-key dispatch from the pinned native dispatchKeyEvent/onPause and Dart lifecycle bridge to the actual native reader window, including dialog windows. Preserve press/repeat/release behavior, inversion and immediate pause/disposal release without intercepting mute or unrelated keys. Restore the actual previous callback and never overwrite a newer wrapper. Image page turns use their existing flush owner; novel reading scrolls the existing text viewport. TV retains remote controls and never captures volume keys. No Flutter channel, app-wide singleton or default-enabled interception is introduced.",
