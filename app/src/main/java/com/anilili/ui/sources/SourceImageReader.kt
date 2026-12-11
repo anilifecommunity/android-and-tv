@@ -10,13 +10,15 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.*
 import com.anilili.data.AppGraph
 import com.anilili.data.device.hasConservativeMemoryBudget
 import com.anilili.data.extensions.SourceMediaUnit
 import com.anilili.data.reading.*
 import com.anilili.ui.dialogs.*
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -31,6 +33,22 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
     var turning by remember(reader) { mutableStateOf(false) }
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
     var settingsOpen by remember(reader) { mutableStateOf(false) }
+    var presentedPage by remember(reader) { mutableIntStateOf(-1) }
+    val images = remember(reader) { SourcePagePrefetch(reader.pages.size,
+        fetch = { AppGraph.sourceImages.load(reader.pages[it]) },
+        verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(reader.pages[it].authority)) }) }
+    val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    LaunchedEffect(images, lifecycle) {
+        lifecycle?.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                snapshotFlow { presentedPage }.collectLatest { shown ->
+                    if (shown >= 0) try { withContext(Dispatchers.IO) { images.prefetch(shown + 1) } }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Read-ahead is best effort; opening the page retains its normal retry. */ }
+                }
+            } finally { images.clear() }
+        }
+    }
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
     val preferences = settings?.effective
     val background = when (preferences?.text("mangaBackground")) {
@@ -83,10 +101,11 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
                     SourcePageView(context, open = { width, height ->
                         val budget = sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
                             hasConservativeMemoryBudget(context), width, height)
-                        SourceTiledPage.open(AppGraph.sourceImages.load(selected), budget)
+                        SourceTiledPage.open(images.load(selectedPage), budget)
                     }, verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(selected.authority)) }, initialFraction = fraction,
                         position = { next -> fraction = next; currentPosition(reader.unit, selectedPage, next) },
-                        turn = ::turn, failed = { error = true }, initialPreferences = preferences, loading = { pageLoading = it }).also { view = it }
+                        turn = ::turn, failed = { error = true }, initialPreferences = preferences, loading = { pageLoading = it },
+                        ready = { presentedPage = selectedPage }).also { view = it }
                 }, update = { it.configure(preferences, background) },
                     onRelease = { released -> if (view === released) view = null; released.dispose() })
                 if (pageLoading) CircularProgressIndicator(Modifier.align(Alignment.Center))

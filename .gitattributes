@@ -38,3 +38,5 @@ app/src/main/java/com/anilili/data/reading/ReaderPaging.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReaderPagingTest.kt text eol=lf
 app/src/main/java/com/anilili/ui/sources/ReaderVolumeKeys.kt text eol=lf
 app/src/test/java/com/anilili/ui/sources/ReaderVolumeKeysTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourcePagePrefetch.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/SourcePagePrefetchTest.kt text eol=lf

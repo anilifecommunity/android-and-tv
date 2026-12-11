@@ -16,7 +16,8 @@ import kotlin.math.min
 internal class SourcePageView(context: Context, private val open: suspend (Int, Int) -> SourceTiledPage,
     private val verify: suspend () -> Unit, private val initialFraction: Double,
     private val position: (Double) -> Unit, private val turn: (Int) -> Unit, private val failed: () -> Unit,
-    initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {}) : View(context) {
+    initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {},
+    private val ready: () -> Unit = {}) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var requests: Channel<SourceTileViewport>? = null
@@ -83,7 +84,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                             withContext(Dispatchers.Main.immediate) {
                                 if (number != epoch) throw CancellationException()
                                 replaceFrame(next); transferred = true
-                                if (!presented) { presented = true; loading(false) }
+                                if (!presented) { presented = true; loading(false); ready() }
                             }
                         } finally { if (!transferred) next.close() }
                     }

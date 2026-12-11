@@ -138,7 +138,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
-      "adaptedSha256": "478a6d3adb869e3ef9136afdc80c55cc1b2739d106dd9043ea72dc20f904e55a"
+      "adaptedSha256": "1dd669f7fb7a80fbfbd5b7a96ae846c41516a24eefc12401aa7b308968fff0a0"
     }
   ],
   "readerPreferencePorts": [
@@ -215,6 +215,22 @@
       "adaptedSha256": "0192a6a7e0419f4338c17b3265943b4c090b3b081cbfe9dc621d8e99de4839ae"
     }
   ],
+  "pageQueuePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfcGFnZV9xdWV1ZS5kYXJ0",
+      "upstreamBlob": "d944a298efd0b42d96b8f7bd742eee05621921b8",
+      "originalSha256": "4615b24721b5a0ad44ca2eaa536271771bf1dc3bd69d8025fec7373260a61f93",
+      "target": "app/src/main/java/com/anilili/data/reading/SourcePagePrefetch.kt",
+      "adaptedSha256": "98241725519c378b731a998833af9553152c01d57e2840a806149889e224543f"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3BhZ2VfcXVldWVfdGVzdC5kYXJ0",
+      "upstreamBlob": "c50265f2386d748220bfb786f618441e4df143c2",
+      "originalSha256": "6681dcdbab5255a4d98656a4314e16428b52539bd3bf83ba47486f52f9405054",
+      "target": "app/src/test/java/com/anilili/data/reading/SourcePagePrefetchTest.kt",
+      "adaptedSha256": "245f23eb1d6970051ee2c46da4c2ecefd6dcd27285f4b17ea70e26cb1529ad58"
+    }
+  ],
   "progressPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkX3N0b3JlLmRhcnQ=",
@@ -249,6 +265,7 @@
   ],
   "adaptations": [
     "Adapt opt-in reader volume-key dispatch from the pinned native dispatchKeyEvent/onPause and Dart lifecycle bridge to the actual native reader window, including dialog windows. Preserve press/repeat/release behavior, inversion and immediate pause/disposal release without intercepting mute or unrelated keys. Restore the actual previous callback and never overwrite a newer wrapper. Image page turns use their existing flush owner; novel reading scrolls the existing text viewport. TV retains remote controls and never captures volume keys. No Flutter channel, app-wide singleton or default-enabled interception is introduced.",
+    "Adapt the single-fetch page queue to a one-adjacent-file native window using the existing guarded private image staging owner. Complete an already-started read-ahead before a waiting foreground load, transfer matching bytes exactly once and discard obsolete adjacent bytes. Revalidate cached authority before use, retain cancellation/error cleanup and retry failed read-ahead through the normal page path. Stage only after a visible frame, stop/cancel/clear at the reader lifecycle boundary and do not enlarge bitmap caches. Multi-adjacent preload preferences and continuous-reader scheduling remain separate required work.",
     "Extend the independent profile/title override behavior to LTR, RTL and vertically paged reading, retaining source page identities and fit overrides. Native swipe and remote-key handling advances only from the relevant pan boundary and excludes pinch gestures. Continuous webtoon scrolling and automatic tall-page detection remain separate required work; vertically paged reading is not presented as continuous mode.",
     "Port the display/comfort subset of reader defaults, numeric coercion, background migration, independent title fit overrides, native fit geometry and standard colour matrices into existing profile-local storage and house controls. Restore the actual prior window brightness, awake flag, system bars and phone orientation on stop/disposal; TV does not lock orientation. Keep text anchors intact through word-spacing spans, style reflow and bounded large-font text subdivision. Retain current bitmap ownership and display loading truthfully. Remaining modes, auto-webtoon, double-page, custom tint, tap/volume/auto-scroll, pagination, translation and backup/cloud integration continue with their original cases; these subset ports do not claim the full preference/reader implementation.",
     "Adapt the pinned page painter and non-restarting refinement throttle to a physical-pixel native viewport with counted displayed frame ownership. Finish an in-flight tile before catching up to the newest viewport; batch cached tile publication and keep gesture geometry immediate. Expose native fit/zoom/pan and keyboard page/scroll controls through house reader chrome. Opaque image anchors retain duplicate occurrence and exact within-page progress without exporting URLs or headers; whole-chapter fractions and legacy page resumes remain compatible. Reject delayed reading saves/manual marks transactionally after guest/account/profile changes. RTL/webtoon modes, preferences, prefetch/offline/history integration continue separately.",
