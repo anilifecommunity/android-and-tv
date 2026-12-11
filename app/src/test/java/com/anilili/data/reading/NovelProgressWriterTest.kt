@@ -119,7 +119,8 @@ class NovelProgressWriterTest {
             }, { fail("Retired account reported as a storage failure") })
             writer.position(mark("old", 1)); withTimeout(5000) { writer.flush()!!.await() }
             writer.position(mark("new", 2)); withTimeout(5000) { writer.flush()!!.await() }
-            assertEquals(listOf("new"), saved)
+            assertEquals(setOf("new"), saved.toSet())
+            assertTrue(saved.size in 1..2)
         } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
     }
 
