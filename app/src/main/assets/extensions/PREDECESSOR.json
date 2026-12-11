@@ -28,7 +28,7 @@
       "upstreamBlob": "8a3aac645d007d27ff0fe53f8e6cfc762020c2a2",
       "originalSha256": "5a50bd0c7699cf6fe6d246800f132d84a4947791b68e906fbbc85f9e16c1f1c9",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "fc0bab720d7cadb517a52bb397d7c3ca5ab522422932d6c3cbe693cc612382aa"
+      "adaptedSha256": "7c60179c21a11174aa903a0de178746b00d05917073a91ae757d2765b5434986"
     }
   ],
   "settingsPorts": [
@@ -67,7 +67,7 @@
       "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
       "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
-      "adaptedSha256": "1ff0e84b4da7d9f7de97710e83d67f7a5e976730103fbe4e695898ecaf7ca175"
+      "adaptedSha256": "368226743f858a04fabea4bc59b82cfc21cfd170b6c5ca53589ba483331b00db"
     }
   ],
   "compatibilityPorts": [
@@ -76,7 +76,7 @@
       "upstreamBlob": "7cd4c66c03248046ace2a4be446956d6dde0ccc1",
       "originalSha256": "d11245f9e3148bdace1cab38576791fde691ba50761e632c30d4c35fcdc26919",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "fc0bab720d7cadb517a52bb397d7c3ca5ab522422932d6c3cbe693cc612382aa"
+      "adaptedSha256": "7c60179c21a11174aa903a0de178746b00d05917073a91ae757d2765b5434986"
     }
   ],
   "updatePorts": [
@@ -117,17 +117,34 @@
       "upstreamBlob": "7dd63735cd7e16913a28f0b24ce5da364db4a719",
       "originalSha256": "594b2556e69b7ded472b8e6498246716b098c90e58694143b220ab4d76b5e794",
       "target": "app/src/main/java/com/anilili/data/reading/ReadingProgressStore.kt",
-      "adaptedSha256": "f41fe42153713a08800e9b39e93cfff9585f20ec787529c10f1c999c663258ae"
+      "adaptedSha256": "3ff518991cb66851fe0fcb0e639a35ba59aac1ec357434947970eed4426bdd42"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZF9zdG9yZV90ZXN0LmRhcnQ=",
       "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
       "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
-      "adaptedSha256": "b9d19c0d85df6cd3065c5c88b0a8aeba0b72b44e24dde5a33740be388f3bd7af"
+      "adaptedSha256": "ac26e03e748588dbb494a5e02357f23b92c5beb9531ca4b42a88a11c747466e3"
+    }
+  ],
+  "chapterNavigationPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9jaGFwdGVyX25hdi5kYXJ0",
+      "upstreamBlob": "eeb3bacc802199a1de8076c4a1f23e0ea957acbe",
+      "originalSha256": "0ee0dfc8c1aecd086c6b25f4db9e30b461ab1bb5c38e742857894202f64e8e29",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterNavigation.kt",
+      "adaptedSha256": "571260f824d910da8cb639e024df96673f19323946ef0c964e474403773ba979"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvY2hhcHRlcl9uYXZfdGVzdC5kYXJ0",
+      "upstreamBlob": "e2fe320cf3d7601ad93263e8ab3dfe0a610abfad",
+      "originalSha256": "ed1426fc3177f28f061e23ce81ebdaef323e821acff1fad2022f7b2d1f99e848",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingChapterNavigationTest.kt",
+      "adaptedSha256": "a4bba385fbea19b7e5e82783cf82c02923dc6cef38e1428bc9111e4e3d821509"
     }
   ],
   "adaptations": [
+    "Port chapter navigation and its test cases with exact decimal ordinals and normalized visible scanlator groups. Keep the selected group and hand over only to a further chapter number; labels count chapter ordinals rather than duplicate release rows. Sort fully numbered inputs stably before navigation; unnumbered extras retain explicit source order.",
     "Adapt the pinned per-profile/source/title/chapter reading positions and manual-read behavior to the existing native transactional database, retaining private-session autosave suppression and the95% completion rule. Commit exact local position/manual flags with the existing portable summary fields; never export raw chapter locators. Use explicit media kind for novel permille and reset the count when unmarking so one-page chapters can be unread.",
     "Bind native image resources to their invocation's current installation/profile/configuration authority. Stream private image staging through the same guarded source-only redirect/credential policy, bound bytes/files and validate sampled decoding before use. Preserve cancellation and remove partial files.",
     "Adapt the pinned native BitmapRegionDecoder path directly, replacing Flutter channels and RGBA copies with leased native bitmap results. Clamp edge tiles with overflow-safe coordinates and bound decoded pixel allocations; page/file owners close deterministically. Full reader UI/progress/settings/offline integration continues separately.",

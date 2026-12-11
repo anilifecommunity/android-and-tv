@@ -4,6 +4,7 @@ import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaRef
 import com.anilili.data.storage.*
 import kotlinx.serialization.json.*
+import kotlin.math.roundToInt
 
 /** Native adaptation of the pinned predecessor ReadStore; see extensions/PREDECESSOR.json. */
 internal data class ReadingPosition(val position: Int, val total: Int, val markedRead: Boolean = false) {
@@ -38,12 +39,29 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
         }
     }
 
-    suspend fun save(profileId: String, ref: MediaRef, unitId: String, position: Int, total: Int, privateSession: Boolean) {
+    suspend fun novelResume(profileId: String, ref: MediaRef, unitId: String, revision: String): Pair<Int, Int?> {
+        require(ref.kind == MediaKind.NOVEL)
+        val key = record(ref, unitId, ReadingPosition(0, 0)).key
+        return database.transaction(profileId) {
+            val local = entity(LocalCollection.READING_POSITION, key)?.position()
+            val summary = entity(LocalCollection.PROGRESS, key)?.value
+            val permille = local?.takeIf { it.total == 1000 }?.position
+                ?: ((summary?.get("readingFraction")?.jsonPrimitive?.doubleOrNull ?: 0.0) * 1000).roundToInt()
+            val offset = if (summary?.get("sectionId")?.jsonPrimitive?.content == revision)
+                summary?.get("textOffset")?.jsonPrimitive?.intOrNull else null
+            permille.coerceIn(0, 1000) to offset
+        }
+    }
+
+    suspend fun save(profileId: String, ref: MediaRef, unitId: String, position: Int, total: Int, privateSession: Boolean,
+        textOffset: Int? = null, textRevision: String? = null) {
         if (privateSession) return
+        require((textOffset == null) == (textRevision == null))
+        require(textOffset == null || (ref.kind == MediaKind.NOVEL && textOffset >= 0 && Regex("text-sha256-[0-9a-f]{64}").matches(textRevision!!)))
         val next = record(ref, unitId, ReadingPosition(position, total))
         database.transaction(profileId) {
             val previous = entity(LocalCollection.READING_POSITION, next.key)?.position()
-            persist(ref, unitId, ReadingPosition(position, total, previous?.markedRead == true))
+            persist(ref, unitId, ReadingPosition(position, total, previous?.markedRead == true), textOffset = textOffset, textRevision = textRevision)
         }
     }
 
@@ -58,7 +76,8 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
         }
     }
 
-    private fun MediaDatabase.Transaction.persist(ref: MediaRef, unitId: String, position: ReadingPosition, updatePosition: Boolean = true) {
+    private fun MediaDatabase.Transaction.persist(ref: MediaRef, unitId: String, position: ReadingPosition, updatePosition: Boolean = true,
+        textOffset: Int? = null, textRevision: String? = null) {
         val now = System.currentTimeMillis()
         val local = record(ref, unitId, position)
         put(LocalEntity(local.collection, JsonObject(local.value + ("updatedAt" to JsonPrimitive(now)))))
@@ -78,6 +97,7 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
                 put("readingFraction", fraction)
             }
             put("completed", position.finished(ref.kind)); put("updatedAt", now)
+            if (textOffset != null) { put("textOffset", textOffset); put("sectionId", textRevision) }
         }))
     }
 }

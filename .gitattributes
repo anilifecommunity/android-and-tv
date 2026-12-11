@@ -23,3 +23,5 @@ app/src/main/java/com/anilili/data/reading/SourceTilePyramid.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/SourceTilePyramidTest.kt text eol=lf
 app/src/main/java/com/anilili/data/reading/ReadingProgressStore.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingChapterNavigation.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingChapterNavigationTest.kt text eol=lf

@@ -4,15 +4,22 @@ import androidx.lifecycle.ViewModel
 import com.anilili.data.AppGraph
 import com.anilili.data.extensions.*
 import com.anilili.data.profiles.Profiles
+import com.anilili.data.model.MediaKind
+import com.anilili.data.reading.*
 import com.anilili.data.settings.SettingsStore
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
+internal class SourceNovelReaderState(val unit: SourceMediaUnit, val preview: Boolean,
+    val document: NovelDocument? = null, val offset: Int = 0, val previous: SourceMediaUnit? = null, val next: SourceMediaUnit? = null,
+    val chapterLabel: String = "")
+
 internal data class SourceBrowseState(
     val query: String = "", val submittedQuery: String = "", val items: List<SourceMediaItem> = emptyList(),
     val page: Int = 0, val more: Boolean = false, val busy: Boolean = false,
     val detailsOpen: Boolean = false, val detail: SourceMediaDetail? = null, val units: List<SourceMediaUnit>? = null,
+    val reader: SourceNovelReaderState? = null,
     val message: String? = null,
 )
 
@@ -36,6 +43,10 @@ internal class SourceBrowseViewModel(private val owner: String,
     private var generation = 0L
     private var resultStamp: Pair<String?, Long>? = null
     private val route = "source-browse:$owner"
+    private val progress = NovelProgressWriter(viewModelScope, accept = { stamp() == it.stamp }, save = {
+        AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000,
+            privateSession = false, textOffset = it.offset, textRevision = it.revision)
+    }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.") } })
 
     init {
         viewModelScope.launch {
@@ -50,6 +61,7 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun stamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
     fun show() { visible.value = true }
     fun stop() {
+        progress.flush()
         visible.value = false; generation++; work?.cancel(); work = null; resultStamp = null
         _state.value = SourceBrowseState()
     }
@@ -78,7 +90,10 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
     private fun load(page: Int, query: String) {
         val number = if (page > 1 && resultStamp != stamp()) 1 else page
-        if (number == 1) _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null, submittedQuery = query) }
+        if (number == 1) {
+            progress.flush()
+            _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null, reader = null, submittedQuery = query) }
+        }
         launch("The catalogue could not be loaded. Refresh or return to Sources to review this package and its settings.") { epoch, snapshot ->
             val category = if (SettingsStore.preferDub.value) "dub" else "sub"
             val result = if (query.isNotEmpty()) catalogue.search(owner, route, query, number, category) else {
@@ -108,7 +123,50 @@ internal class SourceBrowseViewModel(private val owner: String,
         }
     }
     fun back() {
+        progress.flush()
         generation++; work?.cancel(); work = null
+        if (_state.value.reader != null) {
+            _state.update { it.copy(reader = null, busy = false, message = null) }
+            return
+        }
         _state.update { it.copy(detailsOpen = false, detail = null, units = null, busy = false, message = null) }
+    }
+
+    fun readNovel(unit: SourceMediaUnit, preview: Boolean = false) {
+        if (unit.media.kind != MediaKind.NOVEL || unit.unavailable != null || unit !in _state.value.units.orEmpty() || resultStamp != stamp()) return
+        val previousSave = progress.flush()
+        val chapters = _state.value.units.orEmpty()
+        _state.update { it.copy(reader = SourceNovelReaderState(unit, preview)) }
+        launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
+            try { previousSave?.await() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (current(epoch, snapshot)) _state.update { it.copy(message = "The previous position could not be saved. Check available storage.") }
+            }
+            val text = catalogue.text(owner, route, unit)
+            val reader = withContext(Dispatchers.Default) {
+                val document = novelDocument(text.text)
+                val ordered = ascendingReadingChapters(chapters)
+                val index = ordered.indexOf(unit)
+                SourceNovelReaderState(unit, preview, document,
+                    previous = adjacentReadingChapter(ordered, index, -1)?.let(ordered::get),
+                    next = adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
+                    chapterLabel = "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}")
+            }
+            val document = reader.document!!
+            val (permille, offset) = AppGraph.readingProgress.novelResume(unit.profileId, unit.media, unit.unitId, document.revision)
+            AppGraph.sourceSessions.requireCurrent(requireNotNull(text.authority))
+            val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
+            if (current(epoch, snapshot)) _state.update { it.copy(reader = SourceNovelReaderState(unit, preview, document, anchor,
+                reader.previous, reader.next, reader.chapterLabel)) }
+        }
+    }
+
+    fun readerPosition(unit: SourceMediaUnit, offset: Int, permille: Int) {
+        val reader = _state.value.reader ?: return
+        val document = reader.document ?: return
+        if (reader.unit !== unit || reader.preview || !document.hasContent || !visible.value || resultStamp != stamp()) return
+        progress.position(NovelProgressMark(unit.profileId, unit.media, unit.unitId, document.revision,
+            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp()))
     }
 }

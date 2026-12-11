@@ -139,6 +139,18 @@ class ReadingProgressStoreTest {
         }
     }
 
+    @Test fun novelAnchorsRestoreOnlyAgainstTheSameChapterRevision() = runBlocking<Unit> {
+        val novel = ref(kind = MediaKind.NOVEL)
+        val revision = "text-sha256-" + "a".repeat(64)
+        store.save("profile1", novel, "chapter", 500, 1000, false, 12345, revision)
+        assertEquals(500 to 12345, store.novelResume("profile1", novel, "chapter", revision))
+        assertEquals(500 to null, store.novelResume("profile1", novel, "chapter", "changed"))
+        store.setRead("profile1", novel, "chapter", false)
+        assertEquals(0 to null, store.novelResume("profile1", novel, "chapter", revision))
+        try { store.save("profile1", novel, "chapter", 0, 1000, false, 0, "https://private.example/chapter"); fail("Raw locator in anchor") }
+        catch (_: IllegalArgumentException) { }
+    }
+
     @Test fun schemaThreeUpgradeKeepsExistingProgressAndOutbox() = runBlocking<Unit> {
         database.transaction("profile1") { activateBinding(CloudBinding("account1", "remote1")) }
         store.save("profile1", ref(), "chapter", 3, 20, false)
