@@ -40,6 +40,7 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
     var install by remember { mutableStateOf<SourceOffer?>(null) }
     var removing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var configuring by remember { mutableStateOf<InstalledExtensionSource?>(null) }
+    var browsing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var removingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
     var renamingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
     var approvingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
@@ -102,6 +103,7 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
                         }
                     }
                     if (installed != null) {
+                        MidnightQuietAction("Browse", { browsing = installed }, enabled = enabled && item.key !in busy)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             MidnightQuietAction("Check runtime", { vm.checkRuntime(item) }, enabled = enabled && item.key !in busy)
                             MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
@@ -174,6 +176,7 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
     }
     if (adding) AddRepositoryDialog({ adding = false }, { trust -> adding = false; vm.add(trust) })
     configuring?.let { source -> key(source.ownerKey, source.lifecycle) { SourceSettingsDialog(source, { configuring = null }) } }
+    browsing?.let { source -> key(source.ownerKey, source.lifecycle) { SourceBrowseDialog(source, { browsing = null }) } }
     renamingRepository?.let { repository -> RepositoryRenameDialog(repository, { renamingRepository = null },
         { name -> renamingRepository = null; vm.rename(repository, name) }) }
     approvingRepository?.let { repository -> RepositoryTrustDialog(repository, { approvingRepository = null },
