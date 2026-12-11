@@ -15,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBitmapFactory
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
@@ -28,7 +29,11 @@ class SourceImageRepositoryTest {
     private val image get() = SourcePageImage("https://images.example/page", Headers.headersOf("Authorization", "private-page-test"), authority)
     private val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
 
-    @Before fun start() { server = MockWebServer().apply { start() } }
+    @Before fun start() {
+        // Legacy graphics otherwise invents a bitmap for malformed bytes, unlike Android.
+        ShadowBitmapFactory.setAllowInvalidImageData(false)
+        server = MockWebServer().apply { start() }
+    }
     @After fun stop() { leases.forEach { it.close() }; server.shutdown() }
     private fun repository(verify: suspend (SourceResourceAuthority) -> Unit = {}) = SourceImageRepository(context, true, verify) {
         SourceHttpBroker(OkHttpClient.Builder().addInterceptor { chain ->
