@@ -48,9 +48,11 @@ internal class ReadingDownloadQueue(
             combine(invalidations, paused) { _, _ -> Unit }.collect {
                 operations.withLock {
                     val current = invalidations.value
-                    if (current != revision || paused.value) {
-                        recovery = true
-                        synchronized(activeLock) { running?.job?.cancel(); _active.value = null }
+                    synchronized(activeLock) {
+                        if (current != revision || paused.value && running?.job?.isActive == true) {
+                            recovery = true
+                            running?.job?.cancel(); _active.value = null
+                        }
                     }
                     revision = current
                 }
