@@ -1461,6 +1461,7 @@ fun PlayerSurface(
     }
     val captionStyle by SettingsStore.captionStyle.collectAsState()
     var pinnedVideoHeight by remember(controller, stream.url) { mutableStateOf<Int?>(null) }
+    var defaultQualityApplied by perStream.defaultQualityApplied
     fun changeVideoHeight(activeController: MediaController, height: Int?): Boolean {
         val applied = when {
             height == null -> {
@@ -1490,16 +1491,20 @@ fun PlayerSurface(
                 }
             }
         }
-        if (applied) pinnedVideoHeight = height
+        if (applied) {
+            pinnedVideoHeight = height
+            defaultQualityApplied = true
+        }
         return applied
     }
     val defaultQuality by SettingsStore.defaultQuality.collectAsState()
-    var defaultQualityApplied by perStream.defaultQualityApplied
     CompiledSeparately {
-    LaunchedEffect(controller, tracksRevision, defaultQuality) {
+    LaunchedEffect(controller, stream.url, tracksRevision, defaultQuality) {
+        SettingsStore.awaitLoaded()
+        val preference = SettingsStore.defaultQuality.value
         val activeController = controller ?: return@LaunchedEffect
         if (defaultQualityApplied || pinnedVideoHeight != null) return@LaunchedEffect
-        if (defaultQuality == DefaultQuality.AUTO) return@LaunchedEffect
+        if (preference == DefaultQuality.AUTO) return@LaunchedEffect
         // The controller is persistent across episodes, so its tracks may still describe the
         // previous media item; only apply once it is actually reporting this stream.
         if (activeController.currentMediaItem?.mediaId != activeStream.url) return@LaunchedEffect
@@ -1508,23 +1513,21 @@ fun PlayerSurface(
         // reach READY on the ABR pick first; the state listener re-triggers this effect then.
         if (activeController.playbackState != Player.STATE_READY) return@LaunchedEffect
         val heights = availableVideoHeights(activeController, nativeQualityStreams)
-        val target = defaultQuality.pickHeight(heights) ?: return@LaunchedEffect
-        val fellBackToLowest = defaultQuality.maxHeight?.let { target > it } == true
-        // A persisted default is a ceiling, not a viewer command to pin one rendition. Keeping the
-        // override map empty lets ABR drop below this height when a rendition's CDN edge goes bad.
-        val adaptiveCeiling = activeController.hasVideoHeight(target)
+        val target = preference.pickHeight(heights) ?: return@LaunchedEffect
+        val fellBackToLowest = preference.maxHeight?.let { target > it } == true
+        // Named resolutions are fixed choices; Highest and Data Saver retain adaptive fallback.
+        val adaptiveCeiling = !preference.selectsFixedRendition && activeController.hasVideoHeight(target)
         val applied = if (adaptiveCeiling) {
             applyVideoHeightCeiling(activeController, target)
         } else {
-            // Providers that publish one URL per quality have no adaptive group to constrain. Keep
-            // their existing default behavior by selecting the matching source stream.
+            // The same owner pins supported tracks or selects a separate quality URL.
             changeVideoHeight(activeController, target)
         }
         if (!applied) return@LaunchedEffect
         defaultQualityApplied = true
         DiagnosticsLog.event(
-            "PlayerSurface default quality=${defaultQuality.storedValue} target=${target}p " +
-                "mode=${if (adaptiveCeiling) "adaptive-ceiling" else "separate-stream"} " +
+            "PlayerSurface default quality=${preference.storedValue} target=${target}p " +
+                "mode=${if (adaptiveCeiling) "adaptive-ceiling" else "fixed"} " +
                 "fallbackToLowest=$fellBackToLowest heights=$heights",
         )
     }
@@ -3135,15 +3138,24 @@ private fun availableVideoHeights(
         .filter { it > 0 } + qualityStreams.mapNotNull(StreamItem::declaredVideoHeight)
     ).distinct().sortedDescending()
 
-private fun applyVideoHeight(controller: MediaController, height: Int?): Boolean {
+private fun applyVideoHeight(controller: MediaController, height: Int): Boolean {
     val builder = controller.videoSelectionBuilder()
-    if (height == null) {
-        controller.trackSelectionParameters = builder.build()
-        DiagnosticsLog.event("PlayerSurface quality selection mode=auto")
-        return true
+    val override = videoHeightOverride(controller.currentTracks, height)
+    if (override == null) {
+        DiagnosticsLog.event("PlayerSurface quality selection rejected height=$height unavailable")
+        return false
     }
+    builder.setOverrideForType(override)
+    controller.trackSelectionParameters = builder.build()
+    DiagnosticsLog.event(
+        "PlayerSurface quality selection mode=manual height=$height index=${override.trackIndices.single()} tracks=${override.mediaTrackGroup.length}",
+    )
+    return true
+}
 
-    val option = controller.currentTracks.groups.asSequence()
+internal fun videoHeightOverride(tracks: androidx.media3.common.Tracks, height: Int): TrackSelectionOverride? {
+    if (height <= 0) return null
+    val option = tracks.groups.asSequence()
         .filter { it.type == C.TRACK_TYPE_VIDEO && it.isSupported }
         .flatMap { group ->
             (0 until group.length).asSequence()
@@ -3151,18 +3163,9 @@ private fun applyVideoHeight(controller: MediaController, height: Int?): Boolean
                 .map { index -> group to index }
         }
         .firstOrNull { (group, index) -> group.getTrackFormat(index).height == height }
-    if (option == null) {
-        DiagnosticsLog.event("PlayerSurface quality selection rejected height=$height unavailable")
-        return false
-    }
-
+        ?: return null
     val (group, index) = option
-    builder.setOverrideForType(TrackSelectionOverride(group.getMediaTrackGroup(), listOf(index)))
-    controller.trackSelectionParameters = builder.build()
-    DiagnosticsLog.event(
-        "PlayerSurface quality selection mode=manual height=$height index=$index tracks=${group.length}",
-    )
-    return true
+    return TrackSelectionOverride(group.getMediaTrackGroup(), listOf(index))
 }
 
 /** Applies a maximum while leaving Media3 free to adapt among every rendition below it. */

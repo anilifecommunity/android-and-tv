@@ -488,6 +488,8 @@ enum class DefaultQuality(
     P480("480", "480p", 480),
     P360("360", "360p · Data Saver", 360);
 
+    val selectsFixedRendition: Boolean get() = this == P1080 || this == P720 || this == P480
+
     /** Best matching height from [heights], or null to leave adaptive selection alone. */
     fun pickHeight(heights: List<Int>): Int? = when (this) {
         AUTO -> null
