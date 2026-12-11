@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteOpenHelper
 import com.anilili.data.model.MediaKind
+import com.anilili.data.model.ReadingDownloadStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.booleanOrNull
 import java.util.UUID
 
 internal class AccountScope internal constructor(internal val profileId: String, internal val binding: CloudBinding?) {
@@ -45,7 +49,7 @@ internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 4,
+    context, name, null, 5,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -72,10 +76,11 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..3 && newVersion == 4) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..4 && newVersion == 5) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
-        createCollection(db, LocalCollection.READING_POSITION)
+        if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
+        createCollection(db, LocalCollection.READING_DOWNLOAD)
     }
 
     private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {
@@ -85,8 +90,13 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             else -> null
         }
         val foreign = parent?.let { ", FOREIGN KEY(profile_id, scope, parent_id) REFERENCES $it(profile_id, scope, entity_key) ON DELETE CASCADE" }.orEmpty()
-        db.execSQL("CREATE TABLE ${collection.table} (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(profile_id, scope, entity_key)$foreign)")
+        val readingDownload = if (collection == LocalCollection.READING_DOWNLOAD) ", created_at INTEGER NOT NULL, download_status TEXT NOT NULL, is_adult INTEGER" else ""
+        db.execSQL("CREATE TABLE ${collection.table} (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL$readingDownload, PRIMARY KEY(profile_id, scope, entity_key)$foreign)")
         db.execSQL("CREATE INDEX ${collection.table}_media ON ${collection.table}(profile_id, scope, kind, media_key)")
+        if (collection == LocalCollection.READING_DOWNLOAD) {
+            db.execSQL("CREATE INDEX reading_downloads_date ON reading_downloads(profile_id, scope, created_at DESC, entity_key)")
+            db.execSQL("CREATE INDEX reading_downloads_status ON reading_downloads(profile_id, scope, download_status, kind)")
+        }
     }
 
     private fun createExtensionTables(db: SQLiteDatabase) {
@@ -187,6 +197,26 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             if (it.moveToFirst()) LocalEntity(collection, storageJson.parseToJsonElement(it.getString(0)).jsonObject) else null
         }
 
+        fun readingDownloads(limit: Int, offset: Int = 0, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false): List<LocalEntity> {
+            require(limit in 1..1000 && offset >= 0)
+            val args = mutableListOf(profile, scope)
+            val filter = status?.let { args.add(storageJson.encodeToJsonElement(ReadingDownloadStatus.serializer(), it).jsonPrimitive.content); " AND download_status=?" }.orEmpty()
+            val ageFilter = if (hideAdult) " AND (is_adult IS NULL OR is_adult=0)" else ""
+            return db.query("reading_downloads", arrayOf("payload"), "profile_id=? AND scope=?$filter$ageFilter", args.toTypedArray(),
+                null, null, "created_at DESC, entity_key", "$offset,$limit").use { rows ->
+                buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.READING_DOWNLOAD, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+            }
+        }
+
+        fun readingDownloadCount(kind: MediaKind? = null, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false): Long {
+            val args = mutableListOf(profile, scope)
+            val kindFilter = kind?.let { args.add(it.name); " AND kind=?" }.orEmpty()
+            val stateFilter = status?.let { args.add(storageJson.encodeToJsonElement(ReadingDownloadStatus.serializer(), it).jsonPrimitive.content); " AND download_status=?" }.orEmpty()
+            val ageFilter = if (hideAdult) " AND (is_adult IS NULL OR is_adult=0)" else ""
+            return db.rawQuery("SELECT COUNT(*) FROM reading_downloads WHERE profile_id=? AND scope=?$kindFilter$stateFilter$ageFilter", args.toTypedArray())
+                .use { it.moveToFirst(); it.getLong(0) }
+        }
+
         fun put(entity: LocalEntity): Boolean {
             if (origin == MutationOrigin.REMOTE) require(entity.collection.portable)
             if (this.entity(entity.collection, entity.key) == entity) return false
@@ -195,6 +225,11 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 put("profile_id", profile); put("scope", scopeFor(entity.collection)); put("entity_key", entity.key)
                 put("kind", entity.ref?.kind?.name); put("media_key", entity.ref?.mediaKey); put("parent_id", entity.parentId)
                 put("payload", entity.value.toString()); put("updated_at", System.currentTimeMillis())
+                if (entity.collection == LocalCollection.READING_DOWNLOAD) {
+                    put("created_at", entity.value.getValue("createdAt").jsonPrimitive.long)
+                    put("download_status", entity.value.getValue("status").jsonPrimitive.content)
+                    entity.value["isAdult"]?.jsonPrimitive?.booleanOrNull?.let { put("is_adult", if (it) 1 else 0) } ?: putNull("is_adult")
+                }
             }
             // REPLACE would cascade-delete memberships when renaming a list/group.
             val updated = db.update(entity.collection.table, row, "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, scopeFor(entity.collection), entity.key))

@@ -3,6 +3,8 @@ package com.anilili.data.storage
 import com.anilili.data.model.MediaRef
 import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaUnitRef
+import com.anilili.data.model.ReadingDownload
+import com.anilili.data.model.READING_DOWNLOAD_HASH
 import java.net.URI
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -11,6 +13,8 @@ internal enum class LocalCollection(val table: String, val fields: Set<String>, 
     LIBRARY("library_items", setOf("ref", "title", "poster", "isAdult", "savedAt", "watchedAt", "status", "score", "currentUnitId", "updatedAt", "legacyWatchedBefore")),
     PROGRESS("unit_progress", setOf("ref", "unitId", "displayOrdinal", "sourceOrdinal", "sourceSeason", "absoluteOrdinal", "positionMs", "durationMs", "completed", "readingPage", "readingFraction", "textOffset", "sectionId", "updatedAt")),
     READING_POSITION("reading_positions", setOf("ref", "unitId", "position", "total", "markedRead", "pageFraction", "updatedAt"), false),
+    READING_DOWNLOAD("reading_downloads", setOf("id", "ref", "unitId", "sourceOwnerKey", "seriesTitle", "title", "status", "folderId", "createdAt",
+        "sourceOrdinal", "pageCount", "pagesDone", "bytes", "artifactSha256", "failure", "isAdult"), false),
     LIST("custom_lists", setOf("id", "name", "createdAt", "updatedAt")),
     GROUP("groups", setOf("id", "name", "coverMode", "coverAssetId", "createdAt", "updatedAt")),
     LIST_MEMBER("list_memberships", setOf("parentId", "ref", "position", "addedAt", "updatedAt")),
@@ -32,12 +36,14 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
         LocalCollection.LIST_MEMBER, LocalCollection.GROUP_MEMBER ->
             requireNotNull(ref).target.let { "${requireNotNull(parentId)}:${it.kind}:${it.mediaKey}" }
         LocalCollection.LIST, LocalCollection.GROUP -> value.getValue("id").jsonPrimitive.content.also(::validateLocalId)
+        LocalCollection.READING_DOWNLOAD -> value.getValue("id").jsonPrimitive.let { require(it.isString && READING_DOWNLOAD_HASH.matches(it.content)); it.content }
         LocalCollection.PORTABLE_SETTING, LocalCollection.LOCAL_SETTING -> value.getValue("key").jsonPrimitive.content
     }
 
     init {
         require(value.keys.all { it in collection.fields } && key.length in 1..512)
         require(value.toString().toByteArray(Charsets.UTF_8).size <= MAX_ENTITY_BYTES)
+        if (collection == LocalCollection.READING_DOWNLOAD) storageJson.decodeFromJsonElement<ReadingDownload>(value)
         for (field in setOf("positionMs", "durationMs", "readingPage", "textOffset", "sourceSeason", "position", "addedAt", "createdAt", "updatedAt", "savedAt", "watchedAt")) {
             value[field]?.takeUnless { it == JsonNull }?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.longOrNull?.let { n -> n in 0..MAX_JSON_INTEGER } == true) }
         }
