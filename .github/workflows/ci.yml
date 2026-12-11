@@ -127,6 +127,9 @@ jobs:
   lint-and-assemble:
     name: Lint and assemble (${{ matrix.form }})
     runs-on: ubuntu-24.04
+    env:
+      # Minification uses the verified heap in gradle.properties; tests keep the smaller global budget.
+      GRADLE_OPTS: -Dfile.encoding=UTF-8
     timeout-minutes: 60
     strategy:
       fail-fast: false
