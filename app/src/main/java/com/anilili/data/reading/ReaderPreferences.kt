@@ -69,7 +69,7 @@ internal class ReaderPreferencesStore(private val database: MediaDatabase) {
         database.transaction(profile) {
             if (ref != null) {
                 val key = titleKey(ref)
-                if (value == null) delete(LocalCollection.LOCAL_SETTING, key)
+                if (value == null) remove(LocalCollection.LOCAL_SETTING, key)
                 else put(LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", key); put("value", value) }))
                 return@transaction
             }
