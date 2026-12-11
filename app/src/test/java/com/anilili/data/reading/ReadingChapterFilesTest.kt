@@ -93,6 +93,25 @@ class ReadingChapterFilesTest {
         files.open(account, done).use { it.page(0).close() }
     }
 
+    @Test fun resumeRequiresTheSameResourceReceiptAndRepairsOnlyUnpublishedPages() = runBlocking<Unit> {
+        val page = save(0)
+        assertNull(files.stagedPage(account, record, 0, pageId(1)))
+        assertEquals(page, files.stagedPage(account, record, 0, pageId(0)))
+        owned("00000.image").writeBytes(byteArrayOf(1, 2, 3))
+        unavailable { files.stagedPage(account, record, 0, pageId(0)) }
+        assertEquals(page, save(0))
+        owned("00000.image.json").delete()
+        assertNull(files.stagedPage(account, record, 0, pageId(0)))
+        assertEquals(page, save(0))
+        val second = png + byteArrayOf(42)
+        val replacement = images.stage(validate = {}) { it.write(second) }.use { files.savePage(account, record, 0, pageId(1), it) }
+        assertNull(files.stagedPage(account, record, 0, pageId(0)))
+        assertEquals(replacement, files.stagedPage(account, record, 0, pageId(1)))
+        files.open(account, files.publish(account, record, listOf(replacement))).use { session ->
+            session.page(0).use { assertArrayEquals(second, it.file.readBytes()) }
+        }
+    }
+
     @Test fun indexManifestAndArchiveMustAgreeAndCannotCrossAccounts() = runBlocking<Unit> {
         val done = files.publish(account, record, listOf(save(0)))
         unavailable { files.open(account, done.copy(artifactSha256 = "0".repeat(64))) }

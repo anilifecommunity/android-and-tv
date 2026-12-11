@@ -86,32 +86,44 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
             require(record.ref.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && record.status != ReadingDownloadStatus.DONE)
             require(IMAGE_PAGE_ID.matches(pageId))
             val directory = directory(account, record)
+            check(!child(directory, "chapter.cbz").exists() && !child(directory, "manifest.json").exists())
             val target = child(directory, pageName(index))
             val partial = child(directory, target.name + ".part")
+            val receipt = child(directory, target.name + ".json")
+            val receiptPart = child(directory, receipt.name + ".part")
             try {
                 val copied = FileOutputStream(partial).use { output ->
                     image.file.inputStream().use { input -> copyChecked(input, output, MAX_SOURCE_IMAGE_BYTES.toLong()) }.also { output.fd.sync() }
                 }
                 val page = ReadingChapterPage(pageId, target.name, copied.bytes, copied.sha256, copied.crc32)
+                FileOutputStream(receiptPart).use { it.write(storageJson.encodeToString(page).toByteArray(Charsets.UTF_8)); it.fd.sync() }
                 verify(account)
-                if (target.exists()) {
-                    check(inspect(target, MAX_SOURCE_IMAGE_BYTES.toLong()) == copied)
-                } else check(partial.renameTo(target))
+                val existing = try { if (target.isFile) inspect(target, MAX_SOURCE_IMAGE_BYTES.toLong()) else null }
+                    catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+                if (existing != copied) check(partial.renameTo(target))
+                check(receiptPart.renameTo(receipt))
                 page
-            } finally { partial.delete() }
+            } finally { partial.delete(); receiptPart.delete() }
         } }
 
     /** Reuse only complete decodable staged bytes; mere file existence is not a resume receipt. */
     suspend fun stagedPage(account: AccountScope, record: ReadingDownload, index: Int, pageId: String): ReadingChapterPage? =
         guarded(account) { writes.withLock {
             require(IMAGE_PAGE_ID.matches(pageId))
-            val file = child(directory(account, record), pageName(index))
-            if (!file.isFile) return@withLock null
+            val directory = directory(account, record)
+            val file = child(directory, pageName(index))
+            val receipt = child(directory, file.name + ".json")
+            if (!file.isFile || !receipt.isFile) return@withLock null
+            val encoded = receipt.inputStream().use { it.readBytesBounded(8192) }
+            val page = storageJson.decodeFromJsonElement<ReadingChapterPage>(extensionJson(encoded, 8192))
+            check(page.name == file.name)
+            if (page.pageId != pageId) return@withLock null
             val value = inspect(file, MAX_SOURCE_IMAGE_BYTES.toLong())
+            check(value == page.content())
             images.stage(validate = { verify(account) }) { output ->
                 file.inputStream().use { check(copyChecked(it, output, MAX_SOURCE_IMAGE_BYTES.toLong()) == value) }
             }.use { }
-            ReadingChapterPage(pageId, file.name, value.bytes, value.sha256, value.crc32)
+            page
         } }
 
     /** Manifest is published last. Commit the returned record to the index before cleaning loose pages. */
