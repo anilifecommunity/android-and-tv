@@ -8,10 +8,14 @@ class SourceImageDimensionsTest {
     @Test fun boundedRasterFallbackChoosesTheSharpestPowerOfTwoThatFits() {
         val budget = 1024 * 1024
         val sampled = sampledSourceRaster(100_000, 2000, budget)
-        org.junit.Assert.assertEquals(32, sampled.sample)
+        org.junit.Assert.assertEquals(64, sampled.sample)
         org.junit.Assert.assertTrue(sourceTilePixelBytes(sampled) <= budget)
-        org.junit.Assert.assertTrue(sourceTilePixelBytes(sampled.copy(sample = sampled.sample / 2)) > budget)
+        org.junit.Assert.assertTrue(100_000L / (sampled.sample / 2) > 2048)
         org.junit.Assert.assertEquals(4L, sourceTilePixelBytes(sampledSourceRaster(100_000, 2000, 4)))
+        val wide = sampledSourceRaster(100_000, 1, budget)
+        val tall = sampledSourceRaster(1, 100_000, budget)
+        org.junit.Assert.assertTrue((wide.right.toLong() + wide.sample - 1) / wide.sample <= 2048)
+        org.junit.Assert.assertTrue((tall.bottom.toLong() + tall.sample - 1) / tall.sample <= 2048)
     }
     @Test fun longStripBoundariesRemainReadableWithinTheSharedSourceLimit() {
         requireSourceImageDimensions(1, 1)

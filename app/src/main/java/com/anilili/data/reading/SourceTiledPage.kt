@@ -14,7 +14,9 @@ internal fun sampledSourceRaster(width: Int, height: Int, maximumBytes: Int): So
     require(maximumBytes >= 4)
     var sample = 1
     val bounds = SourceTileBounds(0, 0, width, height, sample)
-    while (sourceTilePixelBytes(bounds.copy(sample = sample)) > maximumBytes) sample *= 2
+    // A byte-small panoramic bitmap can still exceed old hardware Canvas texture dimensions.
+    while (sourceTilePixelBytes(bounds.copy(sample = sample)) > maximumBytes ||
+        (width.toLong() + sample - 1) / sample > 2048 || (height.toLong() + sample - 1) / sample > 2048) sample *= 2
     return bounds.copy(sample = sample)
 }
 
@@ -90,7 +92,7 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
                     if (decoder == null) image.close()
                     var base = full
                     if (decoder != null) {
-                        base = SourceTilePyramid(image.width, image.height, 256).baseTile
+                        base = SourceTilePyramid(image.width, image.height, 256).baseTile.let { it.copy(sample = maxOf(it.sample, full.sample)) }
                         while (sourceTilePixelBytes(base) > maxOf(4, maximumBytes / 4)) base = base.copy(sample = base.sample * 2)
                         val targetWidth = ((image.width.toLong() + base.sample - 1) / base.sample).toInt()
                         val targetHeight = ((image.height.toLong() + base.sample - 1) / base.sample).toInt()
