@@ -95,6 +95,14 @@ class ReaderPreferencesTest {
         catch (_: IllegalArgumentException) { }
     }
 
+    @Test fun landscapeSpreadsAreOptInAndProfileLocalAfterReopening() = runBlocking<Unit> {
+        assertFalse(store.load("profile1").effective.flag("doublePageLandscape"))
+        store.set("profile1", "doublePageLandscape", JsonPrimitive(true))
+        database.close(); database = MediaDatabase(context, "reader-prefs.db"); store = ReaderPreferencesStore(database)
+        assertTrue(store.load("profile1").effective.flag("doublePageLandscape"))
+        assertFalse(store.load("profile2").effective.flag("doublePageLandscape"))
+    }
+
     @Test fun atomicEditsKeepOtherFieldsAndRejectInvalidOrSecretKeys() = runBlocking<Unit> {
         coroutineScope {
             awaitAll(async { store.set("profile1", "fontSize", JsonPrimitive(24)) }, async { store.set("profile1", "theme", JsonPrimitive("sepia")) })

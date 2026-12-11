@@ -22,6 +22,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
+    @Test fun horizontalEdgesOfferTheOtherSpreadSideBeforeTurningButPageKeysStillTurn() {
+        val crossed = mutableListOf<Boolean>()
+        val turns = mutableListOf<Int>()
+        var neighbor = true
+        val view = SourcePageView(RuntimeEnvironment.getApplication(), open = { _, _ -> error("No image requested") },
+            verify = {}, initialFraction = 0.0, position = {}, turn = { turns.add(it); true }, failed = {},
+            crossPage = { crossed.add(it); neighbor })
+        fun key(code: Int) = view.onKeyDown(code, KeyEvent(KeyEvent.ACTION_DOWN, code))
+        try {
+            view.layout(0, 0, 300, 400)
+            org.robolectric.util.ReflectionHelpers.setField(view, "viewport", SourceTileViewport(300, 400, 300, 400, 1.0))
+            assertTrue(key(KeyEvent.KEYCODE_DPAD_RIGHT))
+            assertEquals(listOf(true), crossed); assertTrue(turns.isEmpty())
+            neighbor = false
+            assertTrue(key(KeyEvent.KEYCODE_DPAD_LEFT))
+            assertEquals(listOf(true, false), crossed); assertEquals(listOf(-1), turns)
+            assertTrue(key(KeyEvent.KEYCODE_PAGE_DOWN)); assertEquals(listOf(-1, 1), turns)
+        } finally { view.dispose() }
+    }
+
     @Test fun imageTapActionsIgnoreADragReturningToItsOriginCancellationAndDisabledInput() {
         val actions = mutableListOf<ReaderTapAction>()
         val turns = mutableListOf<Int>()
