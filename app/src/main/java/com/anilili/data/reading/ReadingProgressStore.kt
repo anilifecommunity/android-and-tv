@@ -7,10 +7,11 @@ import kotlinx.serialization.json.*
 import kotlin.math.roundToInt
 
 /** Native adaptation of the pinned predecessor ReadStore; see extensions/PREDECESSOR.json. */
-internal data class ReadingPosition(val position: Int, val total: Int, val markedRead: Boolean = false) {
+internal data class ReadingPosition(val position: Int, val total: Int, val markedRead: Boolean = false, val pageFraction: Double? = null) {
     fun finished(kind: MediaKind): Boolean {
         if (markedRead) return true
         if (total <= 0) return false
+        if (kind != MediaKind.NOVEL && pageFraction != null) return (position + pageFraction) / total >= 0.95
         val last = if (kind == MediaKind.NOVEL) total else total - 1
         return position >= last || position >= last * 0.95
     }
@@ -22,19 +23,22 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
         LocalEntity(LocalCollection.READING_POSITION, buildJsonObject {
             put("ref", storageJson.encodeToJsonElement(ref)); put("unitId", unitId)
             put("position", position.position); put("total", position.total); put("markedRead", position.markedRead)
+            position.pageFraction?.let { put("pageFraction", it) }
         })
 
     private fun LocalEntity.position() = ReadingPosition(value.getValue("position").jsonPrimitive.int,
-        value.getValue("total").jsonPrimitive.int, value["markedRead"]?.jsonPrimitive?.boolean ?: false)
+        value.getValue("total").jsonPrimitive.int, value["markedRead"]?.jsonPrimitive?.boolean ?: false,
+        value["pageFraction"]?.jsonPrimitive?.doubleOrNull)
 
     suspend fun get(profileId: String, ref: MediaRef, unitId: String): ReadingPosition? {
         val key = record(ref, unitId, ReadingPosition(0, 0)).key
         return database.transaction(profileId) { entity(LocalCollection.READING_POSITION, key)?.position() }
     }
 
-    suspend fun isRead(profileId: String, ref: MediaRef, unitId: String): Boolean {
+    suspend fun isRead(profileId: String, ref: MediaRef, unitId: String, account: AccountScope? = null): Boolean {
         val key = record(ref, unitId, ReadingPosition(0, 0)).key
         return database.transaction(profileId) {
+            if (account != null) requireAccountScope(account)
             entity(LocalCollection.PROGRESS, key)?.value?.get("completed")?.jsonPrimitive?.boolean == true
         }
     }
@@ -53,22 +57,53 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
         }
     }
 
+    suspend fun imageResume(profileId: String, ref: MediaRef, unitId: String, pageIds: List<String>): Pair<Int, Double> {
+        require(ref.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && pageIds.isNotEmpty() && pageIds.all(IMAGE_PAGE_ID::matches))
+        val key = record(ref, unitId, ReadingPosition(0, 0)).key
+        return database.transaction(profileId) {
+            val localEntity = entity(LocalCollection.READING_POSITION, key)
+            val local = localEntity?.position()
+            val summary = entity(LocalCollection.PROGRESS, key)?.value
+            val localTime = localEntity?.value?.get("updatedAt")?.jsonPrimitive?.longOrNull ?: 0
+            val summaryTime = summary?.get("updatedAt")?.jsonPrimitive?.longOrNull ?: 0
+            val anchor = parseImageReadingAnchor(summary?.get("sectionId")?.jsonPrimitive?.content)
+            val anchoredIndex = anchor?.let { pageIds.indexOf(it.first) } ?: -1
+            when {
+                localTime > summaryTime && local != null -> local.position.coerceIn(pageIds.indices) to (local.pageFraction ?: 0.0)
+                anchoredIndex >= 0 -> anchoredIndex to anchor!!.second
+                anchor != null -> {
+                    val progress = (summary?.get("readingFraction")?.jsonPrimitive?.doubleOrNull ?: 0.0) * pageIds.size
+                    val index = progress.toInt().coerceIn(pageIds.indices)
+                    index to (progress - index).coerceIn(0.0, 1.0)
+                }
+                else -> (summary?.get("readingPage")?.jsonPrimitive?.intOrNull ?: local?.position ?: 0).coerceIn(pageIds.indices) to
+                    (local?.pageFraction ?: 0.0)
+            }
+        }
+    }
+
     suspend fun save(profileId: String, ref: MediaRef, unitId: String, position: Int, total: Int, privateSession: Boolean,
-        textOffset: Int? = null, textRevision: String? = null) {
+        textOffset: Int? = null, textRevision: String? = null, pageFraction: Double? = null, pageId: String? = null,
+        account: AccountScope? = null) {
         if (privateSession) return
         require((textOffset == null) == (textRevision == null))
         require(textOffset == null || (ref.kind == MediaKind.NOVEL && textOffset >= 0 && Regex("text-sha256-[0-9a-f]{64}").matches(textRevision!!)))
-        val next = record(ref, unitId, ReadingPosition(position, total))
+        require((pageFraction == null) == (pageId == null))
+        if (pageFraction != null) imageReadingAnchor(pageId!!, pageFraction)
+        val next = record(ref, unitId, ReadingPosition(position, total, pageFraction = pageFraction))
         database.transaction(profileId) {
+            if (account != null) requireAccountScope(account)
             val previous = entity(LocalCollection.READING_POSITION, next.key)?.position()
-            persist(ref, unitId, ReadingPosition(position, total, previous?.markedRead == true), textOffset = textOffset, textRevision = textRevision)
+            persist(ref, unitId, ReadingPosition(position, total, previous?.markedRead == true, pageFraction),
+                textOffset = textOffset, textRevision = textRevision, pageId = pageId)
         }
     }
 
     /** Explicit marking is allowed in a private session; unmark also resets the saved position. */
-    suspend fun setRead(profileId: String, ref: MediaRef, unitId: String, read: Boolean) {
+    suspend fun setRead(profileId: String, ref: MediaRef, unitId: String, read: Boolean, account: AccountScope? = null) {
         val key = record(ref, unitId, ReadingPosition(0, 0)).key
         database.transaction(profileId) {
+            if (account != null) requireAccountScope(account)
             val previous = entity(LocalCollection.READING_POSITION, key)?.position()
             // Reset the count too: page zero of a one-page chapter is otherwise immediately complete.
             persist(ref, unitId, if (read) (previous ?: ReadingPosition(0, 0)).copy(markedRead = true) else ReadingPosition(0, 0),
@@ -77,7 +112,7 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
     }
 
     private fun MediaDatabase.Transaction.persist(ref: MediaRef, unitId: String, position: ReadingPosition, updatePosition: Boolean = true,
-        textOffset: Int? = null, textRevision: String? = null) {
+        textOffset: Int? = null, textRevision: String? = null, pageId: String? = null) {
         val now = System.currentTimeMillis()
         val local = record(ref, unitId, position)
         put(LocalEntity(local.collection, JsonObject(local.value + ("updatedAt" to JsonPrimitive(now)))))
@@ -88,7 +123,8 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
             if (!position.markedRead && position.position == 0) it - setOf("textOffset", "sectionId") else it
         }
         val last = if (ref.kind == MediaKind.NOVEL) position.total else position.total - 1
-        val fraction = if (last > 0) (position.position.toDouble() / last).coerceIn(0.0, 1.0) else 0.0
+        val fraction = if (position.pageFraction != null && position.total > 0) (position.position + position.pageFraction) / position.total
+            else if (last > 0) (position.position.toDouble() / last).coerceIn(0.0, 1.0) else 0.0
         put(LocalEntity(LocalCollection.PROGRESS, buildJsonObject {
             prior.forEach { (key, value) -> put(key, value) }
             summary.value.forEach { (key, value) -> put(key, value) }
@@ -98,6 +134,7 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
             }
             put("completed", position.finished(ref.kind)); put("updatedAt", now)
             if (textOffset != null) { put("textOffset", textOffset); put("sectionId", textRevision) }
+            if (pageId != null) put("sectionId", imageReadingAnchor(pageId, requireNotNull(position.pageFraction)))
         }))
     }
 }

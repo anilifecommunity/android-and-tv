@@ -18,7 +18,7 @@ class NovelProgressWriterTest {
             val saved = mutableListOf<NovelProgressMark>()
             val gate = CompletableDeferred<Unit>()
             val started = CompletableDeferred<Unit>()
-            val writer = NovelProgressWriter(workers, { true }, {
+            val writer = ReadingProgressWriter<NovelProgressMark>(workers, { true }, {
                 if (saved.isEmpty()) { started.complete(Unit); gate.await() }
                 saved += it
             }, { fail("Unexpected write failure") })
@@ -39,7 +39,7 @@ class NovelProgressWriterTest {
     @Test fun retiredSessionCompletesItsBarrierWithoutWriting() = runBlocking<Unit> {
         val workers = CoroutineScope(coroutineContext + SupervisorJob())
         try {
-            val writer = NovelProgressWriter(workers, { false }, { fail("Retired progress written") }, { fail("Not an error") })
+            val writer = ReadingProgressWriter<NovelProgressMark>(workers, { false }, { fail("Retired progress written") }, { fail("Not an error") })
             writer.position(mark("chapter", 1)); val done = writer.flush()!!
             withTimeout(5000) { done.await() }
         } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
@@ -50,7 +50,7 @@ class NovelProgressWriterTest {
         try {
             var errors = 0
             val saved = mutableListOf<Int>()
-            val writer = NovelProgressWriter(workers, { true }, {
+            val writer = ReadingProgressWriter<NovelProgressMark>(workers, { true }, {
                 if (it.offset == 1) throw java.io.IOException("fixture")
                 saved += it.offset
             }, { errors++ })

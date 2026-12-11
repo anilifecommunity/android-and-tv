@@ -1,0 +1,187 @@
+package com.anilili.ui.sources
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.*
+import com.anilili.data.reading.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlin.math.min
+
+/** The view owns displayed leases; its worker owns the page and never draws on the UI thread. */
+internal class SourcePageView(context: Context, private val open: suspend (Int, Int) -> SourceTiledPage,
+    private val verify: suspend () -> Unit, private val initialFraction: Double,
+    private val position: (Double) -> Unit, private val turn: (Int) -> Unit, private val failed: () -> Unit) : View(context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var worker: Job? = null
+    private var requests: Channel<SourceTileViewport>? = null
+    private var epoch = 0L
+    private var disposed = false
+    private var paused = false
+    private var frame: SourceTileFrame? = null
+    private var viewport: SourceTileViewport? = null
+    private var fitWidth = true
+    private var drawnFraction: Double? = null
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var lastX = 0f
+    private var lastY = 0f
+    private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            zoom(detector.scaleFactor.toDouble(), detector.focusX.toDouble(), detector.focusY.toDouble()); return true
+        }
+    })
+
+    init {
+        isFocusable = true; isFocusableInTouchMode = true
+        contentDescription = "Reading page. Use arrow keys to pan or change pages."
+        setBackgroundColor(Color.BLACK)
+    }
+
+    private fun start() {
+        if (disposed || paused || worker != null || !isAttachedToWindow || !isShown || windowVisibility != VISIBLE || width <= 0 || height <= 0) return
+        val number = ++epoch
+        val channel = Channel<SourceTileViewport>(Channel.CONFLATED)
+        requests = channel
+        val windowWidth = width; val windowHeight = height
+        worker = scope.launch {
+            var page: SourceTiledPage? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    val opened = open(windowWidth, windowHeight).also { page = it }
+                    verify()
+                    withContext(Dispatchers.Main.immediate) {
+                        if (number != epoch) throw CancellationException()
+                        val before = viewport
+                        val scale = fitScale(opened.width, opened.height)
+                        viewport = if (before != null && before.imageWidth == opened.width && before.imageHeight == opened.height)
+                            SourceTileViewport(opened.width, opened.height, width, height, before.scale, before.left, before.top)
+                        else SourceTileViewport(opened.width, opened.height, width, height, scale,
+                            top = maxOf(0.0, opened.height - height / scale) * initialFraction.coerceIn(0.0, 1.0))
+                        channel.trySend(requireNotNull(viewport)); invalidate()
+                    }
+                    refineSourceViewports(channel, opened::wanted, opened::refine) { _, specs ->
+                        verify()
+                        val next = opened.frame(specs)
+                        var transferred = false
+                        try {
+                            withContext(Dispatchers.Main.immediate) {
+                                if (number != epoch) throw CancellationException()
+                                replaceFrame(next); transferred = true
+                            }
+                        } finally { if (!transferred) next.close() }
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: OutOfMemoryError) { if (number == epoch) { replaceFrame(null); failed() } }
+            catch (_: Exception) { if (number == epoch) { replaceFrame(null); failed() } }
+            finally { withContext(NonCancellable + Dispatchers.IO) { page?.close() } }
+        }
+    }
+
+    internal fun replaceFrame(next: SourceTileFrame?) {
+        val previous = frame
+        frame = next
+        invalidate()
+        previous?.close()
+    }
+
+    private fun stop() {
+        epoch++; requests?.close(); requests = null
+        worker?.cancel(); worker = null
+        replaceFrame(null)
+    }
+    fun dispose() { disposed = true; stop(); scope.cancel() }
+    fun pause() { paused = true; stop() }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); start() }
+    override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE) start() else stop()
+    }
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (!isShown) stop() else start()
+    }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) { stop(); return }
+        viewport?.let { before ->
+            update(SourceTileViewport(before.imageWidth, before.imageHeight, w, h, before.scale, before.left, before.top))
+        }
+        start()
+    }
+
+    private fun fitScale(imageWidth: Int, imageHeight: Int): Double = if (fitWidth) width.toDouble() / imageWidth
+        else min(width.toDouble() / imageWidth, height.toDouble() / imageHeight)
+    fun fit(width: Boolean) {
+        fitWidth = width
+        viewport?.let { update(it.rescale(fitScale(it.imageWidth, it.imageHeight), this.width / 2.0, height / 2.0)) }
+    }
+    fun zoom(factor: Double, x: Double = width / 2.0, y: Double = height / 2.0) {
+        val before = viewport ?: return
+        val minimum = min(width.toDouble() / before.imageWidth, height.toDouble() / before.imageHeight)
+        update(before.rescale((before.scale * factor).coerceIn(minimum, maxOf(minimum, 8.0)), x, y))
+    }
+    private fun update(next: SourceTileViewport) { viewport = next; requests?.trySend(next); invalidate() }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val band = viewport ?: return
+        val current = frame ?: return
+        val saved = canvas.save()
+        try {
+            canvas.clipRect(0, 0, width, height)
+            current.tiles.forEach { (spec, lease) ->
+                fun x(value: Int) = (band.screenLeft + (value - band.left) * band.scale).toFloat()
+                fun y(value: Int) = (band.screenTop + (value - band.top) * band.scale).toFloat()
+                canvas.drawBitmap(lease.bitmap, null, RectF(x(spec.left), y(spec.top), x(spec.right), y(spec.bottom)), paint)
+            }
+        } finally { canvas.restoreToCount(saved) }
+        if (isFocused) {
+            paint.color = Color.WHITE; paint.style = Paint.Style.STROKE; paint.strokeWidth = 3f
+            canvas.drawRect(2f, 2f, width - 2f, height - 2f, paint); paint.style = Paint.Style.FILL
+        }
+        val fraction = if (band.maxTop == 0.0) 1.0 else band.top / band.maxTop
+        if (fraction != drawnFraction) { drawnFraction = fraction; position(fraction) }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        pinch.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); lastX = event.x; lastY = event.y; requestFocus() }
+            MotionEvent.ACTION_MOVE -> {
+                if (!pinch.isInProgress && event.pointerCount == 1) viewport?.let {
+                    update(it.shift((event.x - lastX).toDouble(), (event.y - lastY).toDouble()))
+                }
+                lastX = event.x; lastY = event.y
+            }
+            MotionEvent.ACTION_UP -> { performClick(); parent?.requestDisallowInterceptTouchEvent(false) }
+            MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return true
+    }
+    override fun performClick(): Boolean { super.performClick(); return true }
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val before = viewport ?: return super.onKeyDown(keyCode, event)
+        val next = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_PAGE_UP -> before.shift(0.0, height * 0.75)
+            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> before.shift(0.0, -height * 0.75)
+            KeyEvent.KEYCODE_DPAD_LEFT -> before.shift(width * 0.75, 0.0)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> before.shift(-width * 0.75, 0.0)
+            KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS -> { zoom(1.5); return true }
+            KeyEvent.KEYCODE_MINUS -> { zoom(1 / 1.5); return true }
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        if (next.left == before.left && next.top == before.top) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                turn(if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1); return true
+            }
+            return super.onKeyDown(keyCode, event)
+        }
+        update(next); return true
+    }
+}

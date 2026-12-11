@@ -164,6 +164,71 @@ class ReadingProgressStoreTest {
         assertEquals(ReadingPosition(4, 20), store.get("profile1", ref(), "chapter"))
     }
 
+    @Test fun imageAnchorsRestoreWithinTallPagesAndFollowReorderedPages() = runBlocking<Unit> {
+        val ids = listOf("image-sha256-" + "a".repeat(64), "image-sha256-" + "b".repeat(64))
+        store.save("profile1", ref(), "chapter", 1, 2, false, pageFraction = 0.375, pageId = ids[1])
+        assertFalse(store.isRead("profile1", ref(), "chapter"))
+        assertEquals(1 to 0.375, store.imageResume("profile1", ref(), "chapter", ids))
+        assertEquals(0 to 0.375, store.imageResume("profile1", ref(), "chapter", ids.reversed()))
+        val replaced = (0..3).map { "image-sha256-" + it.toString().repeat(64) }
+        assertEquals(2 to 0.75, store.imageResume("profile1", ref(), "chapter", replaced))
+        database.close(); database = MediaDatabase(context, "reading.db"); store = ReadingProgressStore(database)
+        assertEquals(1 to 0.375, store.imageResume("profile1", ref(), "chapter", ids))
+        store.save("profile1", ref(), "chapter", 1, 2, false, pageFraction = 0.9, pageId = ids[1])
+        assertTrue(store.isRead("profile1", ref(), "chapter"))
+        store.setRead("profile1", ref(), "chapter", false)
+        assertEquals(0 to 0.0, store.imageResume("profile1", ref(), "chapter", ids))
+    }
+
+    @Test fun oneTallPageIsNotCompleteBeforeItsLastVisibleBand() = runBlocking<Unit> {
+        val id = "image-sha256-" + "a".repeat(64)
+        for ((fraction, complete) in listOf(0.0 to false, 0.949 to false, 0.95 to true, 1.0 to true)) {
+            store.save("profile1", ref(), "chapter", 0, 1, false, pageFraction = fraction, pageId = id)
+            assertEquals(complete, store.isRead("profile1", ref(), "chapter"))
+        }
+    }
+
+    @Test fun portableImageProgressUsesExistingFieldsAndNeverExportsLocalPageState() = runBlocking<Unit> {
+        val id = "image-sha256-" + "a".repeat(64)
+        database.transaction("profile1") { activateBinding(CloudBinding("account1", "remote1")) }
+        store.save("profile1", ref(), "chapter", 0, 2, true, pageFraction = 0.5, pageId = id)
+        database.transaction("profile1") { assertTrue(outbox().isEmpty()) }
+        store.save("profile1", ref(), "chapter", 0, 2, false, pageFraction = 0.5, pageId = id)
+        database.transaction("profile1") {
+            val value = outbox().single().value!!
+            assertEquals(JsonPrimitive(0.25), value["readingFraction"])
+            assertEquals(JsonPrimitive(imageReadingAnchor(id, 0.5)), value["sectionId"])
+            assertFalse("pageFraction" in value); assertFalse("total" in value)
+        }
+        for (fraction in listOf(Double.NaN, Double.POSITIVE_INFINITY, -0.1, 1.1)) {
+            try { store.save("profile1", ref(), "invalid", 0, 1, false, pageFraction = fraction, pageId = id); fail("Invalid fraction") }
+            catch (_: IllegalArgumentException) { }
+        }
+        assertNull(store.get("profile1", ref(), "invalid"))
+    }
+
+    @Test fun delayedSavesAndMarksCannotCrossGuestSignInSignOutOrAccountReplacement() = runBlocking<Unit> {
+        val guest = database.accountScope("profile1")
+        val first = CloudBinding("account1", "remote1")
+        database.transaction("profile1") { activateBinding(first) }
+        val signedIn = database.accountScope("profile1")
+        try { store.save("profile1", ref(), "chapter", 1, 20, false, account = guest); fail("Guest save crossed sign-in") }
+        catch (_: IllegalStateException) { }
+        try { store.setRead("profile1", ref(), "chapter", true, guest); fail("Guest mark crossed sign-in") }
+        catch (_: IllegalStateException) { }
+        store.save("profile1", ref(), "chapter", 2, 20, false, account = signedIn)
+        database.transaction("profile1") { signOut(first) }
+        try { store.save("profile1", ref(), "chapter", 3, 20, false, account = signedIn); fail("Account save crossed sign-out") }
+        catch (_: IllegalStateException) { }
+        assertNull(store.get("profile1", ref(), "chapter"))
+        database.transaction("profile1") { activateBinding(CloudBinding("account2", "remote2"), replaceExisting = true) }
+        try { store.save("profile1", ref(), "chapter", 4, 20, false, account = signedIn); fail("Account save crossed replacement") }
+        catch (_: IllegalStateException) { }
+        assertNull(store.get("profile1", ref(), "chapter"))
+        database.transaction("profile1") { activateBinding(first, replaceExisting = true) }
+        assertEquals(ReadingPosition(2, 20), store.get("profile1", ref(), "chapter"))
+    }
+
     @Test fun malformedPositionsAndVideoKindsCannotMutateReadingState() = runBlocking<Unit> {
         for ((position, total) in listOf(-1 to 20, 20 to 20, 1 to 0, 0 to -1)) {
             try { store.save("profile1", ref(), "chapter", position, total, false); fail("Invalid position") }

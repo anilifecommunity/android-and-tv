@@ -27,3 +27,5 @@ app/src/main/java/com/anilili/data/reading/ReadingChapterNavigation.kt text eol=
 app/src/test/java/com/anilili/data/reading/ReadingChapterNavigationTest.kt text eol=lf
 app/src/main/java/com/anilili/data/reading/SourceTiledPage.kt text eol=lf
 app/src/main/java/com/anilili/data/reading/SourceTileViewport.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTileRefinement.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/SourcePageView.kt text eol=lf

@@ -49,6 +49,10 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         SourceNovelReader(reader, state.busy, state.message, vm::readerPosition, vm::readNovel, vm::back)
         return
     }
+    state.imageReader?.let { reader ->
+        SourceImageReader(reader, state.busy, state.message, vm::imagePosition, vm::flushImagePosition, vm::readImages, vm::back)
+        return
+    }
     val back = { if (state.detailsOpen) vm.back() else onDismiss() }
     MidnightPage(onDismiss = back) {
         Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
@@ -90,6 +94,10 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                             if (unit.media.kind == MediaKind.NOVEL && unit.unavailable == null) {
                                 MidnightQuietAction("Read", { vm.readNovel(unit) }, enabled = !state.busy)
                                 MidnightQuietAction("Preview", { vm.readNovel(unit, preview = true) }, enabled = !state.busy)
+                            }
+                            if (unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && unit.unavailable == null) {
+                                MidnightQuietAction("Read", { vm.readImages(unit) }, enabled = !state.busy)
+                                MidnightQuietAction("Preview", { vm.readImages(unit, preview = true) }, enabled = !state.busy)
                             }
                         }
                     }
