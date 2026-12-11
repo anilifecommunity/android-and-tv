@@ -48,7 +48,7 @@ class SourceSessionControllerTest {
         function getInfo(){return ++count}
         async function search(query, page, opts){
             if (query === 'catalogue-fixture') return {items:[{id:'book',title:'native-'+page+'-'+opts.category,
-                url:'https://books.example/book?sourceToken=private-fixture',type:'novel'}],hasMore:true};
+                url:'https://books.example/book?sourceToken=private-fixture',type:'novel',cover:'https://images.example/cover'}],hasMore:true};
             var reply = await fetch(query);
             return {count:++count, setting:__settings['fixture-source'].token, body:await reply.text()};
         }
@@ -162,8 +162,11 @@ class SourceSessionControllerTest {
         assertEquals(source.entrySha256, result.source.entrySha256)
         assertEquals(JsonPrimitive(1), result.value)
         assertEquals("SourceCallResult", result.toString())
+        assertEquals("SourceResourceAuthority", result.resources.toString())
+        runtime.requireCurrent(result.resources)
         runtime.requireCurrent(result)
         configurations[first.baseUrl] = buildJsonObject { put("token", "private-new-configuration") }
+        try { runtime.requireCurrent(result.resources); fail("Stale image authority accepted") } catch (_: IllegalStateException) { }
         try { runtime.requireCurrent(result); fail("Stale configuration receipt accepted") } catch (_: IllegalStateException) { }
         profile = "another-profile"
         try { runtime.requireCurrent(result); fail("Stale profile receipt accepted") } catch (_: IllegalStateException) { }
@@ -174,6 +177,8 @@ class SourceSessionControllerTest {
         val catalogue = SourceCatalogRepository(runtime)
         val page = catalogue.search(first.ownerKey, "catalogue", "catalogue-fixture", 3, "dub")
         val item = page.items.single()
+        val imageAuthority = requireNotNull(item.cover?.authority)
+        runtime.requireCurrent(imageAuthority)
         assertEquals("native-3-dub", item.title)
         assertEquals(true, page.hasMore)
         val detail = catalogue.detail(first.ownerKey, "catalogue", item, "dub")
@@ -186,6 +191,7 @@ class SourceSessionControllerTest {
         catch (_: IllegalArgumentException) { }
         assertEquals(before, created.get())
         configurations[first.baseUrl] = buildJsonObject { put("token", "another-source-account") }
+        try { runtime.requireCurrent(imageAuthority); fail("Stale image account accepted") } catch (_: IllegalStateException) { }
         try { catalogue.detail(first.ownerKey, "catalogue", item); fail("Old locator reached another source account") }
         catch (_: IllegalStateException) { }
         try { catalogue.text(first.ownerKey, "reader", units.single()); fail("Old chapter reached another source account") }

@@ -153,4 +153,71 @@ class SourceHttpBrokerTest {
         }
         assertEquals(4, server.requestCount)
     }
+
+    @Test fun imageBytesRetainPageHeadersAndStripCrossOriginCredentials() = runBlocking {
+        val bytes = byteArrayOf(0xff.toByte(), 0, 0xc3.toByte(), 0x28)
+        server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "https://second.example/page"))
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        val output = ByteArrayOutputStream()
+        assertEquals(bytes.size.toLong(), broker().copyImage(SourcePageImage("https://first.example/page",
+            Headers.Builder().add("Authorization", "page-secret").add("Cookie", "page=test").add("X-Page-Key", "test")
+                .add("Accept", "image/*").build()), output))
+        assertArrayEquals(bytes, output.toByteArray())
+        val first = server.takeRequest(2, TimeUnit.SECONDS)!!
+        val second = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertEquals("page-secret", first.getHeader("Authorization"))
+        for (header in listOf("Authorization", "Cookie", "X-Page-Key")) assertNull(header, second.getHeader(header))
+        assertEquals("image/*", second.getHeader("Accept"))
+    }
+
+    @Test fun imageErrorsAndUnsafeRedirectsDoNotPublishBytes() = runBlocking<Unit> {
+        val broker = broker()
+        val image = SourcePageImage("https://first.example/page", Headers.headersOf())
+        for (response in listOf(MockResponse().setResponseCode(403).setBody("private source error"),
+            MockResponse().setResponseCode(302).addHeader("Location", "https://localhost/private"))) {
+            server.enqueue(response)
+            val output = ByteArrayOutputStream()
+            try { broker.copyImage(image, output); fail("Unsafe image accepted") }
+            catch (_: java.io.IOException) { }
+            catch (_: IllegalArgumentException) { }
+            assertEquals(0, output.size())
+        }
+        for (bad in listOf(SourcePageImage("http://first.example/image", Headers.headersOf()),
+            SourcePageImage(image.url, Headers.headersOf("Host", "private")))) {
+            try { broker.copyImage(bad, ByteArrayOutputStream()); fail("Invalid image request") }
+            catch (_: IllegalArgumentException) { }
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun imageStreamingBoundsDecodedBytesWithoutWritingTheOverflow() = runBlocking {
+        val broker = broker()
+        val limit = 16 * 1024 * 1024
+        val oversized = "x".repeat(limit + 1)
+        val compressed = ByteArrayOutputStream().also { output -> GZIPOutputStream(output).use { it.write(oversized.toByteArray()) } }.toByteArray()
+        for (response in listOf(MockResponse().setBody("x").setHeader("Content-Length", limit + 1),
+            MockResponse().setChunkedBody(oversized, 8192), MockResponse().setHeader("Content-Encoding", "gzip").setBody(Buffer().write(compressed)))) {
+            server.enqueue(response)
+            var written = 0
+            val output = object : java.io.OutputStream() {
+                override fun write(value: Int) { written++ }
+                override fun write(buffer: ByteArray, offset: Int, length: Int) { written += length }
+            }
+            try { broker.copyImage(SourcePageImage("https://first.example/page", Headers.headersOf()), output); fail("Unbounded image") }
+            catch (failure: java.io.IOException) { assertEquals("Source response byte limit", failure.message) }
+            assertTrue(written <= limit)
+        }
+    }
+
+    @Test fun imageCancellationClosesTheCallAndLeavesOutputOwnershipWithCaller() = runBlocking {
+        val broker = broker()
+        server.enqueue(MockResponse().setBody("slow image").setBodyDelay(30, TimeUnit.SECONDS))
+        var closed = false
+        val output = object : ByteArrayOutputStream() { override fun close() { closed = true; super.close() } }
+        val running = async(Dispatchers.Default) { broker.copyImage(SourcePageImage("https://first.example/page", Headers.headersOf()), output) }
+        withContext(Dispatchers.IO) { assertNotNull(server.takeRequest(3, TimeUnit.SECONDS)) }
+        withTimeout(3000) { running.cancelAndJoin() }
+        assertTrue(call.get().isCanceled())
+        assertFalse(closed)
+    }
 }

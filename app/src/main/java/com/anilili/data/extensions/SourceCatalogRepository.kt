@@ -11,7 +11,7 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         decode: suspend (SourceCatalogOrigin, JsonElement) -> T): T {
         check(expectedMedia == null || expectedConfiguration != null) { "Private source locator needs a current configuration binding" }
         val result = sessions.callWithReceipt(owner, route, method, arguments, expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration)
-        val decoded = decode(SourceCatalogOrigin(result.installation.baseUrl, result.source, result.profileId, result.configurationSha256), result.value)
+        val decoded = decode(SourceCatalogOrigin(result.installation.baseUrl, result.source, result.profileId, result.configurationSha256, result.resources), result.value)
         sessions.requireCurrent(result)
         return decoded
     }
@@ -45,7 +45,7 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
     suspend fun pages(owner: String, route: String, unit: SourceMediaUnit): List<SourcePageImage> {
         require(unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC))
         return read(owner, route, SourceMethod.PAGES, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256) { origin, value ->
-            origin.requireOwned(unit.media); decodeSourcePages(value)
+            origin.requireOwned(unit.media); decodeSourcePages(value).map { SourcePageImage(it.url, it.headers, origin.resourceAuthority) }
         }
     }
 
