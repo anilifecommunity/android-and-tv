@@ -98,10 +98,10 @@ jobs:
           cache: maven
           cache-jdk: false
           cache-path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          # SDK artifacts track build/tool versions; test edits must reuse the trusted base cache.
           cache-dependency-path: |
             gradle/libs.versions.toml
             app/build.gradle.kts
-            app/src/test/**/*.kt
           cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
       - name: Validate Gradle wrapper
