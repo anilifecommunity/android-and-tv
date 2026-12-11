@@ -7,9 +7,10 @@ import kotlin.math.floor
 internal const val MAX_SOURCE_TILE_PAGE_BYTES = 32 * 1024 * 1024
 
 /** Reader-only allowance; the existing app-wide image cache is never enlarged. */
-internal fun sourceTileMemoryBudget(heap: Long, isTv: Boolean, conservative: Boolean, width: Int, height: Int): Int {
+internal fun sourceTileMemoryBudget(heap: Long, isTv: Boolean, conservative: Boolean, width: Int, height: Int, slots: Int = 1): Int {
+    require(slots in 1..2)
     if (heap <= 0 || width <= 0 || height <= 0) return 0
-    val ceiling = minOf(MAX_SOURCE_TILE_PAGE_BYTES, imageMemoryCacheBytes(heap, isTv, conservative))
+    val ceiling = minOf(MAX_SOURCE_TILE_PAGE_BYTES, imageMemoryCacheBytes(heap, isTv, conservative)) / slots
     // Power-of-two sampling can decode up to four physical viewports; the existing RAM policy still caps it.
     val windowPixels = minOf(width.toLong() * height, ceiling.toLong() / 16 + 1)
     return minOf(ceiling.toLong(), windowPixels * 16).toInt()

@@ -124,7 +124,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/data/reading/SourceTileViewport.kt",
-      "adaptedSha256": "9fdfa0b73801b2a13546360ad8a812b64fa4f45c972147eec1566ef3535a9340"
+      "adaptedSha256": "80509d8d4a80f51a2e2b932394d99999ea04fd70c93f35b0fd77d5882197ab8a"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
@@ -138,7 +138,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
-      "adaptedSha256": "ff3656b324cac6c80d81f4e3f91a148b320248ac430ecd5e152067a773ab91d7"
+      "adaptedSha256": "09ecd83abe854682be4f0a92e112b5baf50c5567fba8a69a6a3faecb1364522d"
     }
   ],
   "readerPreferencePorts": [
@@ -147,21 +147,21 @@
       "upstreamBlob": "c587ca227ed12d10a14df22996cc2489283abc1a",
       "originalSha256": "1bf2fad866c344167d022f54d7c62c37fb73b4e551fa10fe147b5e1531f1e600",
       "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
-      "adaptedSha256": "2deb0ada165c92b6dab21ff1956bce04ebefbfc6a8b6b9208e3cf44f15eda07a"
+      "adaptedSha256": "e332f25a9cc0e1efe3c47ad59287cb7d9bf44bcf7b4c080c159c486312b5b43b"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfb3ZlcnJpZGVzLmRhcnQ=",
       "upstreamBlob": "1f64cde45fe69a217b09ca45504aa9564292c8df",
       "originalSha256": "b30fcb0407c8f80fd1a8e46229728e2c7d279eb5a46b714e6edbbc01cb502a17",
       "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
-      "adaptedSha256": "2deb0ada165c92b6dab21ff1956bce04ebefbfc6a8b6b9208e3cf44f15eda07a"
+      "adaptedSha256": "e332f25a9cc0e1efe3c47ad59287cb7d9bf44bcf7b4c080c159c486312b5b43b"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfc2V0dGluZ3MuZGFydA==",
       "upstreamBlob": "bfe7244648d70e539c493c6e1c026f58823e2459",
       "originalSha256": "3d5bde826c66c7c2670cf762f7065730ff3ddff523d8686f575d722fa3f50579",
       "target": "app/src/main/java/com/anilili/data/reading/ReaderDisplay.kt",
-      "adaptedSha256": "bc652e657e1fda8bd53fbad31e6c6eaf2c0e33dbdea36af7f5a01bfed15665b7"
+      "adaptedSha256": "5721b52b594c8755bb1dfe4bef71ff38088fe75f27e5918236030b6398cbcf03"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9yZWFkZXJfY29tZm9ydC5kYXJ0",
@@ -175,21 +175,21 @@
       "upstreamBlob": "c2aa9cd6d8af50ae850aea637adde1ec9ace0497",
       "originalSha256": "df0b893fb959cf3b403c748b18368e11c91baf22f44004cc915033fd2c731778",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "1749d4067fbb75ed314573d4d15f046662001bfafd7c69f899a00d84191d0857"
+      "adaptedSha256": "ca09ea8045488bf89782fd6e0266a243578aa172274ca01a58e60eac30e720e0"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3ByZWZzX3Rlc3QuZGFydA==",
       "upstreamBlob": "e277f206295b62da112e4be9315bb46631fd15fc",
       "originalSha256": "b4fb139b7c0001cfda433406e29d4c19420acd96162f400a23eee0ff8e7b94b3",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "1749d4067fbb75ed314573d4d15f046662001bfafd7c69f899a00d84191d0857"
+      "adaptedSha256": "ca09ea8045488bf89782fd6e0266a243578aa172274ca01a58e60eac30e720e0"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX292ZXJyaWRlc190ZXN0LmRhcnQ=",
       "upstreamBlob": "6a49accb8d6143ad9260ff826b62fe3e3c0917a3",
       "originalSha256": "cc8424ef01957d226388a6dbb9933d49cdbb265d714f8758858b5220ddb30c37",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "1749d4067fbb75ed314573d4d15f046662001bfafd7c69f899a00d84191d0857"
+      "adaptedSha256": "ca09ea8045488bf89782fd6e0266a243578aa172274ca01a58e60eac30e720e0"
     },
     {
       "sourcePathB64": "dGVzdC9yZWFkaW5nL3JlYWRlcl9zZXR0aW5nc190ZXN0LmRhcnQ=",
@@ -302,6 +302,22 @@
       "adaptedSha256": "a23cd60a9f9c8128c3e0e815deb1cf7d82551e997a832ab47c8930e8eea695e6"
     }
   ],
+  "spreadPorts": [
+    {
+      "sourcePathB64": "dGVzdC9yZWFkaW5nL3JlYWRlcl9zZXR0aW5nc190ZXN0LmRhcnQ=",
+      "upstreamBlob": "7e433b84b183a4434dc4666d48450aa35c5c1c68",
+      "originalSha256": "53c55560d7731956aa4c1057a5917cc9eb8882edbfe3510017f3a53aece27a39",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderSpreadsTest.kt",
+      "adaptedSha256": "de6e806dd608ea0503f3ded8597930cf8135e6a0edd3c7d7201b10df7ba4ddb2"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
+      "adaptedSha256": "0a157a0698dad5f29dab52a1add00f4e3124c3cb70b4e83070dd8f94475bd569"
+    }
+  ],
   "progressPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkX3N0b3JlLmRhcnQ=",
@@ -335,6 +351,7 @@
     }
   ],
   "adaptations": [
+    "Adapt pinned landscape spread grouping and its original pairing cases to the native page views, retaining logical source indices and RTL physical side order. Enable only by explicit profile preference in landscape paged modes. Divide the existing reader bitmap allowance across both sides, keep one-next-file staging and require both sides to draw before reporting the highest actual page/fraction. Retain per-side pan/zoom/tap input, whole-spread logical turns, cross-side remote focus, source authority and saved chapter transitions. Partial failures never complete an unseen side; portrait restore uses the actual source page rather than a spread index. Continuous image reading and other remaining reader work are separate.",
     "Adapt pinned normalized tap zones, per-mode action customization/reset and original hit/mirroring/persistence fixtures to native reader preferences and house controls. Bound JSON bytes/nesting/zone geometry, retain last-zone precedence and unknown-action fallback, distinguish taps from drags/pinches/cancel/long press, and route chapter actions through existing saved transitions. Keep remote and accessible show-controls recovery available independently of touch mappings. Hidden chrome does not stop automatic reading. This does not claim true continuous image reading or the remaining full-reader features.",
     "Adapt the pinned styled-range novel pagination and all five original test cases to a compact native character-offset index and measured native text layout. Bound probes and index allocation, preserve Unicode and whitespace, cancel retired layouts, and retain exact character anchors across book/scroll modes and typography changes. Keep source text plain and use existing reader controls/settings, including an accessible remote Menu action. Impossible layouts offer settings/scrolling without truncating content. Rich source markup, continuous image reading and offline integration remain separate required work.",
     "Adapt the pinned novel reader's lazy in-reader chapter choice/current-row anchor to the existing native image and novel readers, retaining the exact source units and tested fractional/group ordering. Use house controls and the existing source transition owner. Serialize final save barriers so newer scroll ticks cannot replace them; retain failed final positions for explicit retry and distinguish retired account scopes. Keep the old reader until a successful save, with explicit retry/unsaved-return recovery after an actual storage failure. These native reliability changes do not claim the remaining pagination/rich/offline/continuous reading features.",
