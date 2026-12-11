@@ -125,6 +125,20 @@
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/data/reading/SourceTileViewport.kt",
       "adaptedSha256": "9fdfa0b73801b2a13546360ad8a812b64fa4f45c972147eec1566ef3535a9340"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
+      "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceTileRefinement.kt",
+      "adaptedSha256": "d4d66c29d6b2b06ee37a9549c2639e101faf5615244150ccce6e0796ffaadb71"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
+      "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
+      "adaptedSha256": "3d95e71e40e4feae94f6f74e8c04d7f18776adda66f23d302881d77ad2e13eec"
     }
   ],
   "progressPorts": [
@@ -133,14 +147,14 @@
       "upstreamBlob": "7dd63735cd7e16913a28f0b24ce5da364db4a719",
       "originalSha256": "594b2556e69b7ded472b8e6498246716b098c90e58694143b220ab4d76b5e794",
       "target": "app/src/main/java/com/anilili/data/reading/ReadingProgressStore.kt",
-      "adaptedSha256": "3ff518991cb66851fe0fcb0e639a35ba59aac1ec357434947970eed4426bdd42"
+      "adaptedSha256": "5998095e25c69e8801bb881b67e1d24566de63837e4c3a22e79d7a6d1830e45d"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZF9zdG9yZV90ZXN0LmRhcnQ=",
       "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
       "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
-      "adaptedSha256": "ac26e03e748588dbb494a5e02357f23b92c5beb9531ca4b42a88a11c747466e3"
+      "adaptedSha256": "90c4684388fac7a3bed9b6d36acc6b9d4cf05d1f370340876f46fed55d84e265"
     }
   ],
   "chapterNavigationPorts": [
@@ -160,6 +174,7 @@
     }
   ],
   "adaptations": [
+    "Adapt the pinned page painter and non-restarting refinement throttle to a physical-pixel native viewport with counted displayed frame ownership. Finish an in-flight tile before catching up to the newest viewport; batch cached tile publication and keep gesture geometry immediate. Expose native fit/zoom/pan and keyboard page/scroll controls through house reader chrome. Opaque image anchors retain duplicate occurrence and exact within-page progress without exporting URLs or headers; whole-chapter fractions and legacy page resumes remain compatible. Reject delayed reading saves/manual marks transactionally after guest/account/profile changes. RTL/webtoon modes, preferences, prefetch/offline/history integration continue separately.",
     "Adapt coarse-first tiled page ownership and physical-pixel viewport sampling to native bitmap leases, serialized byte-bounded detail caching and a bounded raster fallback. Preserve in-use frame references across eviction, close staging/decoder/cache owners deterministically and reject invalid dimensions/allocations. Keep the existing RAM policy and global image cache unchanged. Native reader/controller integration and the remaining scroll/prefetch cases are separate work; these primitives alone do not provide a reader.",
     "Port chapter navigation and its test cases with exact decimal ordinals and normalized visible scanlator groups. Keep the selected group and hand over only to a further chapter number; labels count chapter ordinals rather than duplicate release rows. Sort fully numbered inputs stably before navigation; unnumbered extras retain explicit source order.",
     "Adapt the pinned per-profile/source/title/chapter reading positions and manual-read behavior to the existing native transactional database, retaining private-session autosave suppression and the95% completion rule. Commit exact local position/manual flags with the existing portable summary fields; never export raw chapter locators. Use explicit media kind for novel permille and reset the count when unmarking so one-page chapters can be unread.",

@@ -74,6 +74,8 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
             return result
         } catch (cancelled: CancellationException) {
             file?.delete(); permits.release(); throw cancelled
+        } catch (_: OutOfMemoryError) {
+            file?.delete(); permits.release(); throw IOException("Source image could not be loaded")
         } catch (_: Exception) {
             file?.delete(); permits.release(); throw IOException("Source image could not be loaded")
         }

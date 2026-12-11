@@ -60,6 +60,15 @@ class SourceImageRepositoryTest {
         assertFalse(result.file.exists())
     }
 
+    @Test fun allocationFailureReturnsEveryPermitAndDeletesPartialStaging() = runBlocking<Unit> {
+        val repository = SourceImageRepository(context, true, verify = {}) { throw OutOfMemoryError("private fixture") }
+        repeat(4) {
+            try { withTimeout(5000) { repository.load(image) }; fail("Allocation failure accepted") }
+            catch (error: IOException) { assertEquals("Source image could not be loaded", error.message) }
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        }
+    }
+
     @Test fun missingStaleAndInvalidImagesLeaveNoFiles() = runBlocking<Unit> {
         val repository = repository()
         try { repository.load(SourcePageImage(image.url, image.headers)); fail("Unbound resource") }

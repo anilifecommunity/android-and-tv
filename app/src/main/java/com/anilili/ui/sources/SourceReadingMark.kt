@@ -5,6 +5,7 @@ import androidx.compose.runtime.*
 import com.anilili.data.AppGraph
 import com.anilili.data.extensions.SourceMediaUnit
 import com.anilili.data.profiles.Profiles
+import com.anilili.data.storage.AccountScope
 import com.anilili.ui.dialogs.MidnightQuietAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -17,22 +18,28 @@ internal fun SourceReadingMark(unit: SourceMediaUnit, enabled: Boolean) {
     var read by remember(unit) { mutableStateOf<Boolean?>(null) }
     var saving by remember(unit) { mutableStateOf(false) }
     var failed by remember(unit) { mutableStateOf(false) }
+    var account by remember(unit) { mutableStateOf<AccountScope?>(null) }
     val scope = rememberCoroutineScope()
     fun currentProfile() = (Profiles.activeId.value ?: "default") == unit.profileId
     LaunchedEffect(unit, changes) {
         try {
-            if (currentProfile()) { read = progress.isRead(unit.profileId, unit.media, unit.unitId); failed = false }
+            if (currentProfile()) {
+                val captured = AppGraph.mediaDatabase.accountScope(unit.profileId)
+                read = progress.isRead(unit.profileId, unit.media, unit.unitId, captured)
+                account = captured; failed = false
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failed = true }
     }
     MidnightQuietAction(if (read == true) "Mark unread" else "Mark read", enabled = enabled && !saving && read != null,
         onClick = {
-            if (currentProfile()) {
+            val captured = account
+            if (currentProfile() && captured != null) {
                 val nextRead = read != true
                 saving = true; failed = false
                 scope.launch {
                     try {
-                        progress.setRead(unit.profileId, unit.media, unit.unitId, nextRead)
+                        progress.setRead(unit.profileId, unit.media, unit.unitId, nextRead, captured)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { failed = true }
                     finally { saving = false }

@@ -1,0 +1,90 @@
+package com.anilili.ui.sources
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.anilili.data.AppGraph
+import com.anilili.data.device.hasConservativeMemoryBudget
+import com.anilili.data.extensions.SourceMediaUnit
+import com.anilili.data.reading.*
+import com.anilili.ui.dialogs.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, message: String?,
+    onPosition: (SourceMediaUnit, Int, Double) -> Unit, flush: suspend () -> Unit,
+    onRead: (SourceMediaUnit, Boolean) -> Unit, onClose: () -> Unit) {
+    var page by remember(reader) { mutableIntStateOf(reader.page) }
+    var fraction by remember(reader) { mutableDoubleStateOf(reader.fraction) }
+    var retry by remember(reader) { mutableIntStateOf(0) }
+    var view by remember(reader) { mutableStateOf<SourcePageView?>(null) }
+    var error by remember(reader) { mutableStateOf(false) }
+    var turning by remember(reader) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val currentPosition by rememberUpdatedState(onPosition)
+    fun turn(step: Int) {
+        if (turning || page + step !in reader.pages.indices) return
+        turning = true
+        view?.pause()
+        scope.launch {
+            try {
+                flush()
+                page += step; fraction = 0.0; error = false
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = true; retry++ }
+            finally { turning = false }
+        }
+    }
+    MidnightPage(onDismiss = onClose) {
+        Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
+        if (reader.preview) MidnightInlineNotice("Preview: reading progress is not saved.")
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        message?.let { MidnightInlineNotice(it) }
+        if (!busy && reader.pages.isEmpty()) {
+            Text("This chapter has no readable pages.")
+            MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
+            Spacer(Modifier.weight(1f))
+        } else if (reader.pages.isNotEmpty()) {
+            key(reader, page, retry) {
+                val selected = reader.pages[page]
+                val selectedPage = page
+                AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->
+                    SourcePageView(context, open = { width, height ->
+                        val budget = sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
+                            hasConservativeMemoryBudget(context), width, height)
+                        SourceTiledPage.open(AppGraph.sourceImages.load(selected), budget)
+                    }, verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(selected.authority)) }, initialFraction = fraction,
+                        position = { next -> fraction = next; currentPosition(reader.unit, selectedPage, next) },
+                        turn = ::turn, failed = { error = true }).also { view = it }
+                }, onRelease = { released -> if (view === released) view = null; released.dispose() })
+            }
+            if (error) {
+                MidnightInlineNotice("The page or saved position is unavailable. Check storage and connection, then retry.")
+                MidnightQuietAction("Retry page", { error = false; retry++ })
+            }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MidnightQuietAction("Previous page", { turn(-1) }, enabled = !turning && page > 0)
+                Text("${page + 1} / ${reader.pages.size}")
+                MidnightQuietAction("Next page", { turn(1) }, enabled = !turning && page < reader.pages.lastIndex)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MidnightQuietAction("Fit width", { view?.fit(true) })
+                MidnightQuietAction("Fit page", { view?.fit(false) })
+                MidnightQuietAction("Zoom out", { view?.zoom(1 / 1.5) })
+                MidnightQuietAction("Zoom in", { view?.zoom(1.5) })
+            }
+        } else Spacer(Modifier.weight(1f))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MidnightQuietAction("Previous chapter", { reader.previous?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.previous?.unavailable == null && reader.previous != null)
+            MidnightQuietAction("Next chapter", { reader.next?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.next?.unavailable == null && reader.next != null)
+            MidnightQuietAction("Chapters", onClose)
+        }
+    }
+}

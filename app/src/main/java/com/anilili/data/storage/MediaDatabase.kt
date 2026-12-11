@@ -16,6 +16,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 
+internal class AccountScope internal constructor(internal val profileId: String, internal val binding: CloudBinding?) {
+    override fun equals(other: Any?) = other is AccountScope && profileId == other.profileId && binding == other.binding
+    override fun hashCode() = 31 * profileId.hashCode() + (binding?.hashCode() ?: 0)
+    override fun toString() = "AccountScope"
+}
+
 internal data class CloudBinding(val accountId: String, val remoteProfileId: String) {
     init { validateLocalId(accountId); validateLocalId(remoteProfileId) }
     val scope: String get() = "account:$accountId:$remoteProfileId"
@@ -108,6 +114,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         }
     }
 
+    suspend fun accountScope(profileId: String): AccountScope = transaction(profileId) { accountScope() }
+
     /** Device-local source authority/cache never enters a profile's cloud outbox. */
     internal suspend fun <T> registryTransaction(write: Boolean = false, block: SQLiteDatabase.() -> T): T =
         atomic(registryWrite = write) { db -> db.block() to write }
@@ -156,6 +164,11 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         init {
             if (expectedBinding != null) check(binding == expectedBinding) { "Cloud profile is no longer active" }
             if (origin == MutationOrigin.REMOTE) require(expectedBinding != null)
+        }
+
+        fun accountScope() = AccountScope(profile, binding)
+        fun requireAccountScope(expected: AccountScope) {
+            check(accountScope() == expected) { "Reading account is no longer active" }
         }
 
         fun entities(collection: LocalCollection, kind: MediaKind? = null, limit: Int = 250, offset: Int = 0): List<LocalEntity> {
