@@ -32,6 +32,7 @@ class ReaderPreferencesTest {
         assertEquals("inter", prefs.text("fontFamily")); assertEquals("dark", prefs.text("theme"))
         assertEquals("contain", prefs.text("fitMode")); assertEquals("black", prefs.text("mangaBackground")); assertEquals("none", prefs.text("colorFilter"))
         assertTrue(prefs.flag("keepScreenOn")); assertTrue(prefs.flag("fullscreen")); assertFalse(prefs.flag("textAlignJustify"))
+        assertFalse(prefs.flag("volumeKeys")); assertFalse(prefs.flag("invertVolumeKeys"))
         assertEquals(-1.0, prefs.number("brightness"), 0.0); assertEquals("system", prefs.text("orientation"))
         assertEquals("system", ReaderPreferences(buildJsonObject { put("background", "dark") }).text("mangaBackground"))
         assertEquals("white", ReaderPreferences(buildJsonObject { put("background", "dark"); put("mangaBackground", "white") }).text("mangaBackground"))
@@ -53,6 +54,15 @@ class ReaderPreferencesTest {
         store.set("profile1", "fitMode", null, ref())
         assertNull(store.load("profile1", ref()).fitOverride)
         assertEquals("width", store.load("profile1", ref()).effective.text("fitMode"))
+    }
+
+    @Test fun volumeKeysStayOptInAndProfileLocalAfterReopening() = runBlocking<Unit> {
+        store.set("profile1", "volumeKeys", JsonPrimitive(true))
+        store.set("profile1", "invertVolumeKeys", JsonPrimitive(true))
+        database.close(); database = MediaDatabase(context, "reader-prefs.db"); store = ReaderPreferencesStore(database)
+        val enabled = store.load("profile1").effective
+        assertTrue(enabled.flag("volumeKeys")); assertTrue(enabled.flag("invertVolumeKeys"))
+        assertFalse(store.load("profile2").effective.flag("volumeKeys"))
     }
 
     @Test fun atomicEditsKeepOtherFieldsAndRejectInvalidOrSecretKeys() = runBlocking<Unit> {

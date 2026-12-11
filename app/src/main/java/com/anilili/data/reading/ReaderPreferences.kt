@@ -40,6 +40,7 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "mangaBackground" to choice("black", "black", "white", "gray", "system"),
     "colorFilter" to choice("none", "none", "grayscale", "invert", "sepia"),
     "keepScreenOn" to flag(true), "fullscreen" to flag(true), "brightness" to number(-1.0, -1.0..1.0),
+    "volumeKeys" to flag(false), "invertVolumeKeys" to flag(false),
     "orientation" to choice("system", "system", "portrait", "landscape"),
 )
 

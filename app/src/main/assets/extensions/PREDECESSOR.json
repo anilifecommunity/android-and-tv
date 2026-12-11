@@ -147,14 +147,14 @@
       "upstreamBlob": "c587ca227ed12d10a14df22996cc2489283abc1a",
       "originalSha256": "1bf2fad866c344167d022f54d7c62c37fb73b4e551fa10fe147b5e1531f1e600",
       "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
-      "adaptedSha256": "bd1866bf97f7b386e7047ef2a869dc335aafed7952bfd7e9e827c0699aecceba"
+      "adaptedSha256": "c75ebc399a60ca172d9ea228fb53f345f4be27b00e5cf00d9fac76c0c3413bcc"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfb3ZlcnJpZGVzLmRhcnQ=",
       "upstreamBlob": "1f64cde45fe69a217b09ca45504aa9564292c8df",
       "originalSha256": "b30fcb0407c8f80fd1a8e46229728e2c7d279eb5a46b714e6edbbc01cb502a17",
       "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
-      "adaptedSha256": "bd1866bf97f7b386e7047ef2a869dc335aafed7952bfd7e9e827c0699aecceba"
+      "adaptedSha256": "c75ebc399a60ca172d9ea228fb53f345f4be27b00e5cf00d9fac76c0c3413bcc"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfc2V0dGluZ3MuZGFydA==",
@@ -175,21 +175,21 @@
       "upstreamBlob": "c2aa9cd6d8af50ae850aea637adde1ec9ace0497",
       "originalSha256": "df0b893fb959cf3b403c748b18368e11c91baf22f44004cc915033fd2c731778",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "181f4e04953e5d1f4b966efd5cdaec5f915dcf9c617863f849c8147fdf81c934"
+      "adaptedSha256": "8a9fefbabed1ae492759b3e783483174072889b3d5e5efa7d5f4e619bc4d4a07"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3ByZWZzX3Rlc3QuZGFydA==",
       "upstreamBlob": "e277f206295b62da112e4be9315bb46631fd15fc",
       "originalSha256": "b4fb139b7c0001cfda433406e29d4c19420acd96162f400a23eee0ff8e7b94b3",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "181f4e04953e5d1f4b966efd5cdaec5f915dcf9c617863f849c8147fdf81c934"
+      "adaptedSha256": "8a9fefbabed1ae492759b3e783483174072889b3d5e5efa7d5f4e619bc4d4a07"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX292ZXJyaWRlc190ZXN0LmRhcnQ=",
       "upstreamBlob": "6a49accb8d6143ad9260ff826b62fe3e3c0917a3",
       "originalSha256": "cc8424ef01957d226388a6dbb9933d49cdbb265d714f8758858b5220ddb30c37",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
-      "adaptedSha256": "181f4e04953e5d1f4b966efd5cdaec5f915dcf9c617863f849c8147fdf81c934"
+      "adaptedSha256": "8a9fefbabed1ae492759b3e783483174072889b3d5e5efa7d5f4e619bc4d4a07"
     },
     {
       "sourcePathB64": "dGVzdC9yZWFkaW5nL3JlYWRlcl9zZXR0aW5nc190ZXN0LmRhcnQ=",
@@ -197,6 +197,22 @@
       "originalSha256": "53c55560d7731956aa4c1057a5917cc9eb8882edbfe3510017f3a53aece27a39",
       "target": "app/src/test/java/com/anilili/data/reading/ReaderDisplayTest.kt",
       "adaptedSha256": "3c7db71fd2f9135ad7edacd9288203a1c4ed7303c8b2fe0e64d49a3c4f5b2323"
+    }
+  ],
+  "volumeKeyPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy92b2x1bWVfa2V5cy5kYXJ0",
+      "upstreamBlob": "015fd7b82b5530f6783e0d081b2c63d532fa77b7",
+      "originalSha256": "86431535052331f1c858475c43d8f0dba6bf5c0147f6981bfdb198370260ce79",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderVolumeKeys.kt",
+      "adaptedSha256": "0192a6a7e0419f4338c17b3265943b4c090b3b081cbfe9dc621d8e99de4839ae"
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFpbkFjdGl2aXR5Lmt0",
+      "upstreamBlob": "f795c6776c04583caa88faa4dbd2b5a3b67ad606",
+      "originalSha256": "59f2113d8a9c85eba0bd41670123ab1137f6ac464cb39fa236a0d917a908eef4",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderVolumeKeys.kt",
+      "adaptedSha256": "0192a6a7e0419f4338c17b3265943b4c090b3b081cbfe9dc621d8e99de4839ae"
     }
   ],
   "progressPorts": [
@@ -232,6 +248,7 @@
     }
   ],
   "adaptations": [
+    "Adapt opt-in reader volume-key dispatch from the pinned native dispatchKeyEvent/onPause and Dart lifecycle bridge to the actual native reader window, including dialog windows. Preserve press/repeat/release behavior, inversion and immediate pause/disposal release without intercepting mute or unrelated keys. Restore the actual previous callback and never overwrite a newer wrapper. Image page turns use their existing flush owner; novel reading scrolls the existing text viewport. TV retains remote controls and never captures volume keys. No Flutter channel, app-wide singleton or default-enabled interception is introduced.",
     "Extend the independent profile/title override behavior to LTR, RTL and vertically paged reading, retaining source page identities and fit overrides. Native swipe and remote-key handling advances only from the relevant pan boundary and excludes pinch gestures. Continuous webtoon scrolling and automatic tall-page detection remain separate required work; vertically paged reading is not presented as continuous mode.",
     "Port the display/comfort subset of reader defaults, numeric coercion, background migration, independent title fit overrides, native fit geometry and standard colour matrices into existing profile-local storage and house controls. Restore the actual prior window brightness, awake flag, system bars and phone orientation on stop/disposal; TV does not lock orientation. Keep text anchors intact through word-spacing spans, style reflow and bounded large-font text subdivision. Retain current bitmap ownership and display loading truthfully. Remaining modes, auto-webtoon, double-page, custom tint, tap/volume/auto-scroll, pagination, translation and backup/cloud integration continue with their original cases; these subset ports do not claim the full preference/reader implementation.",
     "Adapt the pinned page painter and non-restarting refinement throttle to a physical-pixel native viewport with counted displayed frame ownership. Finish an in-flight tile before catching up to the newest viewport; batch cached tile publication and keep gesture geometry immediate. Expose native fit/zoom/pan and keyboard page/scroll controls through house reader chrome. Opaque image anchors retain duplicate occurrence and exact within-page progress without exporting URLs or headers; whole-chapter fractions and legacy page resumes remain compatible. Reject delayed reading saves/manual marks transactionally after guest/account/profile changes. RTL/webtoon modes, preferences, prefetch/offline/history integration continue separately.",

@@ -56,6 +56,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
     }
     MidnightPage(onDismiss = onClose) {
         if (preferences != null) ReaderComfort(preferences)
+        if (preferences != null && !busy && reader.pages.isNotEmpty()) ReaderVolumeKeys(preferences, ::turn)
         Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
         if (reader.preview) MidnightInlineNotice("Preview: reading progress is not saved.")

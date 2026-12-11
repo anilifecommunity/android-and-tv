@@ -127,6 +127,10 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
     val currentPosition by rememberUpdatedState(onPosition)
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    ReaderVolumeKeys(preferences) { direction ->
+        userMoved = true
+        scope.launch { list.scrollBy(direction * (list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset) * 0.85f) }
+    }
     LaunchedEffect(list) {
         list.interactionSource.interactions.collect { if (it is DragInteraction.Start) userMoved = true }
     }
