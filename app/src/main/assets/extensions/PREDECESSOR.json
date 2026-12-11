@@ -354,7 +354,7 @@
       "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
       "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
-      "adaptedSha256": "90c4684388fac7a3bed9b6d36acc6b9d4cf05d1f370340876f46fed55d84e265"
+      "adaptedSha256": "81fa54ee7484ae6591977d3b03cafce28368c6a9be11007c6018bb74a2206d2e"
     }
   ],
   "chapterNavigationPorts": [
