@@ -43,8 +43,8 @@ internal class ReadingDownloadQueue(
 
     init {
         scope.launch {
-            merge(invalidations.drop(1).map { Unit }, paused.drop(1).map { Unit }).collect {
-                operations.withLock {
+            merge(invalidations.drop(1).map { true }, paused.drop(1)).collect { retire ->
+                if (retire) operations.withLock {
                     recovery = true
                     synchronized(activeLock) { running?.job?.cancel(); _active.value = null }
                 }

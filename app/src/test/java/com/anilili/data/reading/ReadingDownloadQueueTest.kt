@@ -110,6 +110,27 @@ class ReadingDownloadQueueTest {
         assertNotNull(ReadingProgressStore(database).get(owner.profileId, chapter.media, chapter.unitId))
     }
 
+    @Test fun pausingRetiresTheChapterAndResumingDoesNotRetireItsReplacement() = runBlocking<Unit> {
+        val attempts = AtomicInteger(); val started = CompletableDeferred<Unit>(); val retired = CompletableDeferred<Unit>()
+        val queue = queue { _, record, _, _ ->
+            if (attempts.incrementAndGet() == 1) {
+                started.complete(Unit)
+                try { awaitCancellation() } finally { retired.complete(Unit) }
+            }
+            done(record)
+        }
+        queued(queue, units(1))
+        withTimeout(5000) { paused.subscriptionCount.first { it > 0 } }
+        paused.value = false
+        withTimeout(5000) { started.await() }
+        paused.value = true
+        withTimeout(5000) { retired.await() }
+        waitCount(ReadingDownloadStatus.FAILED, 1)
+        paused.value = false
+        waitCount(ReadingDownloadStatus.DONE, 1)
+        assertEquals(2, attempts.get())
+    }
+
     @Test fun completeQueuedBatchSurvivesRestartAndPermanentFailureNeedsRetry() = runBlocking<Unit> {
         val first = queue(); queued(first, units(2)); first.shutdown()
         val attempts = AtomicInteger()
