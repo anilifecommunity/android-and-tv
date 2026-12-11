@@ -229,16 +229,16 @@ internal object DownloadLocationFiles {
             resolver.openOutputStream(target)?.use { output ->
                 source.inputStream().use { input -> input.copyTo(output) }
             } ?: error("The download folder could not be opened for writing")
+            check(resolver.update(
+                target,
+                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                null,
+                null,
+            ) > 0) { "The download folder could not publish the completed file." }
         }.onFailure {
-            resolver.delete(target, null, null)
+            runCatching { resolver.delete(target, null, null) }
             throw it
         }
-        resolver.update(
-            target,
-            ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
-            null,
-            null,
-        )
         return PublishedFile(target, displayName(context, target, MEDIA_PROJECTION) ?: fileName)
     }
 
