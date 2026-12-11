@@ -1,0 +1,135 @@
+package com.anilili.data.reading
+
+import android.app.Application
+import com.anilili.data.extensions.SourceMediaUnit
+import com.anilili.data.model.*
+import com.anilili.data.storage.*
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class ReadingDownloadQueueTest {
+    private val context: Application get() = RuntimeEnvironment.getApplication()
+    private lateinit var database: MediaDatabase
+    private lateinit var store: ReadingDownloadStore
+    private lateinit var jobs: ReadingDownloadJobs
+    private val queues = mutableListOf<ReadingDownloadQueue>()
+    private val paused = MutableStateFlow(true)
+    private val invalidations = MutableStateFlow(0)
+    private val owner = AccountScope("profile", null)
+    private var current = owner
+    private val sourceOwner = "a".repeat(64)
+    private fun units(count: Int): List<SourceMediaUnit> {
+        val source = MediaSourceRef("quickjs", "repository", "source", "title", IdentityProvenance("fixture"))
+        val ref = MediaRef(MediaKind.MANGA, source.mediaKey(MediaKind.MANGA), emptyList(), sourceRef = source)
+        return List(count) { index -> SourceMediaUnit(owner.profileId, "d".repeat(64), ref, "unit-$index", "https://source.example/chapter/$index",
+            "Chapter $index", "$index.5", null, "Group", null, null, null, null, null) }
+    }
+    private suspend fun verify(account: AccountScope) {
+        check(account == current)
+        database.transaction(account.profileId) { requireAccountScope(account) }
+    }
+    private fun queue(discard: suspend (AccountScope, ReadingDownload) -> Unit = { _, _ -> },
+        execute: suspend (AccountScope, ReadingDownload, ReadingDownloadJob, suspend (ReadingDownload) -> Unit) -> ReadingDownload = { _, _, _, _ -> awaitCancellation() }) =
+        ReadingDownloadQueue(store, jobs, { current }, ::verify, paused, invalidations, execute, discard).also(queues::add)
+    private suspend fun queued(queue: ReadingDownloadQueue, chapters: List<SourceMediaUnit>) =
+        queue.enqueue(owner, sourceOwner, "download", "Series", chapters, false)
+    private fun done(record: ReadingDownload) = record.copy(status = ReadingDownloadStatus.DONE, pageCount = 1, pagesDone = 1, bytes = 1, artifactSha256 = "e".repeat(64))
+    private suspend fun waitCount(status: ReadingDownloadStatus, count: Long, account: AccountScope = owner) {
+        withTimeout(5000) { database.changes.first { store.count(account, status = status) == count } }
+    }
+    @Before fun start() {
+        context.deleteDatabase("reading-queue.db"); File(context.filesDir, "reading-download-jobs").deleteRecursively()
+        database = MediaDatabase(context, "reading-queue.db"); store = ReadingDownloadStore(database)
+        jobs = ReadingDownloadJobs(context, ::verify)
+    }
+    @After fun stop() = runBlocking {
+        queues.forEach { it.shutdown() }; database.close()
+        File(context.filesDir, "reading-download-jobs").deleteRecursively()
+        Unit
+    }
+
+    @Test fun largeBatchWritesOnceKeepsOrderAndDeduplicatesBeforeStarting() = runBlocking<Unit> {
+        val queue = queue(); val chapters = units(500)
+        val before = database.changes.value
+        assertEquals(500, queued(queue, chapters))
+        assertEquals(before + 1, database.changes.value)
+        assertEquals(0, queued(queue, chapters)); assertEquals(before + 1, database.changes.value)
+        assertEquals(500L, store.count(owner, status = ReadingDownloadStatus.QUEUED))
+        assertEquals("Chapter 0", store.nextQueued(owner)?.title)
+        val values = store.page(owner, limit = 1000)
+        assertEquals(500, values.map { it.createdAt }.distinct().size)
+        assertEquals(listOf("Chapter 0", "Chapter 1", "Chapter 2"), values.sortedBy { it.createdAt }.take(3).map { it.title })
+        queue.cancelAll(owner)
+        assertEquals(0L, store.count(owner)); assertTrue(File(context.filesDir, "reading-download-jobs").listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun chapterExecutionIsSerialAndCompletedItemsAreNotQueuedAgain() = runBlocking<Unit> {
+        val active = AtomicInteger(); val maximum = AtomicInteger(); val started = Channel<String>(Channel.UNLIMITED)
+        val queue = queue { _, record, job, progress ->
+            val count = active.incrementAndGet(); maximum.updateAndGet { maxOf(it, count) }
+            try {
+                started.send(record.title); assertEquals(record.unitId, job.unit(owner, record).unitId)
+                progress(record.copy(pageCount = 1, pagesDone = 1, bytes = 1)); done(record)
+            } finally { active.decrementAndGet() }
+        }
+        queued(queue, units(3)); paused.value = false
+        waitCount(ReadingDownloadStatus.DONE, 3)
+        assertEquals(listOf("Chapter 0", "Chapter 1", "Chapter 2"), List(3) { started.receive() })
+        assertEquals(1, maximum.get()); assertEquals(0, queued(queue, units(3)))
+        queue.cancelAll(owner); assertEquals(3L, store.count(owner, status = ReadingDownloadStatus.DONE))
+    }
+
+    @Test fun cancellationJoinsTheWorkerBeforeCleanupAndRetainsReadingProgress() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); val released = AtomicBoolean()
+        val queue = queue(discard = { _, _ -> assertTrue(released.get()) }) { _, _, _, _ ->
+            entered.complete(Unit)
+            try { awaitCancellation() } finally { released.set(true) }
+        }
+        val chapter = units(1).single()
+        ReadingProgressStore(database).save(owner.profileId, chapter.media, chapter.unitId, 2, 8, privateSession = false, account = owner)
+        queued(queue, listOf(chapter)); paused.value = false
+        withTimeout(5000) { entered.await() }
+        queue.cancel(owner, readingDownloadId(sourceOwner, chapter))
+        assertEquals(0L, store.count(owner))
+        assertNotNull(ReadingProgressStore(database).get(owner.profileId, chapter.media, chapter.unitId))
+    }
+
+    @Test fun completeQueuedBatchSurvivesRestartAndPermanentFailureNeedsRetry() = runBlocking<Unit> {
+        val first = queue(); queued(first, units(2)); first.shutdown()
+        val attempts = AtomicInteger()
+        val second = queue { _, record, _, _ ->
+            if (record.title == "Chapter 0" && attempts.incrementAndGet() == 1) throw ReadingDownloadException(ReadingDownloadFailure.STORAGE)
+            done(record)
+        }
+        paused.value = false
+        waitCount(ReadingDownloadStatus.FAILED, 1); waitCount(ReadingDownloadStatus.DONE, 1)
+        val failed = store.page(owner, status = ReadingDownloadStatus.FAILED).single()
+        assertEquals(ReadingDownloadFailure.STORAGE, failed.failure)
+        assertEquals(1, attempts.get())
+        second.retry(owner, failed.id); waitCount(ReadingDownloadStatus.DONE, 2)
+        assertEquals(2, attempts.get())
+    }
+
+    @Test fun profileChangeRetiresOldWorkWithoutStartingItInTheNewProfile() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); val retired = CompletableDeferred<Unit>()
+        val queue = queue { _, _, _, _ -> entered.complete(Unit); try { awaitCancellation() } finally { retired.complete(Unit) } }
+        queued(queue, units(1)); paused.value = false
+        withTimeout(5000) { entered.await() }
+        current = AccountScope("another-profile", null); invalidations.value++
+        withTimeout(5000) { retired.await(); queue.active.first { it == null } }
+        assertEquals(0L, store.count(current))
+        assertEquals(1L, store.count(owner))
+    }
+}

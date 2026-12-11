@@ -209,6 +209,18 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
             return result
         } catch (failure: Throwable) { session?.close(); throw failure }
     }
+
+    /** Call only after retiring chapter sessions; never traverse a source-supplied path or subdirectory. */
+    suspend fun remove(account: AccountScope, record: ReadingDownload) = guarded(account) { writes.withLock {
+        val directory = directory(account, record)
+        val entries = requireNotNull(directory.listFiles())
+        check(entries.size <= 4016)
+        val names = Regex("([0-9]{5}\\.image(\\.json)?|chapter\\.cbz|manifest\\.json)(\\.part)?")
+        check(entries.all { names.matches(it.name) && child(directory, it.name).isFile })
+        verify(account)
+        entries.forEach { check(it.delete()) }
+        check(directory.delete())
+    } }
 }
 
 internal class ReadingArchiveSession internal constructor(private val zip: ZipFile, private val file: File, private val modified: Long,

@@ -30,6 +30,19 @@ internal class ReadingDownloadStore(private val database: MediaDatabase) {
         return database.transaction(account.profileId) { requireAccountScope(account); entity(LocalCollection.READING_DOWNLOAD, id)?.download() }
     }
 
+    suspend fun getMany(account: AccountScope, ids: List<String>): Map<String, ReadingDownload> {
+        require(ids.size <= 20_000 && ids.all(READING_DOWNLOAD_HASH::matches))
+        return database.transaction(account.profileId) {
+            requireAccountScope(account)
+            ids.mapNotNull { entity(LocalCollection.READING_DOWNLOAD, it)?.download() }.associateBy { it.id }
+        }
+    }
+
+    suspend fun nextQueued(account: AccountScope): ReadingDownload? = database.transaction(account.profileId) {
+        requireAccountScope(account)
+        readingDownloads(1, status = ReadingDownloadStatus.QUEUED, oldestFirst = true).firstOrNull()?.download()
+    }
+
     suspend fun page(account: AccountScope, offset: Int = 0, limit: Int = 100, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false): List<ReadingDownload> =
         database.transaction(account.profileId) { requireAccountScope(account); readingDownloads(limit, offset, status, hideAdult).map { it.download() } }
 
@@ -45,6 +58,11 @@ internal class ReadingDownloadStore(private val database: MediaDatabase) {
     suspend fun remove(account: AccountScope, id: String) {
         require(READING_DOWNLOAD_HASH.matches(id))
         database.transaction(account.profileId) { requireAccountScope(account); remove(LocalCollection.READING_DOWNLOAD, id) }
+    }
+
+    suspend fun removeMany(account: AccountScope, ids: List<String>) {
+        require(ids.size <= 1000 && ids.all(READING_DOWNLOAD_HASH::matches))
+        database.transaction(account.profileId) { requireAccountScope(account); ids.forEach { remove(LocalCollection.READING_DOWNLOAD, it) } }
     }
 
     /** Run before starting workers; bounded batches allow foreground work between startup recovery transactions. */

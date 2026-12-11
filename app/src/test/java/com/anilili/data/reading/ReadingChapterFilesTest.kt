@@ -189,4 +189,20 @@ class ReadingChapterFilesTest {
         invalid { ReadingChapterManifest(record.id, MediaKind.NOVEL, listOf(page), 1, "e".repeat(64)) }
         invalid { ReadingChapterManifest(record.id, MediaKind.MANGA, listOf(page, page.copy(name = "00001.image")), 2, "e".repeat(64)) }
     }
+
+    @Test fun chapterRemovalIsConfinedAndRejectsUnexpectedEntriesBeforeDeletingAnything() = runBlocking<Unit> {
+        val page = save(0)
+        val directory = owned("00000.image").parentFile!!
+        val foreign = File(directory, "foreign.keep").apply { writeText("keep") }
+        unavailable { files.remove(account, record) }
+        assertArrayEquals(png, owned("00000.image").readBytes()); assertEquals("keep", foreign.readText())
+        assertTrue(foreign.delete())
+        val done = files.publish(account, record, listOf(page))
+        val unrelated = File.createTempFile("reading-unrelated-", ".txt", context.filesDir).apply { writeText("keep") }
+        try {
+            files.open(account, done).use { it.page(0).close() }
+            files.remove(account, done)
+            assertFalse(directory.exists()); assertEquals("keep", unrelated.readText())
+        } finally { unrelated.delete() }
+    }
 }
