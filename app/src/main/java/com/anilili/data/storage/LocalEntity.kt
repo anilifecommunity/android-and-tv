@@ -75,11 +75,14 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
         if (collection in setOf(LocalCollection.LIST, LocalCollection.GROUP)) require("name" in value)
         if (collection == LocalCollection.PORTABLE_SETTING) validatePortableSetting(key, value.getValue("value"))
         if (collection == LocalCollection.LOCAL_SETTING) {
-            require(key in LOCAL_SETTING_KEYS)
+            require(key in LOCAL_SETTING_KEYS || READER_FIT_SETTING.matches(key))
             if (key == "hiddenLibraryListIds") {
                 val ids = value.getValue("value").jsonArray
                 ids.forEach { require(it.jsonPrimitive.isString); validateLocalId(it.jsonPrimitive.content) }
-            } else require(value.getValue("value").jsonPrimitive.isString)
+            } else {
+                require(value.getValue("value").jsonPrimitive.isString)
+                if (READER_FIT_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.content in setOf("contain", "width", "height", "original", "smart"))
+            }
         }
     }
 
@@ -110,7 +113,8 @@ internal const val MAX_OPERATION_BYTES = 10240
 private const val MAX_JSON_INTEGER = 9_007_199_254_740_991L
 private val LOCAL_ID = Regex("[A-Za-z0-9._-]{1,128}")
 internal fun validateLocalId(id: String) { require(LOCAL_ID.matches(id)) }
-private val LOCAL_SETTING_KEYS = setOf("libraryViewNames", "hiddenLibraryListIds", "selectedMediaMode", "selectedStreamingFilter", "selectedReadingFilter")
+private val LOCAL_SETTING_KEYS = setOf("libraryViewNames", "hiddenLibraryListIds", "selectedMediaMode", "selectedStreamingFilter", "selectedReadingFilter", "readerPreferences")
+private val READER_FIT_SETTING = Regex("readerFit-[0-9a-f]{64}")
 private val BOOLEAN_SETTINGS = setOf("autoPlayNext", "autoSkipIntro", "skipFiller", "showSkipButton", "subtitlesOnDub", "showSubtitlesByDefault", "hideAdultContent", "displayRelatedManga", "blurSpoilers")
 
 internal fun validatePortableSetting(key: String, value: JsonElement) {
