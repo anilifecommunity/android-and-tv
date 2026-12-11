@@ -1432,8 +1432,8 @@ fun SettingsScreen(
         SettingsPicker.DEFAULT_QUALITY -> MidnightChoicePicker(
             kicker = "Player",
             title = "Default quality",
-            explanation = "Picked automatically when an episode starts. Data Saver caps playback " +
-                "at 360p when possible and otherwise uses the closest available low resolution.",
+            explanation = "Resolution choices select that quality when each episode or movie starts, using the closest available quality when needed. " +
+                "Auto and Highest adapt to the connection. Data Saver adapts up to 360p when possible.",
             options = DefaultQuality.entries,
             selected = defaultQuality,
             label = { it.label },

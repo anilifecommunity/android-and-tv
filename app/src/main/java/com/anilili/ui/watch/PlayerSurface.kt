@@ -119,6 +119,7 @@ import com.anilili.data.settings.CaptionEdgeStyle
 import com.anilili.data.settings.CaptionPosition
 import com.anilili.data.settings.CaptionStyle
 import com.anilili.data.settings.DefaultQuality
+import com.anilili.data.settings.bestVideoHeightAtMost
 import com.anilili.data.settings.PlayerContentScale
 import com.anilili.data.settings.PreferredAudioLanguage
 import com.anilili.data.settings.PreferredSubtitleLanguage
@@ -430,6 +431,9 @@ fun PlayerSurface(
     val currentOnProgress by rememberUpdatedState(onProgress)
     val currentOnFinalProgress by rememberUpdatedState(onFinalProgress)
     val perStream = remember(stream.url) { PlayerStreamState(stream, startPositionMs) }
+    var pinnedVideoHeight by remember(controller, stream.url) { mutableStateOf<Int?>(null) }
+    var pendingVideoSelection by perStream.pendingVideoSelection
+    var defaultQualityApplied by perStream.defaultQualityApplied
     var activeStream by perStream.activeStream
     var nextStartPositionMs by perStream.nextStartPositionMs
     var playbackIsPlaying by perSurface.playbackIsPlaying
@@ -664,6 +668,9 @@ fun PlayerSurface(
                     )
                     if (retryAtLowerVideoResolution && !decoderRetryDone) {
                         decoderRetryDone = true
+                        pendingVideoSelection = null
+                        pinnedVideoHeight = null
+                        defaultQualityApplied = true
                         val resumeAt = activeController.currentPosition.coerceAtLeast(0L)
                         activeController.trackSelectionParameters = activeController.trackSelectionParameters
                             .buildUpon()
@@ -1460,10 +1467,10 @@ fun PlayerSurface(
     }
     }
     val captionStyle by SettingsStore.captionStyle.collectAsState()
-    var pinnedVideoHeight by remember(controller, stream.url) { mutableStateOf<Int?>(null) }
-    fun changeVideoHeight(activeController: MediaController, height: Int?): Boolean {
+    fun changeVideoHeight(activeController: MediaController, height: Int?, preference: DefaultQuality? = null): Boolean {
         val applied = when {
             height == null -> {
+                pendingVideoSelection = null
                 clearVideoSelection(activeController)
                 if (activeStream.url != stream.url) {
                     nextStartPositionMs = activeController.currentPosition.coerceAtLeast(0)
@@ -1472,7 +1479,11 @@ fun PlayerSurface(
                 DiagnosticsLog.event("PlayerSurface quality selection mode=auto")
                 true
             }
-            activeController.hasVideoHeight(height) -> applyVideoHeight(activeController, height)
+            activeController.hasVideoHeight(height) -> {
+                pendingVideoSelection = null
+                if (preference?.selectsFixedRendition != false) applyVideoHeight(activeController, height)
+                else applyVideoHeightCeiling(activeController, height)
+            }
             else -> {
                 val source = nativeQualityStreams.firstOrNull { it.declaredVideoHeight() == height }
                 if (source == null) {
@@ -1481,6 +1492,7 @@ fun PlayerSurface(
                 } else {
                     clearVideoSelection(activeController)
                     nextStartPositionMs = activeController.currentPosition.coerceAtLeast(0)
+                    pendingVideoSelection = PendingVideoSelection(source.url, height, preference)
                     activeStream = source
                     DiagnosticsLog.event(
                         "PlayerSurface quality selection mode=manual height=$height " +
@@ -1490,16 +1502,20 @@ fun PlayerSurface(
                 }
             }
         }
-        if (applied) pinnedVideoHeight = height
+        if (applied) {
+            pinnedVideoHeight = height.takeUnless { preference?.selectsFixedRendition == false }
+            defaultQualityApplied = true
+        }
         return applied
     }
     val defaultQuality by SettingsStore.defaultQuality.collectAsState()
-    var defaultQualityApplied by perStream.defaultQualityApplied
     CompiledSeparately {
-    LaunchedEffect(controller, tracksRevision, defaultQuality) {
+    LaunchedEffect(controller, stream.url, tracksRevision, defaultQuality) {
+        SettingsStore.awaitLoaded()
+        val preference = SettingsStore.defaultQuality.value
         val activeController = controller ?: return@LaunchedEffect
         if (defaultQualityApplied || pinnedVideoHeight != null) return@LaunchedEffect
-        if (defaultQuality == DefaultQuality.AUTO) return@LaunchedEffect
+        if (preference == DefaultQuality.AUTO) return@LaunchedEffect
         // The controller is persistent across episodes, so its tracks may still describe the
         // previous media item; only apply once it is actually reporting this stream.
         if (activeController.currentMediaItem?.mediaId != activeStream.url) return@LaunchedEffect
@@ -1508,25 +1524,40 @@ fun PlayerSurface(
         // reach READY on the ABR pick first; the state listener re-triggers this effect then.
         if (activeController.playbackState != Player.STATE_READY) return@LaunchedEffect
         val heights = availableVideoHeights(activeController, nativeQualityStreams)
-        val target = defaultQuality.pickHeight(heights) ?: return@LaunchedEffect
-        val fellBackToLowest = defaultQuality.maxHeight?.let { target > it } == true
-        // A persisted default is a ceiling, not a viewer command to pin one rendition. Keeping the
-        // override map empty lets ABR drop below this height when a rendition's CDN edge goes bad.
-        val adaptiveCeiling = activeController.hasVideoHeight(target)
+        val target = preference.pickHeight(heights) ?: return@LaunchedEffect
+        val fellBackToLowest = preference.maxHeight?.let { target > it } == true
+        // Named resolutions are fixed choices; Highest and Data Saver retain adaptive fallback.
+        val adaptiveCeiling = !preference.selectsFixedRendition && activeController.hasVideoHeight(target)
         val applied = if (adaptiveCeiling) {
             applyVideoHeightCeiling(activeController, target)
         } else {
-            // Providers that publish one URL per quality have no adaptive group to constrain. Keep
-            // their existing default behavior by selecting the matching source stream.
-            changeVideoHeight(activeController, target)
+            // The same owner pins supported tracks or selects a separate quality URL.
+            changeVideoHeight(activeController, target, preference)
         }
         if (!applied) return@LaunchedEffect
         defaultQualityApplied = true
         DiagnosticsLog.event(
-            "PlayerSurface default quality=${defaultQuality.storedValue} target=${target}p " +
-                "mode=${if (adaptiveCeiling) "adaptive-ceiling" else "separate-stream"} " +
+            "PlayerSurface default quality=${preference.storedValue} target=${target}p " +
+                "mode=${if (adaptiveCeiling) "adaptive-ceiling" else "fixed"} " +
                 "fallbackToLowest=$fellBackToLowest heights=$heights",
         )
+    }
+    }
+    CompiledSeparately {
+    LaunchedEffect(controller, activeStream.url, tracksRevision, pendingVideoSelection) {
+        val pending = pendingVideoSelection ?: return@LaunchedEffect
+        val activeController = controller ?: return@LaunchedEffect
+        if (pending.url != activeStream.url || activeController.currentMediaItem?.mediaId != pending.url ||
+            activeController.playbackState != Player.STATE_READY) return@LaunchedEffect
+        // A separate-quality URL can itself contain an adaptive manifest. Pin its actual tracks once ready.
+        val actual = deferredVideoHeight(availableVideoHeights(activeController, emptyList()), pending.height, pending.preference) ?: return@LaunchedEffect
+        pendingVideoSelection = null
+        if (pending.preference?.selectsFixedRendition != false) {
+            if (applyVideoHeight(activeController, actual)) pinnedVideoHeight = actual
+        } else {
+            applyVideoHeightCeiling(activeController, actual)
+            pinnedVideoHeight = null
+        }
     }
     }
     // The speed to restore once a hold-to-speed gesture ends (the user's chosen playback speed).
@@ -3135,15 +3166,25 @@ private fun availableVideoHeights(
         .filter { it > 0 } + qualityStreams.mapNotNull(StreamItem::declaredVideoHeight)
     ).distinct().sortedDescending()
 
-private fun applyVideoHeight(controller: MediaController, height: Int?): Boolean {
+private fun applyVideoHeight(controller: MediaController, height: Int): Boolean {
     val builder = controller.videoSelectionBuilder()
-    if (height == null) {
-        controller.trackSelectionParameters = builder.build()
-        DiagnosticsLog.event("PlayerSurface quality selection mode=auto")
-        return true
+    val override = videoHeightOverride(controller.currentTracks, height)
+    if (override == null) {
+        DiagnosticsLog.event("PlayerSurface quality selection rejected height=$height unavailable")
+        return false
     }
+    builder.setOverrideForType(override)
+    controller.trackSelectionParameters = builder.build()
+    DiagnosticsLog.event(
+        "PlayerSurface quality selection mode=manual height=$height index=${override.trackIndices.single()} tracks=${override.mediaTrackGroup.length}",
+    )
+    return true
+}
 
-    val option = controller.currentTracks.groups.asSequence()
+@OptIn(UnstableApi::class)
+internal fun videoHeightOverride(tracks: androidx.media3.common.Tracks, height: Int): TrackSelectionOverride? {
+    if (height <= 0) return null
+    val option = tracks.groups.asSequence()
         .filter { it.type == C.TRACK_TYPE_VIDEO && it.isSupported }
         .flatMap { group ->
             (0 until group.length).asSequence()
@@ -3151,19 +3192,13 @@ private fun applyVideoHeight(controller: MediaController, height: Int?): Boolean
                 .map { index -> group to index }
         }
         .firstOrNull { (group, index) -> group.getTrackFormat(index).height == height }
-    if (option == null) {
-        DiagnosticsLog.event("PlayerSurface quality selection rejected height=$height unavailable")
-        return false
-    }
-
+        ?: return null
     val (group, index) = option
-    builder.setOverrideForType(TrackSelectionOverride(group.getMediaTrackGroup(), listOf(index)))
-    controller.trackSelectionParameters = builder.build()
-    DiagnosticsLog.event(
-        "PlayerSurface quality selection mode=manual height=$height index=$index tracks=${group.length}",
-    )
-    return true
+    return TrackSelectionOverride(group.getMediaTrackGroup(), listOf(index))
 }
+
+internal fun deferredVideoHeight(heights: List<Int>, requested: Int, preference: DefaultQuality?): Int? =
+    if (preference == null) bestVideoHeightAtMost(heights, requested) else preference.pickHeight(heights)
 
 /** Applies a maximum while leaving Media3 free to adapt among every rendition below it. */
 private fun applyVideoHeightCeiling(controller: MediaController, height: Int): Boolean {
@@ -3196,6 +3231,7 @@ private fun MediaController.videoSelectionBuilder(): TrackSelectionParameters.Bu
         .clearVideoSizeConstraints()
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
 
+@OptIn(UnstableApi::class)
 internal fun playerResizeMode(scale: PlayerContentScale): Int = when (scale) {
     PlayerContentScale.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
     PlayerContentScale.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -3989,7 +4025,7 @@ private class PlayerSurfaceState() {
     val pauseOverlayDue = mutableStateOf(false)
 }
 
-/** The 11 states that resets when the screen hands the player a different stream. */
+/** The 12 states that resets when the screen hands the player a different stream. */
 @Stable
 private class PlayerStreamState(stream: StreamItem, startPositionMs: Long) {
     val activeStream = mutableStateOf(stream)
@@ -4003,6 +4039,11 @@ private class PlayerStreamState(stream: StreamItem, startPositionMs: Long) {
     val recoverySeekInFlight = mutableStateOf(false)
     val episodeDrawerExpanded = mutableStateOf(false)
     val defaultQualityApplied = mutableStateOf(false)
+    val pendingVideoSelection = mutableStateOf<PendingVideoSelection?>(null)
+}
+
+private class PendingVideoSelection(val url: String, val height: Int, val preference: DefaultQuality?) {
+    override fun toString() = "PendingVideoSelection"
 }
 
 /** The 5 states that resets when the MediaController is reconnected. */
