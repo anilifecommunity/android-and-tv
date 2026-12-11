@@ -95,6 +95,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: maven
+          cache-jdk: false
+          cache-path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          cache-dependency-path: |
+            gradle/libs.versions.toml
+            app/build.gradle.kts
+            app/src/test/**/*.kt
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
