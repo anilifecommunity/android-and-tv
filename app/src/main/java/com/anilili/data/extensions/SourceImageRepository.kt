@@ -12,6 +12,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 
+internal const val MAX_SOURCE_IMAGE_BYTES = 16 * 1024 * 1024
+
+internal fun requireSourceImageDimensions(width: Int, height: Int) {
+    require(width in 1..100_000 && height in 1..100_000 && width.toLong() * height <= 200_000_000) {
+        "Unsupported source image dimensions"
+    }
+}
+
 /** A private staging file stays alive only while its native image consumer holds this lease. */
 internal class SourceImageFile(val file: File, val width: Int, val height: Int, private val release: () -> Unit) : Closeable {
     private val closed = AtomicBoolean(false)
@@ -52,8 +60,7 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                 broker().use { http -> target.outputStream().use { output -> http.copyImage(image, output) } }
                 val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(target.path, dimensions)
-                check(dimensions.outWidth in 1..100_000 && dimensions.outHeight in 1..100_000
-                    && dimensions.outWidth.toLong() * dimensions.outHeight <= 200_000_000) { "Unsupported source image dimensions" }
+                requireSourceImageDimensions(dimensions.outWidth, dimensions.outHeight)
                 var sample = 1
                 while (dimensions.outWidth / sample > 256 || dimensions.outHeight / sample > 256) sample *= 2
                 val probe = BitmapFactory.decodeFile(target.path, BitmapFactory.Options().apply {

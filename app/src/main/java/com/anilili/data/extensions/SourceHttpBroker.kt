@@ -62,7 +62,7 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
         }))
         request(url, "GET", headers, null, true, client) { response ->
             if (!response.isSuccessful) throw IOException("Source image request failed")
-            copyResponse(response, output, MAX_IMAGE)
+            copyResponse(response, output, MAX_SOURCE_IMAGE_BYTES)
         }
     }
 
@@ -150,7 +150,6 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
 
     companion object {
         private const val MAX_RESPONSE = 4 * 1024 * 1024
-        private const val MAX_IMAGE = 16 * 1024 * 1024
         private val REDIRECT_HEADERS = setOf("accept", "accept-language", "user-agent", "range")
     }
 }

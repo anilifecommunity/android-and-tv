@@ -25,3 +25,5 @@ app/src/main/java/com/anilili/data/reading/ReadingProgressStore.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt text eol=lf
 app/src/main/java/com/anilili/data/reading/ReadingChapterNavigation.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReadingChapterNavigationTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTiledPage.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTileViewport.kt text eol=lf
