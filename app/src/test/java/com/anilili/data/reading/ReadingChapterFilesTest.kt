@@ -1,0 +1,173 @@
+package com.anilili.data.reading
+
+import android.app.Application
+import com.anilili.data.extensions.*
+import com.anilili.data.model.*
+import com.anilili.data.storage.*
+import java.io.File
+import java.io.IOException
+import java.util.Base64
+import java.util.zip.ZipFile
+import kotlinx.coroutines.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBitmapFactory
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class ReadingChapterFilesTest {
+    private val context: Application get() = RuntimeEnvironment.getApplication()
+    private val root get() = File(context.filesDir, "reading-chapters")
+    private val staging get() = File(context.cacheDir, "source-page-staging")
+    private val account = AccountScope("profile", null)
+    private lateinit var images: SourceImageRepository
+    private lateinit var files: ReadingChapterFiles
+    private val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
+    private val record: ReadingDownload get() {
+        val source = MediaSourceRef("quickjs", "repository", "source", "title", IdentityProvenance("fixture"))
+        val ref = MediaRef(MediaKind.MANGA, source.mediaKey(MediaKind.MANGA), emptyList(), sourceRef = source)
+        return ReadingDownload("a".repeat(64), ref, "chapter-1", "b".repeat(64), "Series", "Chapter 1.5",
+            ReadingDownloadStatus.DOWNLOADING, "c".repeat(32), 1)
+    }
+    private fun pageId(index: Int) = "image-sha256-" + index.toString(16).padStart(64, '0')
+    private fun owned(name: String): File = root.walkTopDown().single { it.isFile && it.name == name }
+    private suspend fun save(index: Int, bytes: ByteArray = png): ReadingChapterPage =
+        images.stage(validate = {}) { it.write(bytes) }.use { files.savePage(account, record, index, pageId(index), it) }
+    private suspend fun unavailable(block: suspend () -> Unit) {
+        try { block(); fail("Invalid chapter accepted") } catch (failure: IOException) {
+            assertFalse(failure.message.orEmpty().contains(root.path))
+        }
+    }
+
+    @Before fun start() {
+        root.deleteRecursively(); staging.deleteRecursively()
+        ShadowBitmapFactory.setAllowInvalidImageData(false)
+        images = SourceImageRepository(context, true, {})
+        files = ReadingChapterFiles(context, images) { check(it == account) }
+    }
+    @After fun stop() { root.deleteRecursively(); staging.deleteRecursively() }
+
+    @Test fun completePagesRoundTripThroughStoredArchiveWithoutLoosePages() = runBlocking<Unit> {
+        val second = png + byteArrayOf(42)
+        val pages = listOf(save(0), save(1, second))
+        assertEquals(pages[0], files.stagedPage(account, record, 0, pageId(0)))
+        val done = files.publish(account, record, pages)
+        assertEquals(ReadingDownloadStatus.DONE, done.status); assertEquals(2, done.pagesDone)
+        assertEquals(owned("chapter.cbz").length(), done.bytes)
+        assertEquals(extensionSha256(owned("manifest.json").readBytes()), done.artifactSha256)
+        ZipFile(owned("chapter.cbz")).use { zip ->
+            val entries = zip.entries().toList()
+            assertEquals(listOf("00000.image", "00001.image"), entries.map { it.name })
+            assertTrue(entries.all { it.method == java.util.zip.ZipEntry.STORED })
+            assertArrayEquals(second, zip.getInputStream(entries[1]).use { it.readBytes() })
+        }
+        assertEquals(done, files.publish(account, record, pages))
+        owned("00000.image").delete(); owned("00001.image").delete()
+        files.open(account, done).use { session ->
+            assertEquals(listOf(pageId(0), pageId(1)), session.manifest.pages.map { it.pageId })
+            session.page(0).use { assertArrayEquals(png, it.file.readBytes()); assertEquals(1, it.width) }
+            session.page(1).use { assertArrayEquals(second, it.file.readBytes()) }
+            unavailable { session.page(-1) }; unavailable { session.page(2) }
+        }
+        assertTrue(staging.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun failedPackKeepsInputsAndGoodPublicationCannotBeOverwritten() = runBlocking<Unit> {
+        val pages = listOf(save(0), save(1))
+        val damaged = owned("00001.image")
+        damaged.writeBytes(png + byteArrayOf(9))
+        unavailable { files.publish(account, record, pages) }
+        assertArrayEquals(png, owned("00000.image").readBytes())
+        assertArrayEquals(png + byteArrayOf(9), damaged.readBytes())
+        assertFalse(root.walkTopDown().any { it.name.endsWith(".part") || it.name == "manifest.json" })
+        damaged.writeBytes(png)
+        val done = files.publish(account, record, pages)
+        val good = owned("chapter.cbz").readBytes()
+        unavailable { save(0, png + byteArrayOf(1)) }
+        unavailable { files.publish(account, record, pages.reversed()) }
+        assertArrayEquals(good, owned("chapter.cbz").readBytes())
+        files.open(account, done).use { it.page(0).close() }
+    }
+
+    @Test fun indexManifestAndArchiveMustAgreeAndCannotCrossAccounts() = runBlocking<Unit> {
+        val done = files.publish(account, record, listOf(save(0)))
+        unavailable { files.open(account, done.copy(artifactSha256 = "0".repeat(64))) }
+        unavailable { files.open(account, done.copy(pageCount = 2, pagesDone = 2)) }
+        val archive = owned("chapter.cbz")
+        val original = archive.readBytes(); val modified = archive.lastModified()
+        archive.writeBytes(original.copyOf().also { it[35] = (it[35].toInt() xor 1).toByte() })
+        archive.setLastModified(modified)
+        unavailable { files.open(account, done) }
+        archive.writeBytes(original)
+        val other = AccountScope("profile", CloudBinding("another-account", "remote-profile"))
+        val anotherOwner = ReadingChapterFiles(context, images) { }
+        unavailable { anotherOwner.open(other, done) }
+        files.open(account, done).use { it.page(0).close() }
+    }
+
+    @Test fun changedPayloadAndRetiredAccountCannotProduceAStagedPage() = runBlocking<Unit> {
+        var active = true
+        files = ReadingChapterFiles(context, images) { check(active && it == account) }
+        val done = files.publish(account, record, listOf(save(0)))
+        files.open(account, done).use { session ->
+            active = false
+            unavailable { session.page(0) }
+            assertTrue(staging.listFiles().orEmpty().isEmpty())
+            active = true
+            val archive = owned("chapter.cbz"); val modified = archive.lastModified()
+            val bytes = archive.readBytes()
+            val signature = png.take(8).toByteArray()
+            val offset = bytes.indices.first { index -> index + signature.size <= bytes.size && bytes.copyOfRange(index, index + signature.size).contentEquals(signature) }
+            bytes[offset + png.size - 1] = 1
+            archive.writeBytes(bytes); archive.setLastModified(modified)
+            unavailable { session.page(0) }
+            assertTrue(staging.listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    @Test fun closeCancelsBlockedReadsAndReleasesTheArchiveAfterReadersExit() = runBlocking<Unit> {
+        val waiting = CompletableDeferred<Unit>(); var pause = false
+        files = ReadingChapterFiles(context, images) {
+            if (pause) { waiting.complete(Unit); awaitCancellation() }
+        }
+        val done = files.publish(account, record, listOf(save(0)))
+        val session = files.open(account, done)
+        pause = true
+        val read = async(Dispatchers.Default) { session.page(0).close() }
+        withTimeout(3000) { waiting.await(); session.close(); read.join() }
+        assertTrue(read.isCancelled)
+        session.close()
+        unavailable { session.page(0) }
+        assertTrue(staging.listFiles().orEmpty().isEmpty())
+        assertTrue(owned("chapter.cbz").delete())
+    }
+
+    @Test fun canceledPackIsRetryableWithoutDeletingAnyPage() = runBlocking<Unit> {
+        val pages = listOf(save(0), save(1))
+        val started = CompletableDeferred<Unit>()
+        var checks = 0
+        files = ReadingChapterFiles(context, images) {
+            if (++checks == 3) { started.complete(Unit); awaitCancellation() }
+        }
+        val task = async(Dispatchers.Default) { files.publish(account, record, pages) }
+        withTimeout(3000) { started.await(); task.cancelAndJoin() }
+        assertEquals(2, root.walkTopDown().count { it.isFile && it.name.endsWith(".image") })
+        assertFalse(root.walkTopDown().any { it.name.endsWith(".part") })
+        files = ReadingChapterFiles(context, images) { }
+        files.open(account, files.publish(account, record, pages)).close()
+    }
+
+    @Test fun manifestRejectsUnsafeNamesDuplicateIdsAndImpossibleCounts() {
+        val page = ReadingChapterPage(pageId(0), "00000.image", 1, "d".repeat(64), 0)
+        fun invalid(block: () -> Unit) { try { block(); fail("Malformed manifest accepted") } catch (_: IllegalArgumentException) { } }
+        for (name in listOf("../00000.image", "/00000.image", "dir/00000.image", "00000.image/", "00000.IMAGE")) invalid { page.copy(name = name) }
+        invalid { page.copy(bytes = 0) }; invalid { page.copy(crc32 = -1) }
+        invalid { ReadingChapterManifest(record.id, MediaKind.MANGA, emptyList(), 1, "e".repeat(64)) }
+        invalid { ReadingChapterManifest(record.id, MediaKind.NOVEL, listOf(page), 1, "e".repeat(64)) }
+        invalid { ReadingChapterManifest(record.id, MediaKind.MANGA, listOf(page, page.copy(name = "00001.image")), 2, "e".repeat(64)) }
+    }
+}

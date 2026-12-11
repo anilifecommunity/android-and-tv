@@ -341,6 +341,29 @@
       "adaptedSha256": "2701403a579c7b69602feaf9d96c297f1744c60a211bd8948f7cf6c30ba12816"
     }
   ],
+  "archivePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2J6X2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "fe46ed9aaa3e0d2ffaa6d60993c8873a55320c08",
+      "originalSha256": "23cb8127ccb1b9dc04435b124c9fde6299b75d54259fc21a551def7404ba8f0f",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterFiles.kt",
+      "adaptedSha256": "dc8808b4ef3bd4b384f676e2943e4e8ad04ad51cf57797847c1c97d46a3b646b"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZF9zdG9yZS5kYXJ0",
+      "upstreamBlob": "1cb76a9d483c449f456d804e2cdcb8ce39fb7fe3",
+      "originalSha256": "74264b0786e99220cbf579151cb6d4a24dd16ed879206df0b71f4edfc13431a7",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterFiles.kt",
+      "adaptedSha256": "dc8808b4ef3bd4b384f676e2943e4e8ad04ad51cf57797847c1c97d46a3b646b"
+    },
+    {
+      "sourcePathB64": "dGVzdC9kb3dubG9hZC9jYnpfdGVzdC5kYXJ0",
+      "upstreamBlob": "46f2aa5fadd11f40656afbfede82ab10066c4949",
+      "originalSha256": "5a0d229030bb3c50d0a76d443c0090914d73ebaa9a8c1f5648b6bd23684a294c",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingChapterFilesTest.kt",
+      "adaptedSha256": "837ce377483c2620623d915f535999943325eae583484716a86fe437798dc2a4"
+    }
+  ],
   "progressPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkX3N0b3JlLmRhcnQ=",
@@ -374,6 +397,7 @@
     }
   ],
   "adaptations": [
+    "Adapt verified stored CBZ packing and single-page archive reads to private profile/account chapter directories and opaque page IDs. Copy validated native image leases into durable staged pages, preserve inputs on failure, publish the manifest last and authenticate its exact bytes with the download index. Verify the complete archive before platform ZIP parsing, then page size/CRC/SHA and current ownership on staged reads. Use one input stream at a time, bounded shared image staging, cancellable session ownership and fixed private-error messages. Existing good files are not replaced on failure. This image artifact owner is a dependency of the reading queue/UI; it does not add external archive import, novel resources or claim the complete offline feature yet.",
     "Adapt the pinned chapter-download metadata/status/progress/copy/round-trip and interrupted-job behavior to a separate device-only account-scoped native database collection. Preserve locator-based download association across volatile raw chapter IDs, additionally binding origin/media/configuration/group evidence without storing raw locators or paths in metadata. Use indexed pagination/counts, atomic batches and explicit bounded startup recovery rather than normalizing active records on every read. Strict typed validation rejects unknown kinds and impossible completion metadata instead of silently treating them as manga. The schema4-to5 upgrade only adds this collection; it does not activate legacy/cloud migration. Owned files, verified archives, queue/UI/offline/export integration remain required separately.",
     "Adapt pinned landscape spread grouping and its original pairing cases to the native page views, retaining logical source indices and RTL physical side order. Enable only by explicit profile preference in landscape paged modes. Divide the existing reader bitmap allowance across both sides, keep one-next-file staging and require both sides to draw before reporting the highest actual page/fraction. Retain per-side pan/zoom/tap input, whole-spread logical turns, cross-side remote focus, source authority and saved chapter transitions. Partial failures never complete an unseen side; portrait restore uses the actual source page rather than a spread index. Continuous image reading and other remaining reader work are separate.",
     "Adapt pinned normalized tap zones, per-mode action customization/reset and original hit/mirroring/persistence fixtures to native reader preferences and house controls. Bound JSON bytes/nesting/zone geometry, retain last-zone precedence and unknown-action fallback, distinguish taps from drags/pinches/cancel/long press, and route chapter actions through existing saved transitions. Keep remote and accessible show-controls recovery available independently of touch mappings. Hidden chrome does not stop automatic reading. This does not claim true continuous image reading or the remaining full-reader features.",
