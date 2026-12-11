@@ -34,6 +34,9 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
     var settingsOpen by remember(reader) { mutableStateOf(false) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
+    val autoScroll = remember(reader) { mutableStateOf(false) }
+    var touching by remember(reader, page, retry) { mutableStateOf(false) }
+    var pageLoading by remember(reader, page, retry) { mutableStateOf(true) }
     val images = remember(reader) { SourcePagePrefetch(reader.pages.size,
         fetch = { AppGraph.sourceImages.load(reader.pages[it]) },
         verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(reader.pages[it].authority)) }) }
@@ -59,8 +62,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
     }.toArgb()
     val scope = rememberCoroutineScope()
     val currentPosition by rememberUpdatedState(onPosition)
-    fun turn(step: Int) {
-        if (turning || page + step !in reader.pages.indices) return
+    fun turn(step: Int): Boolean {
+        if (turning || page + step !in reader.pages.indices) return false
         turning = true
         view?.pause()
         scope.launch {
@@ -71,10 +74,11 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
             catch (_: Exception) { error = true; retry++ }
             finally { turning = false }
         }
+        return true
     }
     MidnightPage(onDismiss = onClose) {
         if (preferences != null) ReaderComfort(preferences)
-        if (preferences != null && !busy && reader.pages.isNotEmpty()) ReaderVolumeKeys(preferences, ::turn)
+        if (preferences != null && !busy && reader.pages.isNotEmpty()) ReaderVolumeKeys(preferences) { turn(it) }
         Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
         if (reader.preview) MidnightInlineNotice("Preview: reading progress is not saved.")
@@ -95,7 +99,6 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
             key(reader, page, retry) {
                 val selected = reader.pages[page]
                 val selectedPage = page
-                var pageLoading by remember { mutableStateOf(true) }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
                     SourcePageView(context, open = { width, height ->
@@ -105,7 +108,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
                     }, verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(selected.authority)) }, initialFraction = fraction,
                         position = { next -> fraction = next; currentPosition(reader.unit, selectedPage, next) },
                         turn = ::turn, failed = { error = true }, initialPreferences = preferences, loading = { pageLoading = it },
-                        ready = { presentedPage = selectedPage }).also { view = it }
+                        ready = { presentedPage = selectedPage }, touching = { touching = it }).also { view = it }
                 }, update = { it.configure(preferences, background) },
                     onRelease = { released -> if (view === released) view = null; released.dispose() })
                 if (pageLoading) CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -121,6 +124,11 @@ internal fun SourceImageReader(reader: SourceImageReaderState, busy: Boolean, me
                 MidnightQuietAction("Next page", { turn(1) }, enabled = !turning && page < reader.pages.lastIndex)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                key(page, retry) {
+                    ReaderAutoScrollControl(preferences, autoScroll, busy || turning || pageLoading || touching || error || settingsOpen, paged = true) {
+                        turn(1)
+                    }
+                }
                 MidnightQuietAction("Fit width", { view?.fit(true) })
                 MidnightQuietAction("Fit page", { view?.fit(false) })
                 MidnightQuietAction("Zoom out", { view?.zoom(1 / 1.5) })

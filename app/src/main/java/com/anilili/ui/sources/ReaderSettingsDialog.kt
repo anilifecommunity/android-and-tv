@@ -22,7 +22,8 @@ private val readerLabels = linkedMapOf("fontSize" to "Text size", "lineHeight" t
     "letterSpacing" to "Letter spacing", "wordSpacing" to "Word spacing", "novelBgOpacity" to "Background tone",
     "fitMode" to "Default page fit", "readingMode" to "Page direction", "mangaBackground" to "Page background", "colorFilter" to "Colour filter",
     "keepScreenOn" to "Keep screen awake", "fullscreen" to "Hide system bars", "brightness" to "Brightness", "orientation" to "Orientation",
-    "volumeKeys" to "Use volume keys to read", "invertVolumeKeys" to "Reverse volume reading keys")
+    "volumeKeys" to "Use volume keys to read", "invertVolumeKeys" to "Reverse volume reading keys",
+    "autoScrollSpeed" to "Auto-scroll speed", "autoScrollButton" to "Show auto-scroll control")
 private val readerChoices = mapOf(
     "fontSize" to (8..72 step 2).map { JsonPrimitive(it) },
     "lineHeight" to (10..30 step 2).map { JsonPrimitive(it / 10.0) },
@@ -32,6 +33,7 @@ private val readerChoices = mapOf(
     "wordSpacing" to listOf(0, 1, 2, 4, 8, 12, 24).map(::JsonPrimitive),
     "novelBgOpacity" to (0..10).map { JsonPrimitive(it / 10.0) },
     "brightness" to listOf(JsonPrimitive(-1)) + (0..10).map { JsonPrimitive(it / 10.0) },
+    "autoScrollSpeed" to (1..10).map { JsonPrimitive(it) },
     "theme" to listOf("dark", "black", "sepia").map(::JsonPrimitive),
     "fontFamily" to listOf("inter", "serif", "system").map(::JsonPrimitive),
     "fitMode" to listOf("contain", "width", "height", "original", "smart").map(::JsonPrimitive),
@@ -59,7 +61,7 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
     val scope = rememberCoroutineScope()
     val novel = unit.media.kind == MediaKind.NOVEL
     val fields = (if (novel) readerLabels.keys.filter { it !in setOf("fitMode", "readingMode", "mangaBackground", "colorFilter") }
-        else listOf("fitMode", "readingMode", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation", "volumeKeys", "invertVolumeKeys"))
+        else listOf("fitMode", "readingMode", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation", "volumeKeys", "invertVolumeKeys", "autoScrollSpeed", "autoScrollButton"))
         .filter { it !in setOf("orientation", "volumeKeys", "invertVolumeKeys") || !AppGraph.isTv }
     fun save(field: String, value: JsonPrimitive) {
         if ((Profiles.activeId.value ?: "default") != unit.profileId || saving) return
