@@ -22,7 +22,7 @@ class SourcePageViewTest {
     @Test fun swappingHidingAndDisposingFramesReleaseEveryDisplayedLease() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
         val view = SourcePageView(RuntimeEnvironment.getApplication(), open = { _, _ -> error("Detached view opened a page") },
-            verify = {}, initialFraction = 0.0, position = { fail("No page drawn") }, turn = {}, failed = { fail("No page opened") })
+            verify = {}, initialFraction = 0.0, position = { fail("No page drawn") }, turn = { false }, failed = { fail("No page opened") })
         fun frame(bitmap: Bitmap) = SourceTileFrame(listOf(SourceTileBounds(0, 0, 4, 4, 1) to SourceBitmapLease.own(bitmap)))
         val first = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
         val second = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)

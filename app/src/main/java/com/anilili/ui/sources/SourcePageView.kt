@@ -15,9 +15,9 @@ import kotlin.math.min
 /** The view owns displayed leases; its worker owns the page and never draws on the UI thread. */
 internal class SourcePageView(context: Context, private val open: suspend (Int, Int) -> SourceTiledPage,
     private val verify: suspend () -> Unit, private val initialFraction: Double,
-    private val position: (Double) -> Unit, private val turn: (Int) -> Unit, private val failed: () -> Unit,
+    private val position: (Double) -> Unit, private val turn: (Int) -> Boolean, private val failed: () -> Unit,
     initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {},
-    private val ready: () -> Unit = {}) : View(context) {
+    private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var requests: Channel<SourceTileViewport>? = null
@@ -106,6 +106,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private fun stop() {
         if (!initialized) return
         gestureStart = null
+        touching(false)
         epoch++; requests?.close(); requests = null
         worker?.cancel(); worker = null
         replaceFrame(null)
@@ -186,12 +187,13 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.pointerCount == 0 || (0 until event.pointerCount).any { !event.getX(it).isFinite() || !event.getY(it).isFinite() }) {
-            gestureStart = null; parent?.requestDisallowInterceptTouchEvent(false); return false
+            gestureStart = null; touching(false); parent?.requestDisallowInterceptTouchEvent(false); return false
         }
         pinch.onTouchEvent(event)
         if (event.pointerCount > 1) pinched = true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                touching(true)
                 parent?.requestDisallowInterceptTouchEvent(true)
                 lastX = event.x; lastY = event.y; gestureX = event.x; gestureY = event.y
                 gestureStart = viewport; pinched = false; requestFocus()
@@ -203,6 +205,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                 lastX = event.x; lastY = event.y
             }
             MotionEvent.ACTION_UP -> {
+                touching(false)
                 val start = gestureStart
                 gestureStart = null
                 val mode = preferences?.text("readingMode") ?: "ltr"
@@ -212,7 +215,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                 if (step != null) turn(step) else performClick()
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
-            MotionEvent.ACTION_CANCEL -> { gestureStart = null; parent?.requestDisallowInterceptTouchEvent(false) }
+            MotionEvent.ACTION_CANCEL -> { gestureStart = null; touching(false); parent?.requestDisallowInterceptTouchEvent(false) }
         }
         return true
     }
@@ -221,8 +224,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         val before = viewport ?: return super.onKeyDown(keyCode, event)
         val mode = preferences?.text("readingMode") ?: "ltr"
         when (keyCode) {
-            KeyEvent.KEYCODE_PAGE_UP -> { turn(-1); return true }
-            KeyEvent.KEYCODE_PAGE_DOWN -> { turn(1); return true }
+            KeyEvent.KEYCODE_PAGE_UP -> return turn(-1) || super.onKeyDown(keyCode, event)
+            KeyEvent.KEYCODE_PAGE_DOWN -> return turn(1) || super.onKeyDown(keyCode, event)
         }
         val next = when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> before.shift(0.0, height * 0.75)
@@ -235,10 +238,10 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         }
         if (next.left == before.left && next.top == before.top) {
             if (mode == "vertical_paged" && keyCode in setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) {
-                turn(if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1); return true
+                return turn(if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1) || super.onKeyDown(keyCode, event)
             }
             if (mode != "vertical_paged" && keyCode in setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                turn(readerHorizontalPageStep(mode, keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)); return true
+                return turn(readerHorizontalPageStep(mode, keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) || super.onKeyDown(keyCode, event)
             }
             return super.onKeyDown(keyCode, event)
         }

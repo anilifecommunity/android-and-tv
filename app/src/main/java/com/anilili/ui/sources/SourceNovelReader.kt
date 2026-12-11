@@ -3,6 +3,8 @@ package com.anilili.ui.sources
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +21,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -34,7 +38,7 @@ import com.anilili.data.reading.novelWordSpacing
 import com.anilili.data.reading.withBlockUnits
 import com.anilili.ui.adaptive.focusHighlight
 import com.anilili.ui.dialogs.*
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -46,6 +50,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, me
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
     var settingsOpen by remember(reader) { mutableStateOf(false) }
     var currentOffset by remember(reader) { mutableIntStateOf(reader.offset) }
+    val autoScroll = remember(reader) { mutableStateOf(false) }
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
     val preferences = settings?.effective
     MidnightPage(onDismiss = onClose) {
@@ -63,7 +68,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, me
             Spacer(Modifier.weight(1f))
         } else if (document != null && document.hasContent) {
             key(document, reader.unit, preferences) {
-                NovelTextViewport(document, currentOffset, preferences, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
+                NovelTextViewport(document, currentOffset, preferences, autoScroll, settingsOpen || busy, Modifier.weight(1f).fillMaxWidth()) { offset, permille ->
                     currentOffset = offset
                     onPosition(reader.unit, offset, permille)
                 }
@@ -86,7 +91,8 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, busy: Boolean, me
 }
 
 @Composable
-private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
+    autoScroll: MutableState<Boolean>, paused: Boolean, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
     val fontSize = preferences.number("fontSize")
     val lineHeight = fontSize * preferences.number("lineHeight")
     val physicalLineHeight = with(LocalDensity.current) { maxOf(lineHeight.sp.toPx(), (fontSize * 2).sp.toPx()) }
@@ -99,12 +105,13 @@ private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, prefer
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     key(document, density.density, density.fontScale, configuration.screenWidthDp, configuration.screenHeightDp) {
-        NovelTextList(document, restoredOffset, preferences, modifier, onPosition)
+        NovelTextList(document, restoredOffset, preferences, autoScroll, paused, modifier, onPosition)
     }
 }
 
 @Composable
-private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
+    autoScroll: MutableState<Boolean>, paused: Boolean, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
     val fontSize = preferences.number("fontSize")
     val lineHeight = fontSize * preferences.number("lineHeight")
     val initialOffset = remember(document) { restoredOffset }
@@ -124,9 +131,23 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
     var layoutRevision by remember { mutableIntStateOf(0) }
     var restored by remember { mutableStateOf(false) }
     var userMoved by remember { mutableStateOf(false) }
+    var touching by remember { mutableStateOf(false) }
     val currentPosition by rememberUpdatedState(onPosition)
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    val pixelDensity = LocalDensity.current.density
+    ReaderAutoScrollControl(preferences, autoScroll, paused || touching || list.isScrollInProgress || !restored, paged = false) { step ->
+        if (!list.canScrollForward) false else {
+            userMoved = true
+            try { list.scrollBy(step.pixels * pixelDensity) }
+            catch (_: CancellationException) { currentCoroutineContext().ensureActive() }
+            list.canScrollForward
+        }
+    }
+    ReaderVolumeKeys(preferences) { direction ->
+        userMoved = true
+        scope.launch { list.scrollBy(direction * (list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset) * 0.85f) }
+    }
     LaunchedEffect(list) {
         list.interactionSource.interactions.collect { if (it is DragInteraction.Start) userMoved = true }
     }
@@ -158,7 +179,16 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
             }
         }
     }
-    LazyColumn(modifier.background(background).focusRequester(focus).focusHighlight().focusable().onPreviewKeyEvent { event ->
+    LazyColumn(modifier.background(background).pointerInput(Unit) {
+        try {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                touching = true
+                do { val event = awaitPointerEvent(PointerEventPass.Initial) } while (event.changes.any { it.pressed })
+                touching = false
+            }
+        } finally { touching = false }
+    }.focusRequester(focus).focusHighlight().focusable().onPreviewKeyEvent { event ->
         val direction = when (event.key) { Key.DirectionDown, Key.PageDown -> 1; Key.DirectionUp, Key.PageUp -> -1; else -> 0 }
         if (event.type == KeyEventType.KeyDown && direction != 0 && (if (direction > 0) list.canScrollForward else list.canScrollBackward)) {
             userMoved = true
