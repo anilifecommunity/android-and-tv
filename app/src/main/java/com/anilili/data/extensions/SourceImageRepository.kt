@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -13,6 +14,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 
 internal const val MAX_SOURCE_IMAGE_BYTES = 16 * 1024 * 1024
+internal const val MAX_SOURCE_STAGING_BYTES = 48L * 1024 * 1024
 
 internal fun requireSourceImageDimensions(width: Int, height: Int) {
     require(width in 1..100_000 && height in 1..100_000 && width.toLong() * height <= 200_000_000) {
@@ -35,29 +37,66 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
     private val permits = Semaphore(if (conservativeMemory) 2 else 4)
     private val setup = Mutex()
     private var initialized = false
+    private val quotaLock = Any()
+    private var stagingBytes = 0L
+
+    private fun release(file: File?, charged: Long) {
+        // Keep an undeletable file charged until startup cleanup can remove it.
+        if (file == null || runCatching { !file.exists() }.getOrDefault(false)) synchronized(quotaLock) { stagingBytes -= charged }
+        permits.release()
+    }
 
     suspend fun load(image: SourcePageImage): SourceImageFile {
         val authority = image.authority ?: throw IOException("Source image needs a current authority")
-        verify(authority)
+        return stage(validate = { verify(authority) }) { output -> broker().use { it.copyImage(image, output) } }
+    }
+
+    /** Trusted native byte producers share validation and staging; source results never grant file access. */
+    internal suspend fun stage(validate: suspend () -> Unit, copy: suspend (OutputStream) -> Unit): SourceImageFile {
+        validate()
         permits.acquire()
         var file: File? = null
+        var charged = 0L
+        fun discard() { runCatching { file?.delete() }; release(file, charged) }
         try {
             val result = withContext(Dispatchers.IO) {
-                verify(authority)
+                validate()
                 setup.withLock {
                     if (!initialized) {
                         check(directory.isDirectory || directory.mkdirs())
                         require(directory.canonicalFile == File(requireNotNull(directory.parentFile).canonicalFile, directory.name))
                         directory.listFiles()?.filter { it.isFile && it.name.startsWith("page-") && it.name.endsWith(".image") }
                             ?.forEach { it.delete() }
+                        synchronized(quotaLock) {
+                            stagingBytes = directory.listFiles().orEmpty().fold(0L) { sum, entry ->
+                                minOf(MAX_SOURCE_STAGING_BYTES + 1, sum + minOf(entry.length(), MAX_SOURCE_STAGING_BYTES + 1))
+                            }
+                        }
                         initialized = true
                     }
                     val existing = directory.listFiles().orEmpty()
-                    check(existing.size < 4 && existing.sumOf { it.length() } <= 48L * 1024 * 1024) { "Source image cache is full" }
+                    check(existing.size < 4 && existing.sumOf { it.length() } <= MAX_SOURCE_STAGING_BYTES) { "Source image cache is full" }
                     file = File.createTempFile("page-", ".image", directory)
                 }
                 val target = requireNotNull(file)
-                broker().use { http -> target.outputStream().use { output -> http.copyImage(image, output) } }
+                val context = currentCoroutineContext()
+                target.outputStream().use { output ->
+                    copy(object : OutputStream() {
+                        private fun writeBounded(count: Int, write: () -> Unit) {
+                            context.ensureActive()
+                            synchronized(quotaLock) {
+                                check(charged + count <= MAX_SOURCE_IMAGE_BYTES && stagingBytes + count <= MAX_SOURCE_STAGING_BYTES)
+                                charged += count; stagingBytes += count
+                                write()
+                            }
+                        }
+                        override fun write(value: Int) = writeBounded(1) { output.write(value) }
+                        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                            require(offset in 0..bytes.size && length >= 0 && length <= bytes.size - offset)
+                            writeBounded(length) { output.write(bytes, offset, length) }
+                        }
+                    })
+                }
                 val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(target.path, dimensions)
                 requireSourceImageDimensions(dimensions.outWidth, dimensions.outHeight)
@@ -67,17 +106,17 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                     inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565
                 }) ?: throw IOException("Unsupported source image bytes")
                 probe.recycle()
-                verify(authority)
-                SourceImageFile(target, dimensions.outWidth, dimensions.outHeight, permits::release)
+                validate()
+                SourceImageFile(target, dimensions.outWidth, dimensions.outHeight) { release(target, charged) }
             }
             currentCoroutineContext().ensureActive()
             return result
         } catch (cancelled: CancellationException) {
-            file?.delete(); permits.release(); throw cancelled
+            discard(); throw cancelled
         } catch (_: OutOfMemoryError) {
-            file?.delete(); permits.release(); throw IOException("Source image could not be loaded")
+            discard(); throw IOException("Source image could not be loaded")
         } catch (_: Exception) {
-            file?.delete(); permits.release(); throw IOException("Source image could not be loaded")
+            discard(); throw IOException("Source image could not be loaded")
         }
     }
 }
