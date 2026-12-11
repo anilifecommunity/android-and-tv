@@ -53,6 +53,10 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
         val previous = barrier
         val done = CompletableDeferred<Unit>()
         barrier = done
+        if (!scope.isActive) {
+            done.completeExceptionally(IllegalStateException("Reader progress writer is closed"))
+            return done
+        }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 previous?.join()
