@@ -305,8 +305,9 @@ class ExtensionRepositoryRegistryTest {
         assertTrue(registry.repositories().isEmpty())
         database.transaction("profile-one") {
             assertEquals(item, entity(LocalCollection.LIBRARY, item.key)); assertEquals(1, outbox().size)
+            assertTrue(readingDownloads(1).isEmpty())
         }
-        assertEquals(4, database.readableDatabase.version)
+        assertEquals(5, database.readableDatabase.version)
         assertTrue(registry.installedSources().isEmpty())
     }
 
@@ -316,14 +317,16 @@ class ExtensionRepositoryRegistryTest {
         dropInstallationTables()
         database.writableDatabase.version = 2
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name); connect()
-        assertEquals(4, database.readableDatabase.version)
+        assertEquals(5, database.readableDatabase.version)
         assertEquals(first.feed.state, registry.cached(base)!!.feed.state)
         assertEquals("My sources", registry.repositories().single().displayName)
         assertTrue(registry.installedSources().isEmpty())
+        database.transaction("profile-one") { assertTrue(readingDownloads(1).isEmpty()) }
     }
 
     private fun dropInstallationTables() {
         database.writableDatabase.apply {
+            execSQL("DROP TABLE reading_downloads")
             execSQL("DROP TABLE reading_positions")
             execSQL("DROP TABLE extension_package_snapshots")
             execSQL("DROP TABLE extension_artifact_chunks")

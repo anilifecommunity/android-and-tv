@@ -318,6 +318,29 @@
       "adaptedSha256": "0a157a0698dad5f29dab52a1add00f4e3124c3cb70b4e83070dd8f94475bd569"
     }
   ],
+  "readingDownloadPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZC5kYXJ0",
+      "upstreamBlob": "e103f5f2434375d6424cc711105219242f943139",
+      "originalSha256": "70ac344a3a82f56ca9fbde565c591922188dcc55c69382818ffbfca8948d61d5",
+      "target": "app/src/main/java/com/anilili/data/model/ReadingDownload.kt",
+      "adaptedSha256": "86030dc2983e6ac8ee154ba065763d2f1579119d2ad075d16ee78a8f09b220b4"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZF9zdG9yZS5kYXJ0",
+      "upstreamBlob": "1cb76a9d483c449f456d804e2cdcb8ce39fb7fe3",
+      "originalSha256": "74264b0786e99220cbf579151cb6d4a24dd16ed879206df0b71f4edfc13431a7",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingDownloadStore.kt",
+      "adaptedSha256": "403f15581fa89b5f0c49872515734a47a32d2a7af0153c003844bb588b0fb9bc"
+    },
+    {
+      "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkX3Rlc3QuZGFydA==",
+      "upstreamBlob": "eb537e971743ae8bd31931ccdfeccafc49c710e0",
+      "originalSha256": "c84ff23ae3e15eb32f7eb58ebe1cc037c2525048ad99740c3630335af0f1e9ea",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt",
+      "adaptedSha256": "2701403a579c7b69602feaf9d96c297f1744c60a211bd8948f7cf6c30ba12816"
+    }
+  ],
   "progressPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkX3N0b3JlLmRhcnQ=",
@@ -331,7 +354,7 @@
       "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
       "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
-      "adaptedSha256": "90c4684388fac7a3bed9b6d36acc6b9d4cf05d1f370340876f46fed55d84e265"
+      "adaptedSha256": "81fa54ee7484ae6591977d3b03cafce28368c6a9be11007c6018bb74a2206d2e"
     }
   ],
   "chapterNavigationPorts": [
@@ -351,6 +374,7 @@
     }
   ],
   "adaptations": [
+    "Adapt the pinned chapter-download metadata/status/progress/copy/round-trip and interrupted-job behavior to a separate device-only account-scoped native database collection. Preserve locator-based download association across volatile raw chapter IDs, additionally binding origin/media/configuration/group evidence without storing raw locators or paths in metadata. Use indexed pagination/counts, atomic batches and explicit bounded startup recovery rather than normalizing active records on every read. Strict typed validation rejects unknown kinds and impossible completion metadata instead of silently treating them as manga. The schema4-to5 upgrade only adds this collection; it does not activate legacy/cloud migration. Owned files, verified archives, queue/UI/offline/export integration remain required separately.",
     "Adapt pinned landscape spread grouping and its original pairing cases to the native page views, retaining logical source indices and RTL physical side order. Enable only by explicit profile preference in landscape paged modes. Divide the existing reader bitmap allowance across both sides, keep one-next-file staging and require both sides to draw before reporting the highest actual page/fraction. Retain per-side pan/zoom/tap input, whole-spread logical turns, cross-side remote focus, source authority and saved chapter transitions. Partial failures never complete an unseen side; portrait restore uses the actual source page rather than a spread index. Continuous image reading and other remaining reader work are separate.",
     "Adapt pinned normalized tap zones, per-mode action customization/reset and original hit/mirroring/persistence fixtures to native reader preferences and house controls. Bound JSON bytes/nesting/zone geometry, retain last-zone precedence and unknown-action fallback, distinguish taps from drags/pinches/cancel/long press, and route chapter actions through existing saved transitions. Keep remote and accessible show-controls recovery available independently of touch mappings. Hidden chrome does not stop automatic reading. This does not claim true continuous image reading or the remaining full-reader features.",
     "Adapt the pinned styled-range novel pagination and all five original test cases to a compact native character-offset index and measured native text layout. Bound probes and index allocation, preserve Unicode and whitespace, cancel retired layouts, and retain exact character anchors across book/scroll modes and typography changes. Keep source text plain and use existing reader controls/settings, including an accessible remote Menu action. Impossible layouts offer settings/scrolling without truncating content. Rich source markup, continuous image reading and offline integration remain separate required work.",
