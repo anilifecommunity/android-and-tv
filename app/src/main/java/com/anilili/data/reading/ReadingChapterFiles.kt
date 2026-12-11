@@ -26,6 +26,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 
 private const val MAX_CHAPTER_MANIFEST_BYTES = 2 * 1024 * 1024
+internal const val MAX_CHAPTER_TEXT_BYTES = 4 * 1024 * 1024
 private val PAGE_NAME = Regex("[0-9]{5}\\.image")
 
 @Serializable
@@ -37,16 +38,25 @@ internal data class ReadingChapterPage(val pageId: String, val name: String, val
 }
 
 @Serializable
+internal data class ReadingChapterTextResource(val bytes: Long, val sha256: String, val crc32: Long, val name: String = "chapter.txt") {
+    init { require(name == "chapter.txt" && bytes in 1..MAX_CHAPTER_TEXT_BYTES.toLong() && READING_DOWNLOAD_HASH.matches(sha256) && crc32 in 0..0xffffffffL) }
+}
+
+@Serializable
 internal data class ReadingChapterManifest(val id: String, val kind: MediaKind, val pages: List<ReadingChapterPage>,
-    val archiveBytes: Long, val archiveSha256: String, val version: Int = 1) {
+    val archiveBytes: Long, val archiveSha256: String, val version: Int = 1, val text: ReadingChapterTextResource? = null) {
     init {
-        require(version == 1 && READING_DOWNLOAD_HASH.matches(id) && kind in setOf(MediaKind.MANGA, MediaKind.COMIC))
-        require(pages.size in 1..2000 && pages.map { it.pageId }.distinct().size == pages.size)
+        require(version == 1 && READING_DOWNLOAD_HASH.matches(id) && kind in READING_DOWNLOAD_KINDS)
+        require(if (kind == MediaKind.NOVEL) text != null else text == null && pages.isNotEmpty())
+        require(pages.size <= 2000 && pages.map { it.pageId }.distinct().size == pages.size)
         require(pages.map { it.name } == pages.indices.map { pageName(it) })
-        require(archiveBytes in 1..(pages.sumOf { it.bytes } + 1024L * pages.size + 65557) && READING_DOWNLOAD_HASH.matches(archiveSha256))
+        require(archiveBytes in 1..archiveLimit(pages, text) && READING_DOWNLOAD_HASH.matches(archiveSha256))
     }
     override fun toString() = "ReadingChapterManifest"
 }
+
+private fun archiveLimit(pages: List<ReadingChapterPage>, text: ReadingChapterTextResource?) =
+    pages.sumOf { it.bytes } + (text?.bytes ?: 0) + 1024L * (pages.size + if (text == null) 0 else 1) + 65557
 
 private fun pageName(index: Int): String {
     require(index in 0 until 2000)
@@ -85,7 +95,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
         val encoded = file.inputStream().use { it.readBytesBounded(MAX_CHAPTER_MANIFEST_BYTES) }
         check(extensionSha256(encoded) == record.artifactSha256)
         return storageJson.decodeFromJsonElement<ReadingChapterManifest>(extensionJson(encoded, MAX_CHAPTER_MANIFEST_BYTES)).also {
-            check(it.id == record.id && it.kind == record.ref.kind && it.pages.size == record.pageCount && it.archiveBytes == record.bytes)
+            check(it.id == record.id && it.kind == record.ref.kind && (if (it.kind == MediaKind.NOVEL) 0 else it.pages.size) == record.pageCount && it.archiveBytes == record.bytes)
         }
     }
 
@@ -151,12 +161,39 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
             page
         } }
 
+    suspend fun saveText(account: AccountScope, record: ReadingDownload, text: String): ReadingChapterTextResource = guarded(account) { writes.withLock {
+        require(record.ref.kind == MediaKind.NOVEL && record.status != ReadingDownloadStatus.DONE)
+        require(text.isNotBlank() && text.length <= MAX_CHAPTER_TEXT_BYTES && Charsets.UTF_8.newEncoder().canEncode(text))
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_CHAPTER_TEXT_BYTES)
+        val directory = directory(account, record)
+        check(!child(directory, "chapter.cbz").exists() && !child(directory, "manifest.json").exists())
+        val target = child(directory, "chapter.txt"); val partial = child(directory, "chapter.txt.part")
+        try {
+            val copied = FileOutputStream(partial).use { output ->
+                bytes.inputStream().use { copyChecked(it, output, MAX_CHAPTER_TEXT_BYTES.toLong()) }.also { output.fd.sync() }
+            }
+            verify(account)
+            val existing = try { if (target.isFile) inspect(target, MAX_CHAPTER_TEXT_BYTES.toLong()) else null }
+                catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+            if (existing != copied) check(partial.renameTo(target))
+            ReadingChapterTextResource(copied.bytes, copied.sha256, copied.crc32)
+        } finally { partial.delete() }
+    } }
+
+    private suspend fun entry(account: AccountScope, directory: File, zip: ZipOutputStream, name: String, content: Content) {
+        currentCoroutineContext().ensureActive(); verify(account)
+        zip.putNextEntry(ZipEntry(name).apply { method = ZipEntry.STORED; size = content.bytes; compressedSize = content.bytes; crc = content.crc32 })
+        child(directory, name).inputStream().use { check(copyChecked(it, zip, content.bytes) == content) }
+        zip.closeEntry()
+    }
+
     /** Manifest is published last. Commit the returned record to the index before cleaning loose pages. */
-    suspend fun publish(account: AccountScope, record: ReadingDownload, pages: List<ReadingChapterPage>): ReadingDownload = guarded(account) {
+    suspend fun publish(account: AccountScope, record: ReadingDownload, pages: List<ReadingChapterPage>, text: ReadingChapterTextResource? = null): ReadingDownload = guarded(account) {
         writes.withLock {
-            require(record.status != ReadingDownloadStatus.DONE && pages.size in 1..2000)
+            require(record.status != ReadingDownloadStatus.DONE && pages.size <= 2000)
             require(pages.map { it.name } == pages.indices.map { pageName(it) } && pages.map { it.pageId }.distinct().size == pages.size)
-            require(record.ref.kind in setOf(MediaKind.MANGA, MediaKind.COMIC))
+            require(if (record.ref.kind == MediaKind.NOVEL) text != null else text == null && pages.isNotEmpty())
             val directory = directory(account, record)
             val archive = child(directory, "chapter.cbz")
             val partial = child(directory, "chapter.cbz.part")
@@ -166,26 +203,20 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
                 if (manifest.exists()) {
                     val encoded = manifest.inputStream().use { it.readBytesBounded(MAX_CHAPTER_MANIFEST_BYTES) }
                     val value = storageJson.decodeFromJsonElement<ReadingChapterManifest>(extensionJson(encoded, MAX_CHAPTER_MANIFEST_BYTES))
-                    check(value.id == record.id && value.kind == record.ref.kind && value.pages == pages)
+                    check(value.id == record.id && value.kind == record.ref.kind && value.pages == pages && value.text == text)
                     val content = inspect(archive, value.archiveBytes)
                     check(content.bytes == value.archiveBytes && content.sha256 == value.archiveSha256)
                     return@withLock record.completed(value, encoded)
                 }
                 FileOutputStream(partial).use { output ->
                     ZipOutputStream(output).use { zip ->
-                        pages.forEach { page ->
-                            currentCoroutineContext().ensureActive(); verify(account)
-                            zip.putNextEntry(ZipEntry(page.name).apply {
-                                method = ZipEntry.STORED; size = page.bytes; compressedSize = page.bytes; crc = page.crc32
-                            })
-                            child(directory, page.name).inputStream().use { check(copyChecked(it, zip, page.bytes) == page.content()) }
-                            zip.closeEntry()
-                        }
+                        pages.forEach { entry(account, directory, zip, it.name, it.content()) }
+                        text?.let { entry(account, directory, zip, it.name, it.content()) }
                         zip.finish(); zip.flush(); output.fd.sync()
                     }
                 }
-                val content = inspect(partial, pages.sumOf { it.bytes } + 1024L * pages.size + 65557)
-                val value = ReadingChapterManifest(record.id, record.ref.kind, pages.toList(), content.bytes, content.sha256)
+                val content = inspect(partial, archiveLimit(pages, text))
+                val value = ReadingChapterManifest(record.id, record.ref.kind, pages.toList(), content.bytes, content.sha256, text = text)
                 val encoded = storageJson.encodeToString(value).toByteArray(Charsets.UTF_8)
                 check(encoded.size <= MAX_CHAPTER_MANIFEST_BYTES)
                 FileOutputStream(manifestPart).use { it.write(encoded); it.fd.sync() }
@@ -216,12 +247,15 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
                     val entries = zip.entries(); var index = 0
                     while (entries.hasMoreElements()) {
                         val entry = entries.nextElement()
-                        check(index < value.pages.size)
-                        val page = value.pages[index++]
-                        check(!entry.isDirectory && entry.name == page.name && entry.method == ZipEntry.STORED &&
-                            entry.size == page.bytes && entry.compressedSize == page.bytes && entry.crc == page.crc32)
+                        check(index < value.pages.size + if (value.text == null) 0 else 1)
+                        val page = value.pages.getOrNull(index)
+                        val content = page?.content() ?: requireNotNull(value.text).content()
+                        val name = page?.name ?: requireNotNull(value.text).name
+                        index++
+                        check(!entry.isDirectory && entry.name == name && entry.method == ZipEntry.STORED &&
+                            entry.size == content.bytes && entry.compressedSize == content.bytes && entry.crc == content.crc32)
                     }
-                    check(index == value.pages.size)
+                    check(index == value.pages.size + if (value.text == null) 0 else 1)
                     ReadingArchiveSession(zip, archive, modified, value, images, verify = { verify(account) }, released = {
                         session?.let { sessions.remove(it) }; archiveSlots.release()
                     }).also { session = it; sessions[it] = directory }
@@ -235,6 +269,38 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
         }
     }
 
+    /** A process may die after durable publication but before the metadata transaction. */
+    suspend fun recoverPublished(account: AccountScope, record: ReadingDownload): ReadingDownload? {
+        val candidate = guarded(account) { writes.withLock {
+            val directory = directory(account, record, create = false)
+            val file = child(directory, "manifest.json")
+            if (!file.isFile) return@withLock null
+            val encoded = file.inputStream().use { it.readBytesBounded(MAX_CHAPTER_MANIFEST_BYTES) }
+            val value = storageJson.decodeFromJsonElement<ReadingChapterManifest>(extensionJson(encoded, MAX_CHAPTER_MANIFEST_BYTES))
+            check(value.id == record.id && value.kind == record.ref.kind)
+            record.completed(value, encoded)
+        } } ?: return null
+        open(account, candidate).use { }
+        return candidate
+    }
+
+    /** Only after DONE commits: retain staging until the complete replacement archive authenticates. */
+    suspend fun cleanupStaging(account: AccountScope, record: ReadingDownload) = guarded(account) { writes.withLock {
+        val directory = directory(account, record, create = false)
+        val existing = directory.listFiles().orEmpty()
+        if (existing.none { it.name != "chapter.cbz" && it.name != "manifest.json" }) return@withLock
+        val value = manifest(directory, record)
+        val content = inspect(child(directory, "chapter.cbz"), value.archiveBytes)
+        check(content.bytes == value.archiveBytes && content.sha256 == value.archiveSha256)
+        verify(account)
+        val names = value.pages.flatMap { listOf(it.name, it.name + ".json") } + listOfNotNull(value.text?.name)
+        names.forEach { name ->
+            currentCoroutineContext().ensureActive()
+            val file = child(directory, name)
+            check(!file.exists() || file.delete())
+        }
+    } }
+
     /** Retire every native lease before deleting only this chapter's flat, confined files. */
     suspend fun remove(account: AccountScope, record: ReadingDownload) = guarded(account) { writes.withLock {
         val directory = directory(account, record, create = false)
@@ -242,7 +308,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
         sessions.entries.filter { it.value == directory }.forEach { it.key.closeAndJoin() }
         val entries = requireNotNull(directory.listFiles())
         check(entries.size <= 4016)
-        val names = Regex("([0-9]{5}\\.image(\\.json)?|chapter\\.cbz|manifest\\.json)(\\.part)?")
+        val names = Regex("([0-9]{5}\\.image(\\.json)?|chapter\\.(cbz|txt)|manifest\\.json)(\\.part)?")
         check(entries.all { names.matches(it.name) && child(directory, it.name).isFile })
         verify(account)
         entries.forEach { check(it.delete()) }
@@ -267,26 +333,39 @@ internal class ReadingArchiveSession internal constructor(private val zip: ZipFi
 
     suspend fun validate() { requireCurrent(); verify(); requireCurrent() }
 
+    private suspend fun <T> read(block: suspend () -> T): T = coroutineScope {
+        val job = currentCoroutineContext().job
+        synchronized(lock) { check(!closed); jobs.add(job) }
+        try { reads.withLock { block() } }
+        finally { synchronized(lock) { jobs.remove(job); if (closed && jobs.isEmpty()) closeHandle() } }
+    }
+
     suspend fun page(index: Int): SourceImageFile {
         var lease: SourceImageFile? = null
         try {
-            return coroutineScope {
-                val job = currentCoroutineContext().job
-                synchronized(lock) { check(!closed); jobs.add(job) }
-                try {
-                    reads.withLock {
-                        val page = manifest.pages.getOrNull(index) ?: throw IOException("Downloaded page is unavailable")
-                        images.stage(validate = ::validate) { output ->
-                            zip.getInputStream(zip.getEntry(page.name)).use { check(copyChecked(it, output, page.bytes) == page.content()) }
-                        }.also { lease = it }
-                    }
-                } finally {
-                    synchronized(lock) { jobs.remove(job); if (closed && jobs.isEmpty()) closeHandle() }
-                }
+            return read {
+                val page = manifest.pages.getOrNull(index) ?: throw IOException("Downloaded page is unavailable")
+                images.stage(validate = ::validate) { output ->
+                    zip.getInputStream(zip.getEntry(page.name)).use { check(copyChecked(it, output, page.bytes) == page.content()) }
+                }.also { lease = it }
             }
         } catch (cancelled: CancellationException) { lease?.close(); throw cancelled }
         catch (_: Exception) { lease?.close(); throw IOException("Downloaded page is unavailable") }
     }
+
+    suspend fun text(): String = try {
+        withContext(Dispatchers.IO) { read {
+            validate()
+            val text = requireNotNull(manifest.text)
+            val output = java.io.ByteArrayOutputStream()
+            zip.getInputStream(zip.getEntry(text.name)).use { check(copyChecked(it, output, text.bytes) == text.content()) }
+            validate()
+            Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString()
+        } }
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { throw IOException("Downloaded chapter text is unavailable") }
 
     override fun close() {
         val active = synchronized(lock) {
@@ -303,9 +382,10 @@ internal class ReadingArchiveSession internal constructor(private val zip: ZipFi
 
 private data class Content(val bytes: Long, val sha256: String, val crc32: Long)
 private fun ReadingDownload.completed(manifest: ReadingChapterManifest, encoded: ByteArray) = copy(status = ReadingDownloadStatus.DONE,
-    pageCount = manifest.pages.size, pagesDone = manifest.pages.size, bytes = manifest.archiveBytes,
+    pageCount = if (ref.kind == MediaKind.NOVEL) 0 else manifest.pages.size, pagesDone = if (ref.kind == MediaKind.NOVEL) 0 else manifest.pages.size, bytes = manifest.archiveBytes,
     artifactSha256 = extensionSha256(encoded), failure = null)
 private fun ReadingChapterPage.content() = Content(bytes, sha256, crc32)
+private fun ReadingChapterTextResource.content() = Content(bytes, sha256, crc32)
 private suspend fun inspect(file: File, limit: Long): Content = file.inputStream().use { copyChecked(it, null, limit) }
 private suspend fun copyChecked(input: InputStream, output: OutputStream?, limit: Long): Content {
     val digest = MessageDigest.getInstance("SHA-256"); val crc = CRC32()

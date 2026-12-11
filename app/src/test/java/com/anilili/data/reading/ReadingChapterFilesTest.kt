@@ -223,4 +223,17 @@ class ReadingChapterFilesTest {
         assertFalse(root.walkTopDown().any { it.name == "chapter.cbz" })
         second.close(); replacement.close()
     }
+
+    @Test fun schemaOneImageManifestsWithoutTextStillReadAndCommittedCleanupDropsOnlyDuplicates() = runBlocking<Unit> {
+        val done = files.publish(account, record, listOf(save(0)))
+        val manifest = owned("manifest.json")
+        val value = kotlinx.serialization.json.Json.parseToJsonElement(manifest.readText()) as kotlinx.serialization.json.JsonObject
+        val legacy = kotlinx.serialization.json.JsonObject(value - "text").toString().toByteArray(Charsets.UTF_8)
+        manifest.writeBytes(legacy)
+        val old = done.copy(artifactSha256 = com.anilili.data.extensions.extensionSha256(legacy))
+        files.open(account, old).use { it.page(0).use { page -> assertArrayEquals(png, page.file.readBytes()) } }
+        files.cleanupStaging(account, old)
+        assertFalse(root.walkTopDown().any { it.name.endsWith(".image") || it.name.endsWith(".image.json") })
+        files.open(account, old).use { it.page(0).use { page -> assertArrayEquals(png, page.file.readBytes()) } }
+    }
 }

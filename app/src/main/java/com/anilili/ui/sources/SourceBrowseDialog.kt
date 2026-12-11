@@ -86,7 +86,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                     if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
                 }
                 state.units?.let { units ->
-                    if (units.any { it.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && it.unavailable == null }) item {
+                    if (units.any { it.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL) && it.unavailable == null }) item {
                         MidnightQuietAction("Download chapters", { downloadPicker = true }, enabled = !state.busy)
                     }
                     if (units.isEmpty()) item { Text("This source returned no chapters or episodes.") }
@@ -101,6 +101,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                             if (unit.media.kind == MediaKind.NOVEL && unit.unavailable == null) {
                                 MidnightQuietAction("Read", { vm.readNovel(unit) }, enabled = !state.busy)
                                 MidnightQuietAction("Preview", { vm.readNovel(unit, preview = true) }, enabled = !state.busy)
+                                MidnightQuietAction("Download", { vm.downloadChapters(listOf(unit)) }, enabled = !state.busy)
                             }
                             if (unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && unit.unavailable == null) {
                                 MidnightQuietAction("Read", { vm.readImages(unit) }, enabled = !state.busy)

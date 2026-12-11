@@ -10,6 +10,7 @@ import com.anilili.data.reading.*
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.*
 import com.anilili.ui.sources.SourceImageReaderState
+import com.anilili.ui.sources.SourceNovelReaderState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -21,7 +22,8 @@ internal fun ReadingDownload.offlineUnit(profile: String) = SourceMediaUnit(prof
 
 internal data class ReadingDownloadsState(val rows: List<ReadingDownload> = emptyList(), val total: Long = 0, val offset: Int = 0,
     val loading: Boolean = true, val busy: Boolean = false, val reader: SourceImageReaderState? = null,
-    val message: String? = null, val saveFailed: Boolean = false, val account: AccountScope? = null, val unavailable: Set<String> = emptySet())
+    val message: String? = null, val saveFailed: Boolean = false, val account: AccountScope? = null, val unavailable: Set<String> = emptySet(),
+    val novel: SourceNovelReaderState? = null)
 
 internal class ReadingDownloadsViewModel(
     private val database: MediaDatabase = AppGraph.mediaDatabase,
@@ -48,7 +50,15 @@ internal class ReadingDownloadsViewModel(
         save = {
             progress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = false,
                 pageFraction = it.fraction, pageId = it.pageId, account = it.account)
-            _state.update { value -> value.copy(saveFailed = false) }
+            _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
+        },
+        failed = { _state.update { it.copy(saveFailed = true, message = "Reading progress could not be saved. Check storage and retry.") } })
+    private val novelWriter = ReadingProgressWriter<NovelProgressMark>(viewModelScope,
+        accept = { it.stamp == stamp() && it.account == owner },
+        save = {
+            progress.save(it.profileId, it.media, it.unitId, it.permille, 1000, privateSession = false,
+                textOffset = it.offset, textRevision = it.revision, account = it.account)
+            _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
         },
         failed = { _state.update { it.copy(saveFailed = true, message = "Reading progress could not be saved. Check storage and retry.") } })
 
@@ -93,7 +103,7 @@ internal class ReadingDownloadsViewModel(
         operation?.cancel(); operation = null
         _state.value.reader?.archive?.close()
         chapterRecords = emptyList(); currentRecord = null
-        _state.update { it.copy(reader = null, busy = false, saveFailed = false) }
+        _state.update { it.copy(reader = null, novel = null, busy = false, saveFailed = false) }
     }
 
     private suspend fun requireOwner(account: AccountScope, mark: Pair<String?, Long>) {
@@ -104,18 +114,18 @@ internal class ReadingDownloadsViewModel(
 
     fun open(record: ReadingDownload) {
         val account = owner ?: return
-        if (state.value.busy || record.status != ReadingDownloadStatus.DONE || record.ref.kind !in setOf(MediaKind.MANGA, MediaKind.COMIC)) return
+        if (state.value.busy || record.status != ReadingDownloadStatus.DONE) return
         val mark = stamp()
         _state.update { it.copy(busy = true, message = null) }
         operation = viewModelScope.launch {
             var opened: ReadingArchiveSession? = null
             try {
-                try { writer.flush()?.await() }
+                try { flush() }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { _state.update { it.copy(saveFailed = true, message = "Save the current position before opening another chapter, or choose Leave without saving.") }; return@launch }
                 requireOwner(account, mark)
                 _state.value.reader?.archive?.closeAndJoin()
-                _state.update { it.copy(reader = null) }
+                _state.update { it.copy(reader = null, novel = null) }
                 val current = requireNotNull(downloads.get(account, record.id))
                 check(current.status == ReadingDownloadStatus.DONE && !(hideAdult.value && current.isAdult == true))
                 opened = files.open(account, current)
@@ -124,13 +134,25 @@ internal class ReadingDownloadsViewModel(
                 val units = withContext(Dispatchers.Default) { ascendingReadingChapters(siblings.map { it.offlineUnit(account.profileId) }) }
                 val selected = units.single { it.unitId == current.unitId }
                 val index = units.indexOf(selected)
-                val ids = session.manifest.pages.map { it.pageId }
-                val (page, fraction) = progress.imageResume(account.profileId, current.ref, current.unitId, ids)
-                requireOwner(account, mark); session.validate()
-                chapterRecords = siblings; currentRecord = current
-                _state.update { it.copy(reader = SourceImageReaderState(selected, false, pageIds = ids, page = page, fraction = fraction,
-                    previous = units.getOrNull(index - 1), next = units.getOrNull(index + 1),
-                    chapterLabel = "Saved chapter ${index + 1} of ${units.size}", account = account, chapters = units, archive = session), saveFailed = false) }
+                val label = "Saved chapter ${index + 1} of ${units.size}"
+                if (current.ref.kind == MediaKind.NOVEL) {
+                    val text = session.text()
+                    val document = withContext(Dispatchers.Default) { novelDocument(text) }
+                    val (permille, offset) = progress.novelResume(account.profileId, current.ref, current.unitId, document.revision)
+                    val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
+                    requireOwner(account, mark); session.validate(); session.closeAndJoin()
+                    chapterRecords = siblings; currentRecord = current
+                    _state.update { it.copy(novel = SourceNovelReaderState(selected, false, document, anchor, units.getOrNull(index - 1),
+                        units.getOrNull(index + 1), label, account, units), saveFailed = false) }
+                } else {
+                    val ids = session.manifest.pages.map { it.pageId }
+                    val (page, fraction) = progress.imageResume(account.profileId, current.ref, current.unitId, ids)
+                    requireOwner(account, mark); session.validate()
+                    chapterRecords = siblings; currentRecord = current
+                    _state.update { it.copy(reader = SourceImageReaderState(selected, false, pageIds = ids, page = page, fraction = fraction,
+                        previous = units.getOrNull(index - 1), next = units.getOrNull(index + 1),
+                        chapterLabel = label, account = account, chapters = units, archive = session), saveFailed = false) }
+                }
                 opened = null
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (mark == stamp()) {
@@ -151,7 +173,16 @@ internal class ReadingDownloadsViewModel(
         if (state.value.busy || reader.unit !== unit || page !in 0 until reader.pageCount || !fraction.isFinite() || fraction !in 0.0..1.0) return
         writer.position(ImageProgressMark(account.profileId, unit.media, unit.unitId, page, reader.pageCount, reader.pageIds[page], fraction, stamp(), account))
     }
-    suspend fun flush() { writer.flush()?.await() }
+    fun novelPosition(unit: SourceMediaUnit, offset: Int, permille: Int) {
+        val reader = state.value.novel ?: return
+        val document = reader.document ?: return
+        val account = reader.account ?: return
+        if (state.value.busy || reader.unit !== unit || !document.hasContent) return
+        novelWriter.position(NovelProgressMark(account.profileId, unit.media, unit.unitId, document.revision,
+            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), account))
+    }
+    private fun pendingSaves() = listOfNotNull(writer.flush(), novelWriter.flush())
+    suspend fun flush() { pendingSaves().awaitAll() }
     fun back() {
         if (state.value.busy) return
         val mark = stamp(); _state.update { it.copy(busy = true) }
@@ -175,6 +206,6 @@ internal class ReadingDownloadsViewModel(
     }
     fun leaveUnsaved() { if (state.value.saveFailed && !state.value.busy) { epoch++; retireReader() } }
     fun show() { availability.clear(); visible.value = true }
-    fun stop() { writer.flush(); retireReader(); visible.value = false }
+    fun stop() { pendingSaves(); retireReader(); visible.value = false }
     override fun onCleared() { stop() }
 }

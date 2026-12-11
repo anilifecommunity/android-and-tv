@@ -47,16 +47,19 @@ class ReadingDownloadsViewModelTest {
         }
         assertTrue("Reader did not reach the expected state", condition())
     }
-    private fun saved(index: Int, group: String = "Group", number: String = "$index"): ReadingDownload = runBlocking {
+    private fun saved(index: Int, group: String = "Group", number: String = "$index", kind: MediaKind = MediaKind.MANGA, body: String = "Novel text"): ReadingDownload = runBlocking {
         val source = MediaSourceRef("quickjs", "repository", "source", "title", IdentityProvenance("fixture"))
-        val ref = MediaRef(MediaKind.MANGA, source.mediaKey(MediaKind.MANGA), emptyList(), sourceRef = source)
+        val ref = MediaRef(kind, source.mediaKey(kind), emptyList(), sourceRef = source)
         val unit = SourceMediaUnit("profile", "a".repeat(64), ref, "unit-$index-$group", "https://source.example/$index", "Chapter $number", number,
             null, group, null, null, null, null, null)
         val record = ReadingDownload(readingDownloadId("b".repeat(64), unit), ref, unit.unitId, "b".repeat(64), "Series", unit.title,
             ReadingDownloadStatus.DOWNLOADING, index.toString(16).padStart(32, '0'), index.toLong(), sourceOrdinal = number,
             groupId = readingDownloadGroupId("b".repeat(64), unit))
-        val page = images.stage(validate = {}) { it.write(png) }.use { files.savePage(account, record, 0, "image-sha256-" + index.toString(16).padStart(64, '0'), it) }
-        files.publish(account, record, listOf(page)).also { downloads.putMany(account, listOf(it)) }
+        val done = if (kind == MediaKind.NOVEL) files.publish(account, record, emptyList(), files.saveText(account, record, body)) else {
+            val page = images.stage(validate = {}) { it.write(png) }.use { files.savePage(account, record, 0, "image-sha256-" + index.toString(16).padStart(64, '0'), it) }
+            files.publish(account, record, listOf(page))
+        }
+        done.also { downloads.putMany(account, listOf(it)) }
     }
     @Before fun start() {
         context.deleteDatabase("offline-reader.db"); root().deleteRecursively()
@@ -127,5 +130,23 @@ class ReadingDownloadsViewModelTest {
         vm.retrySave(); waitFor { !vm.state.value.saveFailed && !vm.state.value.busy }
         vm.back(); waitFor { vm.state.value.reader == null && !vm.state.value.busy }
         assertEquals(0.5, runBlocking { progress.get(account.profileId, record.ref, record.unitId)!!.pageFraction!! }, 0.00001)
+    }
+
+    @Test fun offlineNovelKeepsItsTextRevisionOffsetAndGroupWithoutSourceAccess() {
+        val body = "First paragraph 📚.\n\n" + "A".repeat(9000)
+        val record = saved(1, number = "1.5", kind = MediaKind.NOVEL, body = body)
+        saved(2, number = "2.1", kind = MediaKind.NOVEL)
+        waitFor { vm.state.value.rows.size == 2 }
+        vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
+        val reader = vm.state.value.novel!!
+        assertEquals(novelDocument(body).revision, reader.document!!.revision)
+        assertEquals(body.length, reader.document.length)
+        assertEquals("", reader.unit.locator); assertEquals("2.1", reader.next!!.ordinal)
+        vm.novelPosition(reader.unit, 4096, 512); vm.back()
+        waitFor { vm.state.value.novel == null && !vm.state.value.busy }
+        vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
+        assertEquals(4096, vm.state.value.novel!!.offset)
+        profile.value = "another-profile"
+        waitFor { vm.state.value.novel == null && vm.state.value.account?.profileId == "another-profile" }
     }
 }
