@@ -40,6 +40,15 @@
       "adaptedSha256": "e958aefb02a6c9d8fb8edb0c20e654eed4d5407333278592de9b073728da8505"
     }
   ],
+  "updatePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvdXBkYXRlL2V4dGVuc2lvbl9hdXRvX3VwZGF0ZXIuZGFydA==",
+      "upstreamBlob": "fa12b0ac08c55ccdfd5dd9012994d2eaf983ebc0",
+      "originalSha256": "d1f468469730d1ee54b74dfaace663e2224c6845dc143e493ea04003240a1508",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceUpdateWorker.kt",
+      "adaptedSha256": "501274bc007bf634155ec923bff052d591169285c828dcfe3eb19493942f1cc3"
+    }
+  ],
   "adaptations": [
     "Route message channels through bounded native host Promises with fixed failure messages.",
     "Use per-source VM namespaces with prototype-free source/settings maps.",
@@ -48,6 +57,7 @@
     "Use standard JVM SHA256/AES-CTR and retained predecessor test vectors with bounded validated inputs.",
     "Extract plain text using the bounded Jsoup parser with one entity decoding pass and optional paragraph boundaries; never render the result as HTML.",
     "Decode ordered reading page/header references and chapter text off main with bounded URL/header/content validation; preserve literal text and structural legacy HTML extraction, ignore source-local filesystem paths and redact validation failures.",
-    "Retain the four source settings types and coercion/default rules with bounded forms, explicit unsupported-row notices and ambiguity rejection. Native Anilife controls save edits atomically to encrypted origin/profile-bound settings and preserve unknown fields."
+    "Retain the four source settings types and coercion/default rules with bounded forms, explicit unsupported-row notices and ambiguity rejection. Native Anilife controls save edits atomically to encrypted origin/profile-bound settings and preserve unknown fields.",
+    "Adapt installed-source updates through the same verified installer as manual updates, preserving selected origins and failed working versions. A bounded unique WorkManager job yields to foreground work, checkpoints an opaque owner cursor for fairness and skips the exact package rejected by a manual rollback. Native ecosystem updates follow their respective adapters."
   ]
 }

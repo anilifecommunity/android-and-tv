@@ -73,6 +73,7 @@ class SourceUpdateWorker(context: Context, params: WorkerParameters) : Coroutine
             }
             if (completed) Result.success() else Result.retry()
         } catch (_: TimeoutCancellationException) { Result.retry() }
+        catch (_: SourceWorkCancelled) { currentCoroutineContext().ensureActive(); Result.retry() }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { Result.retry() }
     }
