@@ -74,7 +74,12 @@ class QuickJsSourceSessionTest {
             try { old.call(SourceMethod.INFO); fail("Missing method") } catch (_: SourceMethodUnavailable) { }
             assertEquals(JsonPrimitive("text"), old.call(SourceMethod.TEXT))
         } finally { old.close() }
-        val broken = session("function getChapterContent(){throw new Error('private')}; function getText(){return 'hidden failure'}")
+        val reading = session("function getChapters(){return ['reading']}; function getText(){return '<p>Legacy</p>'}; function getChapterContent(){return 'alternate'}")
+        try {
+            assertEquals(buildJsonArray { add("reading") }, reading.call(SourceMethod.EPISODES))
+            assertEquals("Legacy", decodeSourceChapterText(reading.call(SourceMethod.TEXT)).text)
+        } finally { reading.close() }
+        val broken = session("function getText(){throw new Error('private')}; function getChapterContent(){return 'hidden failure'}")
         try {
             try { broken.call(SourceMethod.TEXT); fail("Primary failure must propagate") } catch (failure: QuickJsFailure) {
                 assertEquals("script", failure.reason)

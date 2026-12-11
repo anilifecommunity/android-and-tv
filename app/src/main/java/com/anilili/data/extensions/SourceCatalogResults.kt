@@ -1,0 +1,149 @@
+package com.anilili.data.extensions
+
+import com.anilili.data.model.*
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+
+/** Source-owned locators and headers are ephemeral, never portable library or route payloads. */
+internal class SourceMediaItem(val profileId: String, val ref: MediaRef, val locator: String, val title: String, val englishTitle: String?,
+    val cover: SourcePageImage?, val banner: SourcePageImage?, val genres: List<String>, val status: String?,
+    val isAdult: Boolean?, val score: Double?, val quality: String?, val dubBadge: String?,
+    val subCount: Long?, val dubCount: Long?, val claimedAliases: List<MediaAlias>) {
+    override fun toString(): String = "SourceMediaItem"
+}
+
+internal class SourceMediaPage(val items: List<SourceMediaItem>, val hasMore: Boolean?)
+internal class SourceMediaDetail(val item: SourceMediaItem, val description: String?, val author: String?, val artist: String?,
+    val units: List<SourceMediaUnit>?) {
+    override fun toString(): String = "SourceMediaDetail"
+}
+internal class SourceMediaUnit(val profileId: String, val media: MediaRef, val unitId: String, val locator: String, val title: String,
+    val ordinal: String?, val season: Long?, val scanlator: String?, val date: String?, val thumbnail: SourcePageImage?,
+    val description: String?, val filler: Boolean?, val unavailable: String?) {
+    val ref = MediaUnitRef(media.target, unitId)
+    val scanlatorLabel: String? get() = scanlator?.filterNot { it in '\u200b'..'\u200f' || it == '\ufeff' }
+    override fun toString(): String = "SourceMediaUnit"
+}
+
+internal class SourceCatalogOrigin(val baseUrl: String, val source: ExtensionPackage, val profileId: String = "default") {
+    init { require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl) }
+    private val repository = "origin-" + extensionSha256(baseUrl.toByteArray(Charsets.UTF_8))
+    private val evidence = IdentityProvenance("signed-extension-package")
+    fun ref(id: String, kind: MediaKind, format: String?): MediaRef {
+        require(kind in source.contentKinds)
+        val bound = MediaSourceRef(source.engine, repository, source.sourceId, extensionSha256(id.toByteArray(Charsets.UTF_8)), evidence)
+        return MediaRef(kind, bound.mediaKey(kind), emptyList(), format, bound)
+    }
+    fun requireOwned(ref: MediaRef) {
+        val bound = requireNotNull(ref.sourceRef)
+        require(bound.engine == source.engine && bound.repositoryId == repository && bound.providerId == source.sourceId && ref.kind in source.contentKinds)
+    }
+    override fun toString(): String = "SourceCatalogOrigin"
+}
+
+internal class InvalidSourceCatalogResult : IllegalArgumentException("Source returned invalid catalogue content")
+private val SOURCE_ORDINAL = Regex("-?[0-9]+(?:\\.[0-9]+)?")
+private suspend fun <T> decodeCatalog(block: suspend () -> T): T = withContext(Dispatchers.Default) {
+    try { block() } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { throw InvalidSourceCatalogResult() }
+}
+
+private fun JsonObject.sourceText(key: String, max: Int = 1024): String? = get(key)?.takeUnless { it == JsonNull }?.let { value ->
+    val primitive = value as? JsonPrimitive ?: error("Invalid source text")
+    require(primitive.isString && primitive.content.length <= max && Charsets.UTF_8.newEncoder().canEncode(primitive.content))
+    primitive.content
+}
+private fun JsonObject.sourceBoolean(key: String): Boolean? = get(key)?.takeUnless { it == JsonNull }?.let { value ->
+    val primitive = value as? JsonPrimitive ?: error("Invalid source boolean")
+    require(!primitive.isString); requireNotNull(primitive.booleanOrNull)
+}
+private fun JsonObject.sourceCount(key: String): Long? = get(key)?.takeUnless { it == JsonNull }?.extensionInteger(0)
+private fun JsonObject.locator(): String = requireNotNull(sourceText("url", 8192) ?: sourceText("id", 8192)).also {
+    require(it.isNotBlank() && it.none { character -> character < ' ' || character == '\u007f' })
+}
+private suspend fun JsonObject.artwork(key: String, headers: String = "coverHeaders"): SourcePageImage? {
+    val url = sourceText(key, 8192)?.takeIf { it.isNotEmpty() } ?: return null
+    return decodeSourcePages(JsonArray(listOf(buildJsonObject {
+        put("url", url); this@artwork[headers]?.let { put("headers", it) }
+    }))).single()
+}
+
+private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement): SourceMediaItem {
+    val row = value as? JsonObject ?: error("Invalid source item")
+    val locator = row.locator()
+    val id = row.sourceText("id", 8192)?.takeIf { it.isNotBlank() } ?: locator
+    val title = requireNotNull(row.sourceText("title")).also { require(it.isNotBlank()) }
+    val type = row.sourceText("type", 32)?.lowercase()
+    val kind = when (type) {
+        "anime" -> MediaKind.ANIME
+        "movie" -> MediaKind.MOVIE
+        "tv", "series" -> MediaKind.TV
+        "manga", "manhwa", "manhua", "webtoon" -> if (MediaKind.MANGA !in origin.source.contentKinds && MediaKind.COMIC in origin.source.contentKinds) MediaKind.COMIC else MediaKind.MANGA
+        "comic" -> MediaKind.COMIC
+        "novel" -> MediaKind.NOVEL
+        null -> origin.source.contentKinds.singleOrNull() ?: error("Ambiguous source item kind")
+        else -> error("Unsupported source item kind")
+    }
+    val format = row.sourceText("format", 32) ?: type?.takeIf { it in setOf("manhwa", "manhua", "webtoon") }?.uppercase()
+    val ref = origin.ref(id, kind, format)
+    val genres = row["genres"]?.takeUnless { it == JsonNull }?.extensionArray(64)?.map { it.extensionString(256) }.orEmpty()
+    val score = row["score"]?.takeUnless { it == JsonNull }?.let {
+        val number = it as? JsonPrimitive ?: error("Invalid source score")
+        require(!number.isString); requireNotNull(number.doubleOrNull).also { n -> require(n.isFinite() && n in 0.0..100.0) }
+    }
+    val aliases = mutableListOf<MediaAlias>()
+    for ((field, namespace) in mapOf("anilistId" to if (kind == MediaKind.ANIME) "anilist:anime" else "anilist:manga",
+        "malId" to if (kind == MediaKind.ANIME) "mal:anime" else "mal:manga")) {
+        row[field]?.takeUnless { it == JsonNull }?.let {
+            if (kind in setOf(MediaKind.ANIME, MediaKind.MANGA, MediaKind.NOVEL)) aliases += MediaAlias(namespace,
+                JsonPrimitive(it.extensionInteger()), false, IdentityProvenance("source-claim"))
+        }
+    }
+    if (kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV)) {
+        val isTv = row.sourceBoolean("tmdbIsTv") ?: when (kind) { MediaKind.MOVIE -> false; MediaKind.TV -> true; else -> null }
+        row["tmdbId"]?.takeUnless { it == JsonNull }?.let { if (isTv != null) aliases += MediaAlias(if (isTv) "tmdb:tv" else "tmdb:movie",
+            JsonPrimitive(it.extensionInteger()), false, IdentityProvenance("source-claim")) }
+        row.sourceText("imdbId", 32)?.let { aliases += MediaAlias("imdb", JsonPrimitive(it), false, IdentityProvenance("source-claim")) }
+    }
+    val adult = when {
+        origin.source.visibility == "adult" -> true
+        else -> row.sourceBoolean("isAdult") ?: if (origin.source.visibility == "general") false else null
+    }
+    return SourceMediaItem(origin.profileId, ref, locator, title, row.sourceText("englishTitle"), row.artwork("cover"), row.artwork("banner", "bannerHeaders"),
+        genres, row.sourceText("status", 64), adult, score, row.sourceText("quality", 128), row.sourceText("dubBadge", 128),
+        row.sourceCount("subCount"), row.sourceCount("dubCount"), aliases)
+}
+
+internal suspend fun decodeSourceMediaPage(origin: SourceCatalogOrigin, value: JsonElement): SourceMediaPage = decodeCatalog {
+    // shortcut: 300 items per source page; add an explicit larger-page contract if a real provider needs it.
+    val rows = if (value is JsonObject) value.getValue("items").extensionArray(300) else value.extensionArray(300)
+    val more = (value as? JsonObject)?.sourceBoolean("hasMore")
+    SourceMediaPage(rows.map { mediaItem(origin, it) }, more)
+}
+
+internal suspend fun decodeSourceMediaDetail(origin: SourceCatalogOrigin, value: JsonElement, expected: MediaRef? = null): SourceMediaDetail = decodeCatalog {
+    val row = value as? JsonObject ?: error("Invalid source detail")
+    val item = mediaItem(origin, row)
+    expected?.let { require(item.ref.target == it.target) }
+    val units = row["chapters"]?.takeUnless { it == JsonNull } ?: row["episodes"]?.takeUnless { it == JsonNull }
+    SourceMediaDetail(item, row.sourceText("description", 128 * 1024), row.sourceText("author", 4096), row.sourceText("artist", 4096),
+        units?.let { decodeSourceMediaUnits(origin, item.ref, it) })
+}
+
+internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: MediaRef, value: JsonElement): List<SourceMediaUnit> = decodeCatalog {
+    origin.requireOwned(media)
+    value.extensionArray(20_000).map { raw ->
+        val row = raw as? JsonObject ?: error("Invalid source unit")
+        val locator = row.locator()
+        val id = row.sourceText("id", 8192)?.takeIf { it.isNotBlank() } ?: locator
+        val scanlator = row.sourceText("scanlator", 1024)
+        val ordinal = row["number"]?.takeUnless { it == JsonNull }?.let {
+            val primitive = it as? JsonPrimitive ?: error("Invalid source ordinal")
+            primitive.content.also { text -> require(text.length <= 64 && SOURCE_ORDINAL.matches(text)) }
+        }
+        val unitId = "u-" + extensionSha256(extensionCanonical(JsonArray(listOf(JsonPrimitive(id), JsonPrimitive(locator), scanlator?.let(::JsonPrimitive) ?: JsonNull))))
+        SourceMediaUnit(origin.profileId, media, unitId, locator, row.sourceText("title")?.takeIf { it.isNotBlank() } ?: "Untitled unit", ordinal,
+            row.sourceCount("season"), scanlator, row.sourceText("date", 256), row.artwork("thumbnail", "thumbnailHeaders"),
+            row.sourceText("description", 128 * 1024), row.sourceBoolean("filler"), row.sourceText("unavailable", 1024))
+    }
+}

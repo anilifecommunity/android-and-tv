@@ -17,7 +17,7 @@ class OfficialQuickJsSourcesTest {
     private fun resource(name: String): ByteArray = javaClass.classLoader!!
         .getResourceAsStream("extension-contract/$name")!!.use { it.readBytes() }
 
-    private suspend fun withSource(id: String, documents: Map<String, String>, block: suspend (QuickJsSourceSession) -> Unit) {
+    private suspend fun withSource(id: String, documents: Map<String, String>, block: suspend (QuickJsSourceSession, ExtensionPackage) -> Unit) {
         val envelope = Json.parseToJsonElement(resource("official-feed-sequence-3.json").toString(Charsets.UTF_8)).jsonObject
         val feed = Json.parseToJsonElement(Base64.getUrlDecoder().decode(envelope.getValue("payload").jsonPrimitive.content).toString(Charsets.UTF_8)).jsonObject
         val entry = feed.getValue("packages").jsonArray.map { it.jsonObject }.single { it["sourceId"] == JsonPrimitive(id) }
@@ -58,7 +58,7 @@ class OfficialQuickJsSourcesTest {
             File("src/main/assets/extensions/predecessor-bootstrap.js").readText(), host = host)
         try {
             assertEquals(JsonPrimitive(source.version), runtime.call(SourceMethod.INFO).jsonObject["version"])
-            block(runtime)
+            block(runtime, source)
             assertTrue(server.requestCount > 0)
         } finally { runtime.close(); server.shutdown() }
     }
@@ -69,18 +69,25 @@ class OfficialQuickJsSourcesTest {
             "/ebooks/search/" to """<li class="booklink"><a href="/ebooks/123"><span class="title">Fixture Book</span><span class="subtitle">Fixture Author</span></a></li>""",
             "/ebooks/123" to """<table><td itemprop="headline">Fixture Book</td></table><a itemprop="creator">Fixture Author</a>""",
             "/cache/epub/123/pg123-images.html" to "<html><body>Leading<h2>Fixture chapter</h2><p>Only synthetic text &amp;lt;script&amp;gt; &lt;literal&gt; 😀.</p><ScRiPt>privateScript()</SCRIPT ><style>privateStyle{}</style ><p>Final<br>line.</p></body></html>",
-        )) { runtime ->
+        )) { runtime, source ->
+            val origin = SourceCatalogOrigin(ExtensionRepositoryTrust.Official.baseUrl, source)
             val found = runtime.call(SourceMethod.SEARCH, buildJsonArray { add("fixture"); add(1) }).jsonArray.single().jsonObject
+            val typed = decodeSourceMediaPage(origin, JsonArray(listOf(found))).items.single()
+            assertEquals(MediaKind.NOVEL, typed.ref.kind)
             assertEquals(JsonPrimitive("Fixture Book"), found["title"])
             assertEquals(JsonPrimitive("novel"), found["type"])
             val detail = runtime.call(SourceMethod.DETAIL, buildJsonArray { add(bookUrl) }).jsonObject
+            val typedDetail = decodeSourceMediaDetail(origin, detail, typed.ref)
+            assertEquals("Fixture Author", typedDetail.author)
             assertEquals(JsonPrimitive("Fixture Author"), detail["author"])
             val chapters = runtime.call(SourceMethod.CHAPTERS, buildJsonArray { add(bookUrl) }).jsonArray
             assertEquals(detail["chapters"], chapters)
             assertEquals(1, chapters.size)
+            assertEquals(typedDetail.units!!.map { it.ref }, decodeSourceMediaUnits(origin, typed.ref, chapters).map { it.ref })
             val content = runtime.call(SourceMethod.TEXT, buildJsonArray { add(chapters.single().jsonObject.getValue("url")) }).jsonObject
             assertEquals(JsonPrimitive("Leading\n\nFixture chapter\n\nOnly synthetic text &lt;script&gt; <literal> 😀.\n\nFinal\nline."), content["text"])
             assertEquals(JsonPrimitive(""), content["nextUrl"])
+            assertEquals(content.getValue("text").jsonPrimitive.content, decodeSourceChapterText(content).text)
             assertTrue(runtime.call(SourceMethod.SETTINGS).jsonArray.isNotEmpty())
         }
     }
@@ -93,18 +100,24 @@ class OfficialQuickJsSourcesTest {
             "/search" to """<a href="/manga/1/fixture"><figure><img src="https://images.example/cover.jpg"></figure></a><a href="/manga/1/fixture"><div class="line-clamp-2">Fixture Manga</div></a>""",
             "/manga/1/fixture" to detail,
             "/chapters/1-1000/fixture" to """<img class="js-page" data-src="https://images.example/page-1.jpg"><img class="js-page" data-src="https://images.example/page-2.jpg">""",
-        )) { runtime ->
+        )) { runtime, source ->
+            val origin = SourceCatalogOrigin(ExtensionRepositoryTrust.Official.baseUrl, source)
             val found = runtime.call(SourceMethod.SEARCH, buildJsonArray { add("fixture"); add(1) }).jsonArray.single().jsonObject
+            val typed = decodeSourceMediaPage(origin, JsonArray(listOf(found))).items.single()
+            assertEquals(MediaKind.MANGA, typed.ref.kind)
             assertEquals(JsonPrimitive("Fixture Manga"), found["title"])
             val result = runtime.call(SourceMethod.DETAIL, buildJsonArray { add(mangaUrl) }).jsonObject
+            val typedDetail = decodeSourceMediaDetail(origin, result, typed.ref)
             assertEquals(JsonPrimitive("manga"), result["type"])
             val chapters = runtime.call(SourceMethod.CHAPTERS, buildJsonArray { add(mangaUrl) }).jsonArray
             assertEquals(result["chapters"], chapters)
             assertEquals(JsonPrimitive(chapterUrl), chapters.single().jsonObject["url"])
+            assertEquals(typedDetail.units!!.single().ref, decodeSourceMediaUnits(origin, typed.ref, chapters).single().ref)
             val pages = runtime.call(SourceMethod.PAGES, buildJsonArray { add(chapterUrl) }).jsonArray
             assertEquals(listOf("https://images.example/page-1.jpg", "https://images.example/page-2.jpg"), pages.map { it.jsonObject.getValue("url").jsonPrimitive.content })
             assertEquals(listOf(0, 1), pages.map { it.jsonObject.getValue("index").jsonPrimitive.int })
             assertTrue(pages.all { it.jsonObject.getValue("headers").jsonObject["Referer"] == JsonPrimitive("https://mangapill.com/") })
+            assertEquals(listOf("https://images.example/page-1.jpg", "https://images.example/page-2.jpg"), decodeSourcePages(pages).map { it.url })
             try { runtime.call(SourceMethod.SETTINGS); fail("Undeclared settings") } catch (_: SourceMethodUnavailable) { }
         }
     }

@@ -41,7 +41,8 @@ internal suspend fun decodeSourcePages(value: JsonElement): List<SourcePageImage
 }
 
 internal suspend fun decodeSourceChapterText(value: JsonElement): SourceChapterText = decodeReadingOutput {
-    val chapter = value as? JsonObject ?: error("Invalid source chapter text")
+    val chapter = if (value is JsonPrimitive && value.isString) buildJsonObject { put("html", value) }
+        else value as? JsonObject ?: error("Invalid source chapter text")
     fun text(field: String): String? = chapter[field]?.takeUnless { it == JsonNull }?.let {
         val primitive = it as? JsonPrimitive ?: error("Invalid source chapter field")
         require(primitive.isString) { "Invalid source chapter field" }

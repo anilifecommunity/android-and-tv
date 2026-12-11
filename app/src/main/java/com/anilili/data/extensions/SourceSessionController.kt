@@ -9,6 +9,11 @@ import kotlinx.serialization.json.*
 internal class SourceWorkCancelled : CancellationException("Source work was retired")
 internal class SourceQueueFull : IllegalStateException("Source request queue is full")
 
+internal class SourceCallResult(val installation: InstalledExtensionSource, val source: ExtensionPackage,
+    val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement) {
+    override fun toString(): String = "SourceCallResult"
+}
+
 /** Only requested installed sources execute; idle contexts close before a replacement is admitted. */
 internal class SourceSessionController(
     private val registry: ExtensionRepositoryRegistry,
@@ -72,6 +77,17 @@ internal class SourceSessionController(
 
     suspend fun call(ownerKey: String, route: String, method: SourceMethod,
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000): JsonElement =
+        callWithReceipt(ownerKey, route, method, arguments, background, timeoutMillis).value
+
+    suspend fun requireCurrent(result: SourceCallResult) {
+        check(result.profileId == profileId() && isEnabled(result.installation.ownerKey)
+            && registry.installedAuthority(result.installation.ownerKey) == result.authoritySha256
+            && configuration(settings(result.installation)) == result.configurationSha256) { "Source result is no longer current" }
+    }
+
+    suspend fun callWithReceipt(ownerKey: String, route: String, method: SourceMethod,
+        arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000,
+        expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null): SourceCallResult =
         withContext(Dispatchers.Default) {
             require(EXTENSION_HASH.matches(ownerKey) && route.length in 1..128 && route.none { it < ' ' })
             require(timeoutMillis in 1..60_000)
@@ -79,6 +95,7 @@ internal class SourceSessionController(
             require(extensionCanonical(arguments).size <= 1024 * 1024)
             coroutineScope {
                 val request = Request(currentCoroutineContext().job, profileId() to ownerKey, route, background)
+                check(expectedProfile == null || request.key.first == expectedProfile) { "Source request profile changed" }
                 mutex.withLock {
                     check(!closed) { "Source controller is closed" }
                     if (background && playing.value) throw SourceWorkCancelled()
@@ -94,6 +111,7 @@ internal class SourceSessionController(
                             ensureActive()
                             check(request.key.first == profileId() && isEnabled(ownerKey)) { "Source is disabled or profile changed" }
                             val installed = registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi)
+                            expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.artifacts.source).requireOwned(it) }
                             val values = settings(installed.installation)
                             val binding = Binding(installed.installation, installed.authoritySha256, configuration(values))
                             if (entry.binding != binding) {
@@ -111,7 +129,12 @@ internal class SourceSessionController(
                                 && configuration(settings(installed.installation)) == binding.configuration) { "Source changed during preparation" }
                             ensureActive()
                             if (background && playing.value) throw SourceWorkCancelled()
-                            requireNotNull(entry.session).call(method, arguments, timeoutMillis)
+                            val value = requireNotNull(entry.session).call(method, arguments, timeoutMillis)
+                            val result = SourceCallResult(installed.installation, installed.artifacts.source, request.key.first,
+                                installed.authoritySha256, binding.configuration, value)
+                            requireCurrent(result)
+                            ensureActive()
+                            result
                         }
                     }
                 } finally { release(request) }
