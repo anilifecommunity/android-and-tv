@@ -35,7 +35,7 @@ class SourceImageRepositoryTest {
         server = MockWebServer().apply { start() }
     }
     @After fun stop() { leases.forEach { it.close() }; server.shutdown() }
-    private fun repository(verify: suspend (SourceResourceAuthority) -> Unit = {}) = SourceImageRepository(context, true, verify) {
+    private fun repository(conservative: Boolean = true, verify: suspend (SourceResourceAuthority) -> Unit = {}) = SourceImageRepository(context, conservative, verify) {
         SourceHttpBroker(OkHttpClient.Builder().addInterceptor { chain ->
             val original = chain.request()
             val target = server.url("/page").newBuilder().host("127.0.0.1").build()
@@ -58,6 +58,56 @@ class SourceImageRepositoryTest {
         assertEquals("SourceImageFile", result.toString())
         result.close(); result.close()
         assertFalse(result.file.exists())
+    }
+
+    @Test fun nativeBytesUseTheSameValidatedPrivateLeaseWithoutMakingNetworkRequests() = runBlocking {
+        val repository = repository()
+        var checks = 0
+        val result = repository.stage(validate = { checks++ }) { it.write(png) }.also(leases::add)
+        assertEquals(3, checks); assertEquals(0, server.requestCount)
+        assertArrayEquals(png, result.file.readBytes())
+        assertEquals(directory.canonicalFile, result.file.canonicalFile.parentFile)
+        result.close(); assertFalse(result.file.exists())
+    }
+
+    @Test fun nativeInvalidOversizedRetiredAndCanceledCopiesReturnTheirFilesAndPermits() = runBlocking<Unit> {
+        val repository = repository()
+        for (bytes in listOf("not an image".toByteArray(), ByteArray(MAX_SOURCE_IMAGE_BYTES + 1))) {
+            try { repository.stage(validate = {}) { it.write(bytes) }; fail("Invalid native bytes accepted") }
+            catch (failure: IOException) { assertEquals("Source image could not be loaded", failure.message) }
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        }
+        var checks = 0
+        try { repository.stage(validate = { check(++checks < 3) }) { it.write(png) }; fail("Retired native image accepted") }
+        catch (_: IOException) { }
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
+        val started = CompletableDeferred<Unit>()
+        val task = async(Dispatchers.Default) {
+            repository.stage(validate = {}) { it.write(png); started.complete(Unit); awaitCancellation() }
+        }
+        withTimeout(3000) { started.await(); task.cancelAndJoin() }
+        assertTrue(directory.listFiles().orEmpty().isEmpty())
+        assertTrue(withTimeout(3000) { repository.stage(validate = {}) { it.write(png) } }.also(leases::add).file.isFile)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun streamedAggregateLimitRejectsAFourthLargeLeaseAndRecoversAfterRelease() = runBlocking<Unit> {
+        val repository = repository(conservative = false)
+        val padded = ByteArray(MAX_SOURCE_IMAGE_BYTES).also { png.copyInto(it) }
+        repeat(3) {
+            server.enqueue(MockResponse().setBody(Buffer().write(padded)))
+            repository.loadTracked()
+        }
+        assertEquals(MAX_SOURCE_STAGING_BYTES, directory.listFiles().orEmpty().sumOf { it.length() })
+        server.enqueue(MockResponse().setBody(Buffer().write(padded)))
+        try { repository.load(image); fail("Aggregate staging limit exceeded") }
+        catch (failure: IOException) { assertEquals("Source image could not be loaded", failure.message) }
+        assertEquals(3, directory.listFiles().orEmpty().size)
+        assertEquals(MAX_SOURCE_STAGING_BYTES, directory.listFiles().orEmpty().sumOf { it.length() })
+        leases.first().close()
+        server.enqueue(MockResponse().setBody(Buffer().write(padded)))
+        assertTrue(withTimeout(5000) { repository.loadTracked() }.file.isFile)
+        assertEquals(MAX_SOURCE_STAGING_BYTES, directory.listFiles().orEmpty().sumOf { it.length() })
     }
 
     @Test fun allocationFailureReturnsEveryPermitAndDeletesPartialStaging() = runBlocking<Unit> {
