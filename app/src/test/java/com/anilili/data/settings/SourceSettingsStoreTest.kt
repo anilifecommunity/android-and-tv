@@ -6,18 +6,28 @@ import android.os.Build
 import java.io.File
 import com.anilili.data.auth.SecureTokenStore
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Assume.assumeFalse
 import org.junit.Test
+import org.junit.Before
+import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourceSettingsStoreTest {
+    @Before @After fun resetProcessLifetimeSettingsWorkers() = runBlocking<Unit> {
+        // Each method models a fresh process; the singleton's collectors otherwise outlive its test Application.
+        val workers = ReflectionHelpers.getStaticField<CoroutineScope>(SettingsStore::class.java, "scope")
+        withTimeout(5000) { workers.coroutineContext[Job]!!.children.toList().forEach { it.cancelAndJoin() } }
+        ReflectionHelpers.getStaticField<MutableStateFlow<Boolean>>(SettingsStore::class.java, "loaded").value = false
+    }
     @Test fun concurrentEditorsAndStaleProfilesCannotOverwriteEncryptedConfiguration() = runBlocking<Unit> {
         SettingsStore.init(RuntimeEnvironment.getApplication())
         withTimeout(5000) { SettingsStore.awaitLoaded() }
@@ -56,7 +66,7 @@ class SourceSettingsStoreTest {
         assertTrue(SettingsStore.isExtensionSourceEnabled(first))
         SettingsStore.setExtensionSourceEnabled(first, false)
         SettingsStore.setExtensionSourcePriority(listOf(second, first))
-        assertFalse(SettingsStore.isExtensionSourceEnabled(first))
+        assertFalse("Disabled source was re-enabled after changing priority", SettingsStore.isExtensionSourceEnabled(first))
         assertTrue(SettingsStore.isExtensionSourceEnabled(second))
         val sourceSettings = buildJsonObject { put("apiKey", "private-source-config-fixture"); put("language", "en") }
         SettingsStore.setExtensionSourceConfiguration(origin, identity, sourceSettings)
