@@ -55,3 +55,5 @@ app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt text eol=lf
 app/src/main/java/com/anilili/data/model/ReadingDownload.kt text eol=lf
 app/src/main/java/com/anilili/data/reading/ReadingDownloadStore.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingChapterFiles.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingChapterFilesTest.kt text eol=lf
