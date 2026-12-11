@@ -185,13 +185,17 @@ class SourceSessionControllerTest {
         val units = catalogue.units(first.ownerKey, "catalogue", item, "dub")
         assertEquals(detail.units!!.single().ref, units.single().ref)
         assertEquals("1.5", units.single().ordinal)
-        assertEquals("first-profile:${first.baseUrl}", catalogue.text(first.ownerKey, "reader", units.single()).text)
+        val text = catalogue.text(first.ownerKey, "reader", units.single())
+        assertEquals("first-profile:${first.baseUrl}", text.text)
+        val textAuthority = requireNotNull(text.authority)
+        runtime.requireCurrent(textAuthority)
         val before = created.get()
         try { catalogue.detail(second.ownerKey, "catalogue", item); fail("Private locator reached another source") }
         catch (_: IllegalArgumentException) { }
         assertEquals(before, created.get())
         configurations[first.baseUrl] = buildJsonObject { put("token", "another-source-account") }
         try { runtime.requireCurrent(imageAuthority); fail("Stale image account accepted") } catch (_: IllegalStateException) { }
+        try { runtime.requireCurrent(textAuthority); fail("Stale chapter text account accepted") } catch (_: IllegalStateException) { }
         try { catalogue.detail(first.ownerKey, "catalogue", item); fail("Old locator reached another source account") }
         catch (_: IllegalStateException) { }
         try { catalogue.text(first.ownerKey, "reader", units.single()); fail("Old chapter reached another source account") }

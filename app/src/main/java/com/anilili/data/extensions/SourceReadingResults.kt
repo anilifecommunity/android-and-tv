@@ -13,7 +13,7 @@ internal class SourcePageImage(val url: String, val headers: Headers, val author
 }
 
 /** Plain text only. A source's folder/path field never grants native filesystem access. */
-internal class SourceChapterText(val text: String, val title: String?, val nextChapterLocator: String?) {
+internal class SourceChapterText(val text: String, val title: String?, val nextChapterLocator: String?, val authority: SourceResourceAuthority? = null) {
     override fun toString(): String = "SourceChapterText"
 }
 

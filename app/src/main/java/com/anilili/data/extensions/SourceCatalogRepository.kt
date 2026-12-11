@@ -52,7 +52,8 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
     suspend fun text(owner: String, route: String, unit: SourceMediaUnit): SourceChapterText {
         require(unit.media.kind == MediaKind.NOVEL)
         return read(owner, route, SourceMethod.TEXT, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256) { origin, value ->
-            origin.requireOwned(unit.media); decodeSourceChapterText(value)
+            origin.requireOwned(unit.media)
+            decodeSourceChapterText(value).let { SourceChapterText(it.text, it.title, it.nextChapterLocator, origin.resourceAuthority) }
         }
     }
 }
