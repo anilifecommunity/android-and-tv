@@ -151,7 +151,6 @@ class ExtensionRepositoryRegistryTest {
         assertEquals(first.feed.state, registry.cached(base)!!.feed.state)
         database.transaction("profile-one") {
             assertEquals(item, entity(LocalCollection.LIBRARY, item.key)); assertEquals(1, outbox().size)
-            assertTrue(readingDownloads(1).isEmpty())
         }
     }
 
@@ -306,6 +305,7 @@ class ExtensionRepositoryRegistryTest {
         assertTrue(registry.repositories().isEmpty())
         database.transaction("profile-one") {
             assertEquals(item, entity(LocalCollection.LIBRARY, item.key)); assertEquals(1, outbox().size)
+            assertTrue(readingDownloads(1).isEmpty())
         }
         assertEquals(5, database.readableDatabase.version)
         assertTrue(registry.installedSources().isEmpty())
