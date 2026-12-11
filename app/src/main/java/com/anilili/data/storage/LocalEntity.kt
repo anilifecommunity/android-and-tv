@@ -1,6 +1,7 @@
 package com.anilili.data.storage
 
 import com.anilili.data.model.MediaRef
+import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaUnitRef
 import java.net.URI
 import kotlinx.serialization.encodeToString
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.*
 internal enum class LocalCollection(val table: String, val fields: Set<String>, val portable: Boolean = true) {
     LIBRARY("library_items", setOf("ref", "title", "poster", "isAdult", "savedAt", "watchedAt", "status", "score", "currentUnitId", "updatedAt", "legacyWatchedBefore")),
     PROGRESS("unit_progress", setOf("ref", "unitId", "displayOrdinal", "sourceOrdinal", "sourceSeason", "absoluteOrdinal", "positionMs", "durationMs", "completed", "readingPage", "readingFraction", "textOffset", "sectionId", "updatedAt")),
+    READING_POSITION("reading_positions", setOf("ref", "unitId", "position", "total", "markedRead", "updatedAt"), false),
     LIST("custom_lists", setOf("id", "name", "createdAt", "updatedAt")),
     GROUP("groups", setOf("id", "name", "coverMode", "coverAssetId", "createdAt", "updatedAt")),
     LIST_MEMBER("list_memberships", setOf("parentId", "ref", "position", "addedAt", "updatedAt")),
@@ -23,7 +25,7 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
     val parentId = value["parentId"]?.jsonPrimitive?.content?.also(::validateLocalId)
     val key: String = when (collection) {
         LocalCollection.LIBRARY -> requireNotNull(ref).target.let { "${it.kind}:${it.mediaKey}" }
-        LocalCollection.PROGRESS -> {
+        LocalCollection.PROGRESS, LocalCollection.READING_POSITION -> {
             val unit = MediaUnitRef(requireNotNull(ref).target, value.getValue("unitId").jsonPrimitive.content)
             "${unit.media.kind}:${unit.media.mediaKey}:unit:${unit.unitId}"
         }
@@ -42,6 +44,18 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
         value["readingFraction"]?.takeUnless { it == JsonNull }?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.doubleOrNull?.let { n -> n.isFinite() && n in 0.0..1.0 } == true) }
         value["score"]?.takeUnless { it == JsonNull }?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.doubleOrNull?.let { n -> n.isFinite() && n in 0.0..10.0 } == true) }
         value["completed"]?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.booleanOrNull != null) }
+        if (collection == LocalCollection.READING_POSITION) {
+            val kind = requireNotNull(ref).kind
+            require(kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL))
+            val position = value.getValue("position").jsonPrimitive
+            val total = value.getValue("total").jsonPrimitive
+            require(!position.isString && !total.isString)
+            require(total.longOrNull?.let { it in 0..Int.MAX_VALUE.toLong() } == true)
+            val last = if (kind == MediaKind.NOVEL) total.long else maxOf(0, total.long - 1)
+            require(kind != MediaKind.NOVEL || total.long in setOf(0L, 1000L))
+            require(position.longOrNull?.let { it in 0..last } == true)
+            value["markedRead"]?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.booleanOrNull != null) }
+        }
         value["isAdult"]?.takeUnless { it == JsonNull }?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.booleanOrNull != null) }
         for (field in setOf("poster", "status", "currentUnitId", "displayOrdinal", "absoluteOrdinal", "sourceOrdinal", "sectionId", "coverMode", "coverAssetId")) {
             value[field]?.takeUnless { it == JsonNull }?.let { require(it.jsonPrimitive.isString && it.jsonPrimitive.content.length <= 2048) }

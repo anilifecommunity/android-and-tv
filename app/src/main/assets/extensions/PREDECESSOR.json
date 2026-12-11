@@ -111,7 +111,24 @@
       "adaptedSha256": "75b6bf6db4620fd4023e8def7aa716adaabf773fa4e187e4c96228aace35646f"
     }
   ],
+  "progressPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkX3N0b3JlLmRhcnQ=",
+      "upstreamBlob": "7dd63735cd7e16913a28f0b24ce5da364db4a719",
+      "originalSha256": "594b2556e69b7ded472b8e6498246716b098c90e58694143b220ab4d76b5e794",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingProgressStore.kt",
+      "adaptedSha256": "f41fe42153713a08800e9b39e93cfff9585f20ec787529c10f1c999c663258ae"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZF9zdG9yZV90ZXN0LmRhcnQ=",
+      "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
+      "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
+      "adaptedSha256": "b9d19c0d85df6cd3065c5c88b0a8aeba0b72b44e24dde5a33740be388f3bd7af"
+    }
+  ],
   "adaptations": [
+    "Adapt the pinned per-profile/source/title/chapter reading positions and manual-read behavior to the existing native transactional database, retaining private-session autosave suppression and the95% completion rule. Commit exact local position/manual flags with the existing portable summary fields; never export raw chapter locators. Use explicit media kind for novel permille and reset the count when unmarking so one-page chapters can be unread.",
     "Bind native image resources to their invocation's current installation/profile/configuration authority. Stream private image staging through the same guarded source-only redirect/credential policy, bound bytes/files and validate sampled decoding before use. Preserve cancellation and remove partial files.",
     "Adapt the pinned native BitmapRegionDecoder path directly, replacing Flutter channels and RGBA copies with leased native bitmap results. Clamp edge tiles with overflow-safe coordinates and bound decoded pixel allocations; page/file owners close deterministically. Full reader UI/progress/settings/offline integration continues separately.",
     "Route message channels through bounded native host Promises with fixed failure messages.",
