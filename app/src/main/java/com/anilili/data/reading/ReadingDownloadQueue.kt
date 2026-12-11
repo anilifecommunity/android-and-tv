@@ -88,7 +88,7 @@ internal class ReadingDownloadQueue(
         units: List<SourceMediaUnit>, isAdult: Boolean?): Int = withContext(Dispatchers.IO) { operations.withLock {
         verify(owner)
         check(!canceling)
-        if (recovery) { restore(owner); recovery = false }
+        if (recovery && synchronized(activeLock) { running?.job?.isCompleted != false }) { restore(owner); recovery = false }
         require(units.size in 1..20_000 && units.all { it.profileId == owner.profileId && it.unavailable == null })
         val unique = units.associateBy { readingDownloadId(sourceOwnerKey, it) }
         val existing = store.getMany(owner, unique.keys.toList())

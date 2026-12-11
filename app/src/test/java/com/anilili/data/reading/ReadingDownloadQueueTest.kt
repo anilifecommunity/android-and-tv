@@ -131,6 +131,32 @@ class ReadingDownloadQueueTest {
         assertEquals(2, attempts.get())
     }
 
+    @Test fun enqueueDuringRetirementWaitsForTheOldWriterBeforeRecoveringItsRecord() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); val retiring = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val attempts = AtomicInteger()
+        val queue = queue { _, record, _, _ ->
+            if (attempts.incrementAndGet() == 1) {
+                entered.complete(Unit)
+                try { awaitCancellation() }
+                finally { retiring.complete(Unit); withContext(NonCancellable) { release.await() } }
+            }
+            done(record)
+        }
+        try {
+            queued(queue, units(1))
+            withTimeout(5000) { paused.subscriptionCount.first { it > 0 } }
+            paused.value = false; withTimeout(5000) { entered.await() }
+            paused.value = true; withTimeout(5000) { retiring.await() }
+            val before = database.changes.value
+            assertEquals(1, queued(queue, units(2)))
+            assertEquals(before + 1, database.changes.value)
+            assertEquals(1L, store.count(owner, status = ReadingDownloadStatus.DOWNLOADING))
+            release.complete(Unit); waitCount(ReadingDownloadStatus.FAILED, 1)
+            paused.value = false; waitCount(ReadingDownloadStatus.DONE, 2)
+            assertEquals(3, attempts.get())
+        } finally { release.complete(Unit) }
+    }
+
     @Test fun completeQueuedBatchSurvivesRestartAndPermanentFailureNeedsRetry() = runBlocking<Unit> {
         val first = queue(); queued(first, units(2)); first.shutdown()
         val attempts = AtomicInteger()
