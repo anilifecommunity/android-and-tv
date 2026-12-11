@@ -9,15 +9,23 @@ import kotlinx.serialization.json.*
 
 /** A refreshed raw chapter id cannot orphan bytes fetched from the same bound locator/group. */
 internal fun readingDownloadId(sourceOwnerKey: String, unit: SourceMediaUnit): String {
+    return extensionSha256(readingDownloadIdentity(sourceOwnerKey, unit, includeLocator = true))
+}
+
+internal fun readingDownloadGroupId(sourceOwnerKey: String, unit: SourceMediaUnit): String =
+    extensionSha256(readingDownloadIdentity(sourceOwnerKey, unit, includeLocator = false))
+
+private fun readingDownloadIdentity(sourceOwnerKey: String, unit: SourceMediaUnit, includeLocator: Boolean): ByteArray {
     require(READING_DOWNLOAD_HASH.matches(sourceOwnerKey) && unit.media.sourceRef != null)
     require(unit.configurationSha256?.let(READING_DOWNLOAD_HASH::matches) == true)
     require(unit.media.kind in READING_DOWNLOAD_KINDS)
     require(unit.locator.length in 1..8192 && Charsets.UTF_8.newEncoder().canEncode(unit.locator))
     require(unit.scanlator == null || unit.scanlator.length <= 1024 && Charsets.UTF_8.newEncoder().canEncode(unit.scanlator))
-    return extensionSha256(extensionCanonical(buildJsonArray {
-        add(sourceOwnerKey); add(storageJson.encodeToJsonElement(unit.media.target)); add(unit.configurationSha256); add(unit.locator)
+    return extensionCanonical(buildJsonArray {
+        add(sourceOwnerKey); add(storageJson.encodeToJsonElement(unit.media.target)); add(unit.configurationSha256)
+        if (includeLocator) add(unit.locator)
         add(unit.scanlator?.let(::JsonPrimitive) ?: JsonNull)
-    }))
+    })
 }
 
 /** Device-only records share the existing transaction/account owner; file availability is verified separately. */
@@ -34,13 +42,20 @@ internal class ReadingDownloadStore(private val database: MediaDatabase) {
         require(ids.size <= 20_000 && ids.all(READING_DOWNLOAD_HASH::matches))
         return database.transaction(account.profileId) {
             requireAccountScope(account)
-            ids.mapNotNull { entity(LocalCollection.READING_DOWNLOAD, it)?.download() }.associateBy { it.id }
+            readingDownloadsByIds(ids).map { it.download() }.associateBy { it.id }
         }
     }
 
     suspend fun nextQueued(account: AccountScope): ReadingDownload? = database.transaction(account.profileId) {
         requireAccountScope(account)
         readingDownloads(1, status = ReadingDownloadStatus.QUEUED, oldestFirst = true).firstOrNull()?.download()
+    }
+
+    suspend fun siblings(account: AccountScope, record: ReadingDownload, hideAdult: Boolean): List<ReadingDownload> = database.transaction(account.profileId) {
+        requireAccountScope(account)
+        val current = entity(LocalCollection.READING_DOWNLOAD, record.id)?.download() ?: return@transaction emptyList()
+        if (current.status != ReadingDownloadStatus.DONE || hideAdult && current.isAdult == true) return@transaction emptyList()
+        if (current.groupId == null) listOf(current) else readingDownloadSiblings(current, hideAdult).map { it.download() }
     }
 
     suspend fun page(account: AccountScope, offset: Int = 0, limit: Int = 100, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false): List<ReadingDownload> =

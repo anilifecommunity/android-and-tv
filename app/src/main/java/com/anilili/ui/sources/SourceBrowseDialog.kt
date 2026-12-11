@@ -29,6 +29,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     } }
     val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}", factory = factory)
     val state by vm.state.collectAsState()
+    var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
     val resultsScroll = rememberLazyListState()
     val detailsScroll = key(state.detail?.item?.ref?.target) { rememberLazyListState() }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
@@ -55,6 +56,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             if (state.saveFailed) ({ vm.leaveUnsavedReader(reader.unit) }) else null)
         return
     }
+    if (downloadPicker) ReadingDownloadDialog(source.ownerKey, state.units.orEmpty(), vm::downloadChapters, { downloadPicker = false })
     val back = { if (state.detailsOpen) vm.back() else onDismiss() }
     MidnightPage(onDismiss = back) {
         Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
@@ -84,6 +86,9 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                     if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
                 }
                 state.units?.let { units ->
+                    if (units.any { it.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && it.unavailable == null }) item {
+                        MidnightQuietAction("Download chapters", { downloadPicker = true }, enabled = !state.busy)
+                    }
                     if (units.isEmpty()) item { Text("This source returned no chapters or episodes.") }
                     items(units, key = { it.unitId }) { unit ->
                         Column(Modifier.fillMaxWidth().focusHighlight().focusable().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -100,6 +105,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                             if (unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && unit.unavailable == null) {
                                 MidnightQuietAction("Read", { vm.readImages(unit) }, enabled = !state.busy)
                                 MidnightQuietAction("Preview", { vm.readImages(unit, preview = true) }, enabled = !state.busy)
+                                MidnightQuietAction("Download", { vm.downloadChapters(listOf(unit)) }, enabled = !state.busy)
                             }
                         }
                     }

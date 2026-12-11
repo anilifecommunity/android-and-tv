@@ -56,6 +56,7 @@ class ReadingChapterFilesTest {
         val pages = listOf(save(0), save(1, second))
         assertEquals(pages[0], files.stagedPage(account, record, 0, pageId(0)))
         val done = files.publish(account, record, pages)
+        assertTrue(files.available(account, done))
         assertEquals(ReadingDownloadStatus.DONE, done.status); assertEquals(2, done.pagesDone)
         assertEquals(owned("chapter.cbz").length(), done.bytes)
         assertEquals(extensionSha256(owned("manifest.json").readBytes()), done.artifactSha256)
@@ -204,5 +205,22 @@ class ReadingChapterFilesTest {
             files.remove(account, done)
             assertFalse(directory.exists()); assertEquals("keep", unrelated.readText())
         } finally { unrelated.delete() }
+    }
+
+    @Test fun archiveHandlesAreBoundedAndRemovalRetiresEveryOpenSession() = runBlocking<Unit> {
+        val done = files.publish(account, record, listOf(save(0)))
+        val first = files.open(account, done)
+        val second = files.open(account, done)
+        val started = CompletableDeferred<Unit>()
+        val third = async(Dispatchers.Default) { started.complete(Unit); files.open(account, done) }
+        withTimeout(3000) { started.await() }
+        assertNull(withTimeoutOrNull(150) { third.await() })
+        first.close()
+        val replacement = withTimeout(3000) { third.await() }
+        files.remove(account, done)
+        assertFalse(files.available(account, done))
+        unavailable { second.page(0) }; unavailable { replacement.page(0) }
+        assertFalse(root.walkTopDown().any { it.name == "chapter.cbz" })
+        second.close(); replacement.close()
     }
 }

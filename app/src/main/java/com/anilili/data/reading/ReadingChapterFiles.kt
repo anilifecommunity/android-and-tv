@@ -19,6 +19,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -57,23 +58,47 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     private val verify: suspend (AccountScope) -> Unit) {
     private val root = File(context.filesDir, "reading-chapters")
     private val writes = Mutex()
+    private val archiveSlots = Semaphore(2)
+    private val sessions = java.util.concurrent.ConcurrentHashMap<ReadingArchiveSession, File>()
 
-    private fun directory(account: AccountScope, record: ReadingDownload): File {
+    private fun directory(account: AccountScope, record: ReadingDownload, create: Boolean = true): File {
         val owner = extensionSha256(buildJsonArray {
             add(account.profileId); add(account.binding?.accountId); add(account.binding?.remoteProfileId)
         }.toString().toByteArray(Charsets.UTF_8))
         check(root.canonicalFile == File(requireNotNull(root.parentFile).canonicalFile, root.name))
-        check(root.isDirectory || root.mkdir())
+        if (create) check(root.isDirectory || root.mkdir())
         val parent = child(root, owner)
-        check(parent.isDirectory || parent.mkdir())
+        if (create) check(parent.isDirectory || parent.mkdir())
         val result = child(parent, record.folderId)
-        check(result.isDirectory || result.mkdir())
+        if (create) check(result.isDirectory || result.mkdir())
         return result
     }
 
     private fun child(directory: File, name: String): File = File(directory, name).also {
         check(it.canonicalFile == File(directory.canonicalFile, name))
     }
+
+    private fun manifest(directory: File, record: ReadingDownload): ReadingChapterManifest {
+        require(record.status == ReadingDownloadStatus.DONE)
+        val file = child(directory, "manifest.json")
+        check(file.length() in 1..MAX_CHAPTER_MANIFEST_BYTES.toLong())
+        val encoded = file.inputStream().use { it.readBytesBounded(MAX_CHAPTER_MANIFEST_BYTES) }
+        check(extensionSha256(encoded) == record.artifactSha256)
+        return storageJson.decodeFromJsonElement<ReadingChapterManifest>(extensionJson(encoded, MAX_CHAPTER_MANIFEST_BYTES)).also {
+            check(it.id == record.id && it.kind == record.ref.kind && it.pages.size == record.pageCount && it.archiveBytes == record.bytes)
+        }
+    }
+
+    /** Cheap availability checks never parse ZIPs; opening and each page read still authenticate their bytes. */
+    suspend fun available(account: AccountScope, record: ReadingDownload): Boolean = try {
+        guarded(account) { writes.withLock {
+            val directory = directory(account, record, create = false)
+            val value = manifest(directory, record)
+            val archive = child(directory, "chapter.cbz")
+            archive.isFile && archive.length() == value.archiveBytes
+        } }
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: IOException) { false }
 
     private suspend fun <T> guarded(account: AccountScope, block: suspend () -> T): T = try {
         withContext(Dispatchers.IO) { verify(account); block().also { verify(account) } }
@@ -110,7 +135,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     suspend fun stagedPage(account: AccountScope, record: ReadingDownload, index: Int, pageId: String): ReadingChapterPage? =
         guarded(account) { writes.withLock {
             require(IMAGE_PAGE_ID.matches(pageId))
-            val directory = directory(account, record)
+            val directory = directory(account, record, create = false)
             val file = child(directory, pageName(index))
             val receipt = child(directory, file.name + ".json")
             if (!file.isFile || !receipt.isFile) return@withLock null
@@ -174,17 +199,12 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     }
 
     suspend fun open(account: AccountScope, record: ReadingDownload): ReadingArchiveSession {
+        archiveSlots.acquire()
         var session: ReadingArchiveSession? = null
         try {
-            val result = guarded(account) {
-                require(record.status == ReadingDownloadStatus.DONE)
-                val directory = directory(account, record)
-                val manifest = child(directory, "manifest.json")
-                check(manifest.length() in 1..MAX_CHAPTER_MANIFEST_BYTES.toLong())
-                val encoded = manifest.inputStream().use { it.readBytesBounded(MAX_CHAPTER_MANIFEST_BYTES) }
-                check(extensionSha256(encoded) == record.artifactSha256)
-                val value = storageJson.decodeFromJsonElement<ReadingChapterManifest>(extensionJson(encoded, MAX_CHAPTER_MANIFEST_BYTES))
-                check(value.id == record.id && value.kind == record.ref.kind && value.pages.size == record.pageCount && value.archiveBytes == record.bytes)
+            val result = guarded(account) { writes.withLock {
+                val directory = directory(account, record, create = false)
+                val value = manifest(directory, record)
                 val archive = child(directory, "chapter.cbz")
                 // shortcut: hash the complete private archive before ZipFile; index authenticated directories if large-chapter latency warrants it.
                 val modified = archive.lastModified()
@@ -202,17 +222,24 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
                             entry.size == page.bytes && entry.compressedSize == page.bytes && entry.crc == page.crc32)
                     }
                     check(index == value.pages.size)
-                    ReadingArchiveSession(zip, archive, modified, value, images) { verify(account) }.also { session = it }
+                    ReadingArchiveSession(zip, archive, modified, value, images, verify = { verify(account) }, released = {
+                        session?.let { sessions.remove(it) }; archiveSlots.release()
+                    }).also { session = it; sessions[it] = directory }
                 } catch (failure: Throwable) { zip.close(); throw failure }
-            }
+            } }
             currentCoroutineContext().ensureActive()
             return result
-        } catch (failure: Throwable) { session?.close(); throw failure }
+        } catch (failure: Throwable) {
+            if (session != null) session?.close() else archiveSlots.release()
+            throw failure
+        }
     }
 
-    /** Call only after retiring chapter sessions; never traverse a source-supplied path or subdirectory. */
+    /** Retire every native lease before deleting only this chapter's flat, confined files. */
     suspend fun remove(account: AccountScope, record: ReadingDownload) = guarded(account) { writes.withLock {
-        val directory = directory(account, record)
+        val directory = directory(account, record, create = false)
+        if (!directory.exists()) return@withLock
+        sessions.entries.filter { it.value == directory }.forEach { it.key.closeAndJoin() }
         val entries = requireNotNull(directory.listFiles())
         check(entries.size <= 4016)
         val names = Regex("([0-9]{5}\\.image(\\.json)?|chapter\\.cbz|manifest\\.json)(\\.part)?")
@@ -224,14 +251,21 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
 }
 
 internal class ReadingArchiveSession internal constructor(private val zip: ZipFile, private val file: File, private val modified: Long,
-    val manifest: ReadingChapterManifest, private val images: SourceImageRepository, private val verify: suspend () -> Unit) : Closeable {
+    val manifest: ReadingChapterManifest, private val images: SourceImageRepository, private val verify: suspend () -> Unit,
+    private val released: () -> Unit) : Closeable {
     private val lock = Any()
     private val reads = Mutex()
     private val jobs = mutableSetOf<Job>()
     private var closed = false
+    private var handleClosed = false
+    private fun closeHandle() {
+        if (!handleClosed) { handleClosed = true; try { zip.close() } finally { released() } }
+    }
     private fun requireCurrent() = synchronized(lock) {
         check(!closed && file.isFile && file.length() == manifest.archiveBytes && file.lastModified() == modified)
     }
+
+    suspend fun validate() { requireCurrent(); verify(); requireCurrent() }
 
     suspend fun page(index: Int): SourceImageFile {
         var lease: SourceImageFile? = null
@@ -242,12 +276,12 @@ internal class ReadingArchiveSession internal constructor(private val zip: ZipFi
                 try {
                     reads.withLock {
                         val page = manifest.pages.getOrNull(index) ?: throw IOException("Downloaded page is unavailable")
-                        images.stage(validate = { requireCurrent(); verify() }) { output ->
+                        images.stage(validate = ::validate) { output ->
                             zip.getInputStream(zip.getEntry(page.name)).use { check(copyChecked(it, output, page.bytes) == page.content()) }
                         }.also { lease = it }
                     }
                 } finally {
-                    synchronized(lock) { jobs.remove(job); if (closed && jobs.isEmpty()) zip.close() }
+                    synchronized(lock) { jobs.remove(job); if (closed && jobs.isEmpty()) closeHandle() }
                 }
             }
         } catch (cancelled: CancellationException) { lease?.close(); throw cancelled }
@@ -258,11 +292,12 @@ internal class ReadingArchiveSession internal constructor(private val zip: ZipFi
         val active = synchronized(lock) {
             if (closed) return
             closed = true
-            if (jobs.isEmpty()) zip.close()
+            if (jobs.isEmpty()) closeHandle()
             jobs.toList()
         }
         active.forEach { it.cancel() }
     }
+    suspend fun closeAndJoin() { close(); synchronized(lock) { jobs.toList() }.joinAll() }
     override fun toString() = "ReadingArchiveSession"
 }
 

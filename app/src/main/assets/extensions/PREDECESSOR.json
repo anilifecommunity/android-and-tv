@@ -315,7 +315,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
-      "adaptedSha256": "0a157a0698dad5f29dab52a1add00f4e3124c3cb70b4e83070dd8f94475bd569"
+      "adaptedSha256": "2d62955add3dd239972a847d0c4762f1252992c827f156a277f601b268b476b1"
     }
   ],
   "readingDownloadPorts": [
@@ -324,21 +324,21 @@
       "upstreamBlob": "e103f5f2434375d6424cc711105219242f943139",
       "originalSha256": "70ac344a3a82f56ca9fbde565c591922188dcc55c69382818ffbfca8948d61d5",
       "target": "app/src/main/java/com/anilili/data/model/ReadingDownload.kt",
-      "adaptedSha256": "86030dc2983e6ac8ee154ba065763d2f1579119d2ad075d16ee78a8f09b220b4"
+      "adaptedSha256": "6ed13d00b88c9d205785210d4a9352f0be0cfa808b1f2e7dbb7b74d9450c935d"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZF9zdG9yZS5kYXJ0",
       "upstreamBlob": "1cb76a9d483c449f456d804e2cdcb8ce39fb7fe3",
       "originalSha256": "74264b0786e99220cbf579151cb6d4a24dd16ed879206df0b71f4edfc13431a7",
       "target": "app/src/main/java/com/anilili/data/reading/ReadingDownloadStore.kt",
-      "adaptedSha256": "05be7c354d7d4e4f494b28c4f4c941dd734b30c92e7ba8ab82d9d90756fbf2ec"
+      "adaptedSha256": "1577e10a821abc14444c6a05f9b61636b76b9c24f5881feab9a93d87c2866472"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkX3Rlc3QuZGFydA==",
       "upstreamBlob": "eb537e971743ae8bd31931ccdfeccafc49c710e0",
       "originalSha256": "c84ff23ae3e15eb32f7eb58ebe1cc037c2525048ad99740c3630335af0f1e9ea",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt",
-      "adaptedSha256": "2701403a579c7b69602feaf9d96c297f1744c60a211bd8948f7cf6c30ba12816"
+      "adaptedSha256": "f703eccaa11277040ab70c7bd872af3d6eb48ee04a83280a60664e7c4fac0413"
     }
   ],
   "archivePorts": [
@@ -347,21 +347,21 @@
       "upstreamBlob": "fe46ed9aaa3e0d2ffaa6d60993c8873a55320c08",
       "originalSha256": "23cb8127ccb1b9dc04435b124c9fde6299b75d54259fc21a551def7404ba8f0f",
       "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterFiles.kt",
-      "adaptedSha256": "5943694ebac0a283a5121291ba21985c49ec9b9342337776f93e3ec756cb4a84"
+      "adaptedSha256": "8144a7e8e77bd9a8dde745b3bd9ab99bca6e83a38732dce16f7bd05c0cb0878b"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZF9zdG9yZS5kYXJ0",
       "upstreamBlob": "1cb76a9d483c449f456d804e2cdcb8ce39fb7fe3",
       "originalSha256": "74264b0786e99220cbf579151cb6d4a24dd16ed879206df0b71f4edfc13431a7",
       "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterFiles.kt",
-      "adaptedSha256": "5943694ebac0a283a5121291ba21985c49ec9b9342337776f93e3ec756cb4a84"
+      "adaptedSha256": "8144a7e8e77bd9a8dde745b3bd9ab99bca6e83a38732dce16f7bd05c0cb0878b"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jYnpfdGVzdC5kYXJ0",
       "upstreamBlob": "46f2aa5fadd11f40656afbfede82ab10066c4949",
       "originalSha256": "5a0d229030bb3c50d0a76d443c0090914d73ebaa9a8c1f5648b6bd23684a294c",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingChapterFilesTest.kt",
-      "adaptedSha256": "eddf66ea2bc25600e4c8376c246b45a7dbb73e270adbb074ad3b011d12a61d8f"
+      "adaptedSha256": "bc3b26546fed61aad047e8a89e2df321786fc239d084eb66548f6cd826f0015e"
     }
   ],
   "downloadQueuePorts": [
@@ -370,7 +370,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/reading/ReadingDownloadQueue.kt",
-      "adaptedSha256": "cc5e9c5465604aabb0e28a13c0b90c94a3c262bb642043b095fb8fd0a39dba0e"
+      "adaptedSha256": "4cc17c492708ebda8e0be2c5cd82393882b1fc7758539937759b9956e9b3fe57"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZGVyLmRhcnQ=",
@@ -385,6 +385,29 @@
       "originalSha256": "14998881cbee377e7238a6517dadfd544230385fdf6cc9278a1bd4ccab8737f5",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadQueueTest.kt",
       "adaptedSha256": "94d397c6586aa18965339110ac7861fd7bee2cd01c422743008542414004ae1a"
+    }
+  ],
+  "downloadSelectionPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2RldGFpbC9jaGFwdGVyX2Rvd25sb2FkX3NlbGVjdGlvbi5kYXJ0",
+      "upstreamBlob": "6209dfe20e4dd80ebf4b268aaadf27c0cee4e5e8",
+      "originalSha256": "dd98d2330347019dc4e6966d96a9ade711489706b008ccfe54cd1cc763b57ba5",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingDownloadSelection.kt",
+      "adaptedSha256": "1afe628eb5ffe8198f4622b10d1d434ed1fbb54019a346c0220d0bc22dbfc5cf"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9kZXRhaWwvY2hhcHRlcl9kb3dubG9hZF9zZWxlY3Rpb25fdGVzdC5kYXJ0",
+      "upstreamBlob": "806b1689893fb848833022b2807946817741a396",
+      "originalSha256": "8fcaf7eb0e41b6b81091c4b8699b6eaff1033d10a83d76ed94720c72c3667348",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadSelectionTest.kt",
+      "adaptedSha256": "c7fbf7b69a48e04de0f91cf9f57006595ac7024f9ee0b602ea9693f1d03ab9d5"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2RldGFpbC9jaGFwdGVyX2Rvd25sb2FkX3JhbmdlX3NoZWV0LmRhcnQ=",
+      "upstreamBlob": "5ed5f07dd1f169d95af9534ca62b090ff3a0ca83",
+      "originalSha256": "bcbd6d78c15d31e070ed0acfb63ba1c451c0dd256fddd1ba2ba246709f0a1edd",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReadingDownloadDialog.kt",
+      "adaptedSha256": "f3eb38f1795874ca3a218b5b8a5b0ca9523c24d2825b9420074a91b5e14eb2d1"
     }
   ],
   "progressPorts": [
@@ -420,6 +443,7 @@
     }
   ],
   "adaptations": [
+    "Connect individual and selected image chapter downloads, scanlator filters, searchable exact range endpoints, inclusive ranges and available-next selection to native Anilife controls. Stable bound download IDs skip aliases and already active/completed rows without merging fractional releases or editions. Global reading downloads use account-scoped indexed metadata pages, actual owned-file availability, the existing native tiled reader and guarded transactional progress; an offline open never invokes the source. Opaque configuration/group evidence gates sibling navigation, while older rows reopen individually. Bound archive handles and retire them before chapter-only deletion; preserve the video screen's saved state and all reading progress. Rich novel resources, destination export and complete offline parity still have their own acceptance work.",
     "Adapt the process-owned single-chapter downloader and enqueue regressions to native transactional metadata, an encrypted per-job locator file, indexed FIFO selection, one batch enqueue, interrupted-only recovery and explicit retry. The graph reuses verified background source invocation and shared staged images with two or four page workers, storage headroom and one archive pack. Profile/account/source-setting changes and playback/foreground source work retire stale jobs. Cancellation joins workers before chapter-only cleanup and preserves completed records unless deletion is explicit. Image queue wiring is a dependency of the download/offline UI; novel resources, destination export and the complete feature remain separate acceptance work.",
     "Adapt verified stored CBZ packing and single-page archive reads to private profile/account chapter directories and opaque page IDs. Copy validated native image leases into durable staged pages, preserve inputs on failure, publish the manifest last and authenticate its exact bytes with the download index. Verify the complete archive before platform ZIP parsing, then page size/CRC/SHA and current ownership on staged reads. Use one input stream at a time, bounded shared image staging, cancellable session ownership and fixed private-error messages. Existing good files are not replaced on failure. This image artifact owner is a dependency of the reading queue/UI; it does not add external archive import, novel resources or claim the complete offline feature yet.",
     "Adapt the pinned chapter-download metadata/status/progress/copy/round-trip and interrupted-job behavior to a separate device-only account-scoped native database collection. Preserve locator-based download association across volatile raw chapter IDs, additionally binding origin/media/configuration/group evidence without storing raw locators or paths in metadata. Use indexed pagination/counts, atomic batches and explicit bounded startup recovery rather than normalizing active records on every read. Strict typed validation rejects unknown kinds and impossible completion metadata instead of silently treating them as manga. The schema4-to5 upgrade only adds this collection; it does not activate legacy/cloud migration. Owned files, verified archives, queue/UI/offline/export integration remain required separately.",

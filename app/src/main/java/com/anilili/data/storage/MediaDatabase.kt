@@ -217,6 +217,35 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 .use { it.moveToFirst(); it.getLong(0) }
         }
 
+        fun readingDownloadSiblings(record: com.anilili.data.model.ReadingDownload, hideAdult: Boolean): List<LocalEntity> {
+            val group = requireNotNull(record.groupId)
+            val age = if (hideAdult) " AND (is_adult IS NULL OR is_adult=0)" else ""
+            return db.query("reading_downloads", arrayOf("payload"),
+                "profile_id=? AND scope=? AND kind=? AND media_key=? AND download_status=?$age",
+                arrayOf(profile, scope, record.ref.kind.name, record.ref.mediaKey, "done"), null, null, "created_at, entity_key").use { rows ->
+                buildList {
+                    while (rows.moveToNext()) {
+                        val value = storageJson.parseToJsonElement(rows.getString(0)).jsonObject
+                        if (value["groupId"]?.jsonPrimitive?.content == group) {
+                            check(size < 20_000)
+                            add(LocalEntity(LocalCollection.READING_DOWNLOAD, value))
+                        }
+                    }
+                }
+            }
+        }
+
+        fun readingDownloadsByIds(ids: List<String>): List<LocalEntity> {
+            require(ids.size <= 20_000 && ids.all(com.anilili.data.model.READING_DOWNLOAD_HASH::matches))
+            return ids.chunked(500).flatMap { batch ->
+                val placeholders = batch.joinToString(",") { "?" }
+                db.query("reading_downloads", arrayOf("payload"), "profile_id=? AND scope=? AND entity_key IN ($placeholders)",
+                    (listOf(profile, scope) + batch).toTypedArray(), null, null, null).use { rows ->
+                    buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.READING_DOWNLOAD, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+                }
+            }
+        }
+
         fun put(entity: LocalEntity): Boolean {
             if (origin == MutationOrigin.REMOTE) require(entity.collection.portable)
             if (this.entity(entity.collection, entity.key) == entity) return false

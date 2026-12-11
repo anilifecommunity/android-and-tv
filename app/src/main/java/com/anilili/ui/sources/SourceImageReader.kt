@@ -40,9 +40,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
-    val images = remember(reader) { SourcePagePrefetch(reader.pages.size,
-        fetch = { AppGraph.sourceImages.load(reader.pages[it]) },
-        verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(reader.pages[it].authority)) }) }
+    val images = remember(reader) { SourcePagePrefetch(reader.pageCount, fetch = reader::loadPage, verify = reader::verifyPage) }
+    DisposableEffect(reader) { onDispose { reader.archive?.close() } }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     LaunchedEffect(images, lifecycle) {
         lifecycle?.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -61,7 +60,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val mode = preferences?.text("readingMode") ?: "ltr"
     val spreads = remember(reader, preferences?.flag("doublePageLandscape"), landscape, mode) {
         if (preferences?.flag("doublePageLandscape") == true && landscape && mode != "vertical_paged")
-            readerPageSpreads(reader.pages.size, mode == "rtl") else null
+            readerPageSpreads(reader.pageCount, mode == "rtl") else null
     }
     val visiblePages = spreads?.firstOrNull { page in it } ?: listOf(page)
     val loads = remember(reader, visiblePages, retry) { mutableStateMapOf<Int, Boolean>().apply { visiblePages.forEach { put(it, true) } } }
@@ -79,7 +78,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val scope = rememberCoroutineScope()
     val currentPosition by rememberUpdatedState(onPosition)
     val currentBusy by rememberUpdatedState(busy)
-    fun target(step: Int) = if (spreads == null) (page + step).takeIf { it in reader.pages.indices }
+    fun target(step: Int) = if (spreads == null) (page + step).takeIf { it in 0 until reader.pageCount }
         else readerSpreadTurn(spreads, page, step)
     fun turn(step: Int): Boolean {
         val nextPage = target(step) ?: return false
@@ -107,7 +106,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     }
     MidnightPage(onDismiss = onClose) {
         if (preferences != null) ReaderComfort(preferences)
-        if (preferences != null && !busy && reader.pages.isNotEmpty()) ReaderVolumeKeys(preferences) { turn(it) }
+        if (preferences != null && !busy && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
         if (controlsVisible) {
             Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
@@ -123,23 +122,22 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                 MidnightQuietAction("Retry settings", { preferencesAttempt++ })
             } else LinearProgressIndicator(Modifier.fillMaxWidth())
             Spacer(Modifier.weight(1f))
-        } else if (!busy && reader.pages.isEmpty()) {
+        } else if (!busy && reader.pageCount == 0) {
             Text("This chapter has no readable pages.")
             MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
             Spacer(Modifier.weight(1f))
-        } else if (reader.pages.isNotEmpty()) {
+        } else if (reader.pageCount > 0) {
             key(reader, visiblePages, retry) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(Modifier.fillMaxSize()) {
                 for (selectedPage in visiblePages) key(selectedPage) {
-                val selected = reader.pages[selectedPage]
                 AndroidView(modifier = Modifier.weight(1f).fillMaxHeight(), factory = { context ->
                     SourcePageView(context, open = { width, height ->
                         val budget = sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
                             hasConservativeMemoryBudget(context), width, height, slots = visiblePages.size)
                         SourceTiledPage.open(images.load(selectedPage), budget)
-                    }, verify = { AppGraph.sourceSessions.requireCurrent(requireNotNull(selected.authority)) },
+                    }, verify = { reader.verifyPage(selectedPage) },
                         initialFraction = if (selectedPage == page) fraction else 0.0,
                         position = { next ->
                             positions[selectedPage] = next
@@ -178,7 +176,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             }
             if (controlsVisible) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MidnightQuietAction("Previous page", { turn(-1) }, enabled = !busy && !turning && target(-1) != null)
-                Text((if (visiblePages.size == 2) "${visiblePages.minOrNull()!! + 1}–${visiblePages.maxOrNull()!! + 1}" else "${page + 1}") + " / ${reader.pages.size}")
+                Text((if (visiblePages.size == 2) "${visiblePages.minOrNull()!! + 1}–${visiblePages.maxOrNull()!! + 1}" else "${page + 1}") + " / ${reader.pageCount}")
                 MidnightQuietAction("Next page", { turn(1) }, enabled = !busy && !turning && target(1) != null)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

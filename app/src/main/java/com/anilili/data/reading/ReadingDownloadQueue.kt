@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal class ReadingDownloadException(val reason: ReadingDownloadFailure) : IllegalStateException("Reading download failed")
+internal class ReadingDownloadActivity(val account: AccountScope, val record: ReadingDownload)
 
 /** One foreground chapter owner. The existing file/transport owners perform bounded page work. */
 internal class ReadingDownloadQueue(
@@ -33,7 +34,7 @@ internal class ReadingDownloadQueue(
     private var running: Running? = null
     private var recovery = true
     private var canceling = false
-    private val _active = MutableStateFlow<ReadingDownload?>(null)
+    private val _active = MutableStateFlow<ReadingDownloadActivity?>(null)
     val active = _active.asStateFlow()
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
@@ -74,7 +75,7 @@ internal class ReadingDownloadQueue(
     }
 
     suspend fun enqueue(owner: AccountScope, sourceOwnerKey: String, route: String, seriesTitle: String,
-        units: List<SourceMediaUnit>, isAdult: Boolean?): Int = operations.withLock {
+        units: List<SourceMediaUnit>, isAdult: Boolean?): Int = withContext(Dispatchers.IO) { operations.withLock {
         verify(owner)
         check(!canceling)
         if (recovery) { restore(owner); recovery = false }
@@ -87,7 +88,8 @@ internal class ReadingDownloadQueue(
             if (previous?.isActive == true || previous?.status == ReadingDownloadStatus.DONE) null
             else ReadingDownload(id, unit.media, unit.unitId, sourceOwnerKey, seriesTitle, unit.title, ReadingDownloadStatus.QUEUED,
                 previous?.folderId ?: UUID.randomUUID().toString().replace("-", ""), previous?.createdAt ?: now + index,
-                sourceOrdinal = unit.ordinal, isAdult = isAdult) to ReadingDownloadJob(route, unit.locator, requireNotNull(unit.configurationSha256), unit.scanlator)
+                sourceOrdinal = unit.ordinal, isAdult = isAdult, groupId = readingDownloadGroupId(sourceOwnerKey, unit)) to
+                ReadingDownloadJob(route, unit.locator, requireNotNull(unit.configurationSha256), unit.scanlator)
         }
         val pending = store.count(owner, status = ReadingDownloadStatus.QUEUED) + store.count(owner, status = ReadingDownloadStatus.DOWNLOADING)
         require(pending + rows.size <= 20_000) { "Reading download queue is full" }
@@ -104,7 +106,7 @@ internal class ReadingDownloadQueue(
         }
         wake.trySend(Unit)
         rows.size
-    }
+    } }
 
     private suspend fun restore(owner: AccountScope) {
         while (store.recoverInterruptedBatch(owner).isNotEmpty()) currentCoroutineContext().ensureActive()
@@ -129,7 +131,7 @@ internal class ReadingDownloadQueue(
         val progressLock = Mutex()
         try {
             verify(owner)
-            store.putMany(owner, listOf(record)); _active.value = record
+            store.putMany(owner, listOf(record)); _active.value = ReadingDownloadActivity(owner, record)
             val job = try { jobs.load(owner, record) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { throw ReadingDownloadException(ReadingDownloadFailure.BINDING_CHANGED) }
@@ -137,7 +139,7 @@ internal class ReadingDownloadQueue(
                 currentCoroutineContext().ensureActive(); verify(owner)
                 check(progress.id == initial.id && progress.status == ReadingDownloadStatus.DOWNLOADING)
                 record = progress.copy(pagesDone = maxOf(record.pagesDone, progress.pagesDone), bytes = maxOf(record.bytes, progress.bytes))
-                _active.value = record
+                _active.value = ReadingDownloadActivity(owner, record)
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - writtenAt >= 500) { store.putMany(owner, listOf(record)); writtenAt = now }
             } }

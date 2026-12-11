@@ -32,6 +32,24 @@ class ReadingDownloadStoreTest {
     @Before fun start() { context.deleteDatabase("reading-downloads.db"); database = MediaDatabase(context, "reading-downloads.db"); store = ReadingDownloadStore(database) }
     @After fun stop() { database.close() }
 
+    @Test fun batchedLookupAndOfflineSiblingsKeepMediaGroupAccountAndMaturitySeparate() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val rows = List(1201) { index -> record(index + 1, ReadingDownloadStatus.DONE).copy(
+            groupId = if (index % 2 == 0) "c".repeat(64) else "d".repeat(64), isAdult = index == 0) }
+        val otherSource = record(1300, ReadingDownloadStatus.DONE).copy(ref = ref(source = "other"), groupId = "c".repeat(64))
+        val older = record(1400, ReadingDownloadStatus.DONE)
+        store.putMany(account, rows + otherSource + older)
+        assertEquals(1201, store.getMany(account, rows.map { it.id } + rows.take(3).map { it.id } + "f".repeat(64)).size)
+        assertTrue(store.getMany(database.accountScope("other-profile"), rows.map { it.id }).isEmpty())
+        assertEquals(601, store.siblings(account, rows[2], false).size)
+        assertEquals(600, store.siblings(account, rows[2], true).size)
+        assertTrue(store.siblings(account, rows[0], true).isEmpty())
+        assertEquals(listOf(older), store.siblings(account, older, false))
+        assertEquals(listOf(otherSource), store.siblings(account, otherSource, false))
+        assertTrue(store.siblings(account, record(1500), false).isEmpty())
+        database.transaction("profile") { assertTrue(outbox().isEmpty()) }
+    }
+
     @Test fun typedRecordsRoundTripWithFractionalOrdinalsAndCorrectProgress() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         val rows = ReadingDownloadStatus.entries.mapIndexed { index, status -> record(index + 1, status) } + record(5, ReadingDownloadStatus.DONE, MediaKind.NOVEL)
