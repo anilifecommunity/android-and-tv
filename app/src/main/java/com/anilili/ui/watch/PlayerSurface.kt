@@ -3181,6 +3181,7 @@ private fun applyVideoHeight(controller: MediaController, height: Int): Boolean 
     return true
 }
 
+@OptIn(UnstableApi::class)
 internal fun videoHeightOverride(tracks: androidx.media3.common.Tracks, height: Int): TrackSelectionOverride? {
     if (height <= 0) return null
     val option = tracks.groups.asSequence()
@@ -3230,6 +3231,7 @@ private fun MediaController.videoSelectionBuilder(): TrackSelectionParameters.Bu
         .clearVideoSizeConstraints()
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
 
+@OptIn(UnstableApi::class)
 internal fun playerResizeMode(scale: PlayerContentScale): Int = when (scale) {
     PlayerContentScale.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
     PlayerContentScale.CROP -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
