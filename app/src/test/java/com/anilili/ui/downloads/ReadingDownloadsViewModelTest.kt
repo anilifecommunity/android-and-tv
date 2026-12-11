@@ -1,11 +1,13 @@
 package com.anilili.ui.downloads
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.*
 import com.anilili.data.extensions.*
 import com.anilili.data.model.*
 import com.anilili.data.reading.*
 import com.anilili.data.storage.*
+import com.anilili.playback.PublishedFile
 import java.io.File
 import java.io.IOException
 import java.util.Base64
@@ -36,6 +38,8 @@ class ReadingDownloadsViewModelTest {
     private val profile = MutableStateFlow<String?>("profile")
     private val hide = MutableStateFlow(false)
     private val account = AccountScope("profile", null)
+    private var exportedChapters = emptyList<ReadingDownload>()
+    private var exportedNumbers = true
     private val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
     private fun root() = File(context.filesDir, "reading-chapters")
     private fun waitFor(condition: () -> Boolean) {
@@ -73,7 +77,11 @@ class ReadingDownloadsViewModelTest {
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                ReadingDownloadsViewModel(database, files, downloads, progress, profile, hide, ready = {}) as T
+                ReadingDownloadsViewModel(database, files, downloads, progress, profile, hide, ready = {}, exporter = { owner, rows, numbers, progress ->
+                    assertEquals(account, owner); exportedChapters = rows; exportedNumbers = numbers
+                    progress(rows.size, rows.size)
+                    PublishedFile(Uri.parse("content://fixture/book"), "Book.epub")
+                }) as T
         }
         vm = ViewModelProvider(viewModels, factory)[ReadingDownloadsViewModel::class.java]
         vm.show(); waitFor { !vm.state.value.loading }
@@ -148,5 +156,31 @@ class ReadingDownloadsViewModelTest {
         assertEquals(4096, vm.state.value.novel!!.offset)
         profile.value = "another-profile"
         waitFor { vm.state.value.novel == null && vm.state.value.account?.profileId == "another-profile" }
+    }
+
+    @Test fun novelExportUsesSelectedEditionInReadingOrderAndDoesNotChangeDownloadsOrProgress() {
+        val last = saved(1, number = "3", kind = MediaKind.NOVEL)
+        val first = saved(2, number = "1.5", kind = MediaKind.NOVEL)
+        val middle = saved(3, number = "2", kind = MediaKind.NOVEL)
+        saved(4, group = "Other", kind = MediaKind.NOVEL)
+        waitFor { vm.state.value.rows.size == 4 }
+        vm.prepareExport(last); waitFor { !vm.state.value.busy && vm.state.value.exportChapters.isNotEmpty() }
+        assertEquals(listOf(first.id, middle.id, last.id), vm.state.value.exportChapters.map { it.id })
+        vm.export(setOf(last.id, middle.id), false)
+        waitFor { !vm.state.value.busy && vm.state.value.exported != null }
+        assertEquals(listOf(middle.id, last.id), exportedChapters.map { it.id }); assertFalse(exportedNumbers)
+        assertNull(vm.state.value.exportProgress); assertTrue(vm.state.value.exportChapters.isEmpty())
+        assertEquals(4L, runBlocking { downloads.count(account) })
+        assertNull(runBlocking { progress.get(account.profileId, last.ref, last.unitId) })
+    }
+
+    @Test fun profileChangeRetiresTheExportSelectionBeforeItCanBeSubmitted() {
+        val record = saved(1, kind = MediaKind.NOVEL)
+        waitFor { vm.state.value.rows.size == 1 }
+        vm.prepareExport(record); waitFor { !vm.state.value.busy && vm.state.value.exportChapters.isNotEmpty() }
+        profile.value = "another-profile"
+        waitFor { vm.state.value.account?.profileId == "another-profile" && vm.state.value.exportChapters.isEmpty() }
+        vm.export(setOf(record.id), true)
+        assertTrue(exportedChapters.isEmpty()); assertNull(vm.state.value.exported)
     }
 }

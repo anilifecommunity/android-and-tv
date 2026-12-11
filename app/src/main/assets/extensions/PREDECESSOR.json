@@ -377,7 +377,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "b35c7802b3d9fc65e7917238bd4184d6915da1d65e0340f27fc7b65f783c9fda"
+      "adaptedSha256": "92effcf11aaa1264d613fdf1285d397422c01962e2d3e418e6a180fa32e21a29"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
@@ -408,6 +408,43 @@
       "originalSha256": "bcbd6d78c15d31e070ed0acfb63ba1c451c0dd256fddd1ba2ba246709f0a1edd",
       "target": "app/src/main/java/com/anilili/ui/sources/ReadingDownloadDialog.kt",
       "adaptedSha256": "57fdb7a2363c1a100db1ca4f7950fb69bd8d7df902eaa80518c456f98f0f5893"
+    }
+  ],
+  "epubPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvZXhwb3J0L2VwdWJfd3JpdGVyLmRhcnQ=",
+      "upstreamBlob": "cacd3058b78bd7cf3f1f0e42c01e8fa54210ee47",
+      "originalSha256": "6e7618b0d703ce30b701d6b440845f16b5b21b229840b8e92d701faf3e919c2d",
+      "target": "app/src/main/java/com/anilili/data/reading/NovelEpub.kt",
+      "adaptedSha256": "b27d474bf992335302b6556bafc2f2458bfc988f14afdefe99e1ccb019caa8a4"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvZXhwb3J0L2VwdWJfd3JpdGVyLmRhcnQ=",
+      "upstreamBlob": "cacd3058b78bd7cf3f1f0e42c01e8fa54210ee47",
+      "originalSha256": "6e7618b0d703ce30b701d6b440845f16b5b21b229840b8e92d701faf3e919c2d",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingNovelExport.kt",
+      "adaptedSha256": "b9543c2f4ed6db5ece15fef85eb55263f29362b3f024a13970cb136bd7e27475"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL2V4cG9ydC9lcHViX3dyaXRlcl90ZXN0LmRhcnQ=",
+      "upstreamBlob": "136f8f9529830c06912683db9c36e0cec6d72a08",
+      "originalSha256": "ba1f7d1ce50c6473d451c3012bba97abafba43457bf6a16c2082186e18341534",
+      "target": "app/src/test/java/com/anilili/data/reading/NovelEpubTest.kt",
+      "adaptedSha256": "6e7de6d6548643187ba8128fc6d85aafbf0cae666b26aab8f21d23d3ca3e7720"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL2V4cG9ydC9lcHViX3dyaXRlcl90ZXN0LmRhcnQ=",
+      "upstreamBlob": "136f8f9529830c06912683db9c36e0cec6d72a08",
+      "originalSha256": "ba1f7d1ce50c6473d451c3012bba97abafba43457bf6a16c2082186e18341534",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingNovelExportTest.kt",
+      "adaptedSha256": "e78e5029d7f9c0a9c0ba9e21c9e417b6581da7045847098417948d1fb37444af"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2RldGFpbC9jaGFwdGVyX2Rvd25sb2FkX3JhbmdlX3NoZWV0LmRhcnQ=",
+      "upstreamBlob": "5ed5f07dd1f169d95af9534ca62b090ff3a0ca83",
+      "originalSha256": "bcbd6d78c15d31e070ed0acfb63ba1c451c0dd256fddd1ba2ba246709f0a1edd",
+      "target": "app/src/main/java/com/anilili/ui/downloads/ReadingEpubDialog.kt",
+      "adaptedSha256": "a6cb42bfb7e251c2058434fd393fd637a2110358112b4248937ac071f7f91ddb"
     }
   ],
   "novelArtifactPorts": [

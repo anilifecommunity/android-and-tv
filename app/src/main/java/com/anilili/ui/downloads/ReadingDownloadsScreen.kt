@@ -1,7 +1,10 @@
 package com.anilili.ui.downloads
 
 import android.text.format.Formatter
+import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +21,10 @@ import com.anilili.data.AppGraph
 import com.anilili.data.model.*
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.storage.AccountScope
+import com.anilili.playback.DeviceDownloadAccess
+import com.anilili.playback.DownloadLocation
+import com.anilili.playback.DownloadLocationFiles
+import com.anilili.playback.DownloadLocations
 import com.anilili.ui.components.PageTitleBar
 import com.anilili.ui.dialogs.*
 import com.anilili.ui.sources.SourceImageReader
@@ -61,6 +68,20 @@ internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Mo
     var acting by remember { mutableStateOf(false) }
     var actionMessage by remember(state.account) { mutableStateOf<String?>(null) }
     var remove by remember(state.account) { mutableStateOf<ReadingDownload?>(null) }
+    var pendingExport by remember(state.account) { mutableStateOf<Triple<AccountScope, Set<String>, Boolean>?>(null) }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val pending = pendingExport; pendingExport = null
+        if (granted && pending != null && pending.first == state.account && pending.first.profileId == (Profiles.activeId.value ?: "default")) vm.export(pending.second, pending.third)
+        else if (!granted) actionMessage = "Storage permission is needed for the selected save location. Grant it or choose another location in Download settings."
+    }
+    if (current && state.exportChapters.isNotEmpty()) ReadingEpubDialog(state.exportChapters, actionMessage, { ids, numbers ->
+        val account = state.account
+        if (account != null) {
+            if (DownloadLocations.current(context) is DownloadLocation.PrimaryDownloads && DeviceDownloadAccess.needsWritePermission(context)) {
+                pendingExport = Triple(account, ids, numbers); storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else vm.export(ids, numbers)
+        }
+    }, vm::dismissExport)
     val scroll = key(state.account) { rememberLazyListState() }
     fun action(block: suspend (AccountScope) -> Unit) {
         val account = state.account ?: return
@@ -81,11 +102,16 @@ internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Mo
     Column(modifier.fillMaxSize().appCanvas()) {
         PageTitleBar(title = "Reading downloads", subtitle = if (current) "${state.total} chapters on this profile" else "Loading profile")
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MidnightQuietAction("Video downloads", onVideo)
-            MidnightQuietAction("Cancel queued downloads", { action { queue.cancelAll(it) } }, enabled = current && !acting && !state.loading)
+            MidnightQuietAction("Video downloads", onVideo, enabled = !state.busy)
+            MidnightQuietAction("Cancel queued downloads", { action { queue.cancelAll(it) } }, enabled = current && !acting && !state.loading && !state.busy)
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll, contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            state.exportProgress?.takeIf { current }?.let { progress -> item {
+                Text(progress); LinearProgressIndicator(Modifier.fillMaxWidth())
+                MidnightQuietAction("Cancel export", vm::cancelExport)
+            } }
+            state.exported?.takeIf { current }?.let { file -> item { MidnightInlineNotice("${DownloadLocationFiles.describeSaved(context, file.uri)} · ${file.fileName}") } }
             if (!state.loading && current && state.rows.isEmpty()) item { Text("No reading downloads here yet. Save chapters from a source's chapter list.") }
             items(if (current) state.rows else emptyList(), key = { it.id }) { stored ->
                 val row = live?.takeIf { it.account == state.account && it.record.id == stored.id && it.record.folderId == stored.folderId }?.record ?: stored
@@ -108,10 +134,11 @@ internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Mo
                         if (row.ref.kind == MediaKind.NOVEL) LinearProgressIndicator(Modifier.fillMaxWidth())
                         else LinearProgressIndicator(progress = { row.progress.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (row.status == ReadingDownloadStatus.DONE) {
                             MidnightQuietAction("Read offline", { vm.open(row) }, enabled = !acting && !state.busy && row.id !in state.unavailable)
-                            MidnightQuietAction("Remove", { remove = row }, enabled = !acting, destructive = true)
+                            if (row.ref.kind == MediaKind.NOVEL) MidnightQuietAction("Export EPUB", { actionMessage = null; vm.prepareExport(row) }, enabled = !acting && !state.busy && row.id !in state.unavailable)
+                            MidnightQuietAction("Remove", { remove = row }, enabled = !acting && !state.busy, destructive = true)
                         } else {
                             if (row.status == ReadingDownloadStatus.FAILED) MidnightQuietAction("Retry", { action { queue.retry(it, row.id) } }, enabled = !acting)
                             MidnightQuietAction("Cancel", { action { queue.cancel(it, row.id) } }, enabled = !acting)
