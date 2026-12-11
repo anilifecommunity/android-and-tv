@@ -28,7 +28,7 @@
       "upstreamBlob": "8a3aac645d007d27ff0fe53f8e6cfc762020c2a2",
       "originalSha256": "5a50bd0c7699cf6fe6d246800f132d84a4947791b68e906fbbc85f9e16c1f1c9",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "e4571d2ef8d9c8e9c9ac627591d76aef0de567a368245c0a30e74aa7efe74cf2"
+      "adaptedSha256": "fc0bab720d7cadb517a52bb397d7c3ca5ab522422932d6c3cbe693cc612382aa"
     }
   ],
   "settingsPorts": [
@@ -46,28 +46,28 @@
       "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
       "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "1a06797421f1b6125a7b2fc2060e5827d71cb278eb0a9117bc104d5ad3c05187"
+      "adaptedSha256": "aa69db512b5a90892852f9f168ce67c2a6d6fb85115b5ff04b6d53077725298b"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL2VwaXNvZGUuZGFydA==",
       "upstreamBlob": "ee1e8d1d32317b04e5654748891ad78d08facc2d",
       "originalSha256": "6c4befe5b3bca403b0bec462cb5f8c1317ad00d29586bd1ce3e88d5f179ed94f",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "1a06797421f1b6125a7b2fc2060e5827d71cb278eb0a9117bc104d5ad3c05187"
+      "adaptedSha256": "aa69db512b5a90892852f9f168ce67c2a6d6fb85115b5ff04b6d53077725298b"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2RldGFpbC5kYXJ0",
       "upstreamBlob": "200bf182618c295a9c8df5abcb196f7ab0e0f629",
       "originalSha256": "b49bfc8a50e87bca439bdad3b40070eef8709d10e267a2ed2d3a6f125b5095fc",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "1a06797421f1b6125a7b2fc2060e5827d71cb278eb0a9117bc104d5ad3c05187"
+      "adaptedSha256": "aa69db512b5a90892852f9f168ce67c2a6d6fb85115b5ff04b6d53077725298b"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvYmFzZV9wcm92aWRlci5kYXJ0",
       "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
       "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
-      "adaptedSha256": "178169a2e891b7934bef562b69d01883ff1bb4139d9c498f0223a012a8c11b2f"
+      "adaptedSha256": "1ff0e84b4da7d9f7de97710e83d67f7a5e976730103fbe4e695898ecaf7ca175"
     }
   ],
   "compatibilityPorts": [
@@ -76,7 +76,7 @@
       "upstreamBlob": "7cd4c66c03248046ace2a4be446956d6dde0ccc1",
       "originalSha256": "d11245f9e3148bdace1cab38576791fde691ba50761e632c30d4c35fcdc26919",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "e4571d2ef8d9c8e9c9ac627591d76aef0de567a368245c0a30e74aa7efe74cf2"
+      "adaptedSha256": "fc0bab720d7cadb517a52bb397d7c3ca5ab522422932d6c3cbe693cc612382aa"
     }
   ],
   "updatePorts": [
@@ -88,7 +88,32 @@
       "adaptedSha256": "8624f712fde4ce424a695728f827d5e50c97c83b2db62086436495bdae220cee"
     }
   ],
+  "tilePorts": [
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvdGlsZXMvVGlsZUJyaWRnZS5rdA==",
+      "upstreamBlob": "50fe7e615289034d1616ee4991d31ca588c6d582",
+      "originalSha256": "2bb975cfc09a32748ba0952a82968604731fc5fb38ce80170396e99e87672c0e",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceTileDecoder.kt",
+      "adaptedSha256": "089114b7250fa2a73e7e73de2c7dc61829861c5ea7995a894512124c2250f053"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlX3B5cmFtaWQuZGFydA==",
+      "upstreamBlob": "81d21b69bafd07a0e19e59964f2a9fd90fe2f61a",
+      "originalSha256": "0171fe8f7b005e6f9f53183c144e7db7e9d577baba773eb2b8184bcba5aa5041",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceTilePyramid.kt",
+      "adaptedSha256": "d7fee4b4fcf28c2e78fe8fdaa2e44a31e22303bf333c5deb9e85600032d739af"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvdGlsZXMvdGlsZV9weXJhbWlkX3Rlc3QuZGFydA==",
+      "upstreamBlob": "f8feb2e4813d01a90b0405ef92ef435f3be45506",
+      "originalSha256": "f2a85ec79b8929fe5721bc8b9829533ce16d323902878e5a08caa981703d3167",
+      "target": "app/src/test/java/com/anilili/data/reading/SourceTilePyramidTest.kt",
+      "adaptedSha256": "75b6bf6db4620fd4023e8def7aa716adaabf773fa4e187e4c96228aace35646f"
+    }
+  ],
   "adaptations": [
+    "Bind native image resources to their invocation's current installation/profile/configuration authority. Stream private image staging through the same guarded source-only redirect/credential policy, bound bytes/files and validate sampled decoding before use. Preserve cancellation and remove partial files.",
+    "Adapt the pinned native BitmapRegionDecoder path directly, replacing Flutter channels and RGBA copies with leased native bitmap results. Clamp edge tiles with overflow-safe coordinates and bound decoded pixel allocations; page/file owners close deterministically. Full reader UI/progress/settings/offline integration continues separately.",
     "Route message channels through bounded native host Promises with fixed failure messages.",
     "Use per-source VM namespaces with prototype-free source/settings maps.",
     "Release native timer work when clearing JavaScript timers.",

@@ -23,6 +23,7 @@ import com.anilili.data.device.hasConservativeMemoryBudget
 import com.anilili.data.extensions.ExtensionRepositoryRegistry
 import com.anilili.data.extensions.SourceSessionController
 import com.anilili.data.extensions.SourceCatalogRepository
+import com.anilili.data.extensions.SourceImageRepository
 import com.anilili.data.extensions.SourcePackageInstaller
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
@@ -48,6 +49,9 @@ object AppGraph {
     internal val mediaDatabase by lazy { MediaDatabase(applicationContext) }
     internal val sourceRegistry by lazy { ExtensionRepositoryRegistry(mediaDatabase) }
     internal val sourceCatalog by lazy { SourceCatalogRepository(sourceSessions) }
+    internal val sourceImages by lazy {
+        SourceImageRepository(applicationContext, hasConservativeMemoryBudget(applicationContext), sourceSessions::requireCurrent)
+    }
     internal val sourceInstaller by lazy {
         SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
             BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty())

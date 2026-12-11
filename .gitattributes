@@ -18,3 +18,6 @@ app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt text eol=l
 app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt text eol=lf
 app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt text eol=lf
 app/src/main/java/com/anilili/data/extensions/SourceUpdateWorker.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTileDecoder.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTilePyramid.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/SourceTilePyramidTest.kt text eol=lf
