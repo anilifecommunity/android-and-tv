@@ -19,7 +19,14 @@ internal class SourceNovelReaderState(val unit: SourceMediaUnit, val preview: Bo
 internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Boolean, val pages: List<SourcePageImage> = emptyList(),
     val pageIds: List<String> = emptyList(), val page: Int = 0, val fraction: Double = 0.0, val previous: SourceMediaUnit? = null,
     val next: SourceMediaUnit? = null, val chapterLabel: String = "", val account: AccountScope? = null,
-    val chapters: List<SourceMediaUnit> = emptyList())
+    val chapters: List<SourceMediaUnit> = emptyList(), val archive: ReadingArchiveSession? = null) {
+    val pageCount: Int get() = pageIds.size
+    suspend fun loadPage(index: Int) = archive?.page(index) ?: AppGraph.sourceImages.load(pages[index])
+    suspend fun verifyPage(index: Int) {
+        if (archive != null) archive.validate()
+        else AppGraph.sourceSessions.requireCurrent(requireNotNull(pages[index].authority))
+    }
+}
 
 internal data class SourceBrowseState(
     val query: String = "", val submittedQuery: String = "", val items: List<SourceMediaItem> = emptyList(),
@@ -155,6 +162,21 @@ internal class SourceBrowseViewModel(private val owner: String,
         launch("The source's chapter or episode list could not be loaded.") { epoch, snapshot ->
             val units = catalogue.units(owner, route, item, if (SettingsStore.preferDub.value) "dub" else "sub")
             if (current(epoch, snapshot)) _state.update { it.copy(units = units) }
+        }
+    }
+    fun downloadChapters(chapters: List<SourceMediaUnit>) {
+        val before = _state.value
+        val item = before.detail?.item ?: return
+        if (before.busy || chapters.isEmpty() || resultStamp != stamp()) return
+        launch("These chapters could not be queued. Check your profile, source and available storage, then retry.") { number, snapshot ->
+            val valid = withContext(Dispatchers.Default) {
+                val allowed = before.units.orEmpty().toHashSet()
+                chapters.all { it in allowed && it.unavailable == null }
+            }
+            if (!valid || !current(number, snapshot)) return@launch
+            val account = AppGraph.mediaDatabase.accountScope(item.profileId)
+            val count = AppGraph.readingDownloadQueue.enqueue(account, owner, "reading-download:$owner", item.title, chapters, item.isAdult)
+            if (current(number, snapshot)) _state.update { it.copy(message = if (count == 0) "These chapters are already saved or queued." else "$count chapters queued. Open Downloads → Reading downloads to follow progress or read offline.") }
         }
     }
     fun back() {

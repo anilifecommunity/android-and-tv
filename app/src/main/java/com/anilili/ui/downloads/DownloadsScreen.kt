@@ -141,6 +141,16 @@ fun DownloadsScreen(
     onPlayDownload: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var readingDownloads by rememberSaveable { mutableStateOf(false) }
+    val savedModes = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    savedModes.SaveableStateProvider(if (readingDownloads) "reading" else "video") {
+        if (readingDownloads) ReadingDownloadsScreen(onVideo = { readingDownloads = false }, modifier = modifier)
+        else VideoDownloadsScreen(onPlayDownload, modifier, onReading = { readingDownloads = true })
+    }
+}
+
+@Composable
+private fun VideoDownloadsScreen(onPlayDownload: (String) -> Unit, modifier: Modifier, onReading: () -> Unit) {
     val context = LocalContext.current
     val device = LocalAppDeviceProfile.current
     val downloadIndex by EpisodeDownloads.downloads(context).collectAsState()
@@ -316,6 +326,7 @@ fun DownloadsScreen(
             },
         )
 
+        com.anilili.ui.dialogs.MidnightQuietAction("Reading downloads", onReading, modifier = Modifier.padding(horizontal = 24.dp))
         if (allSeries.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(

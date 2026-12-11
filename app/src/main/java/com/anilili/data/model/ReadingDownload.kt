@@ -20,13 +20,14 @@ internal data class ReadingDownload(
     val id: String, val ref: MediaRef, val unitId: String, val sourceOwnerKey: String,
     val seriesTitle: String, val title: String, val status: ReadingDownloadStatus, val folderId: String, val createdAt: Long,
     val sourceOrdinal: String? = null, val pageCount: Int = 0, val pagesDone: Int = 0, val bytes: Long = 0,
-    val artifactSha256: String? = null, val failure: ReadingDownloadFailure? = null, val isAdult: Boolean? = null,
+    val artifactSha256: String? = null, val failure: ReadingDownloadFailure? = null, val isAdult: Boolean? = null, val groupId: String? = null,
 ) {
     init {
         require(ref.kind in READING_DOWNLOAD_KINDS && ref.sourceRef != null)
         MediaUnitRef(ref.target, unitId)
         require(READING_DOWNLOAD_HASH.matches(id) && READING_DOWNLOAD_HASH.matches(sourceOwnerKey))
         require(READING_DOWNLOAD_FOLDER.matches(folderId))
+        require(groupId == null || READING_DOWNLOAD_HASH.matches(groupId))
         require(listOf(seriesTitle, title).all { it.length in 1..1024 && Charsets.UTF_8.newEncoder().canEncode(it) })
         require(sourceOrdinal == null || sourceOrdinal.length <= 128 && Charsets.UTF_8.newEncoder().canEncode(sourceOrdinal))
         require(pageCount >= 0 && pagesDone in 0..pageCount && bytes >= 0 && createdAt >= 0)

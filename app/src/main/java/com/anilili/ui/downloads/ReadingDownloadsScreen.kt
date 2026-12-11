@@ -1,0 +1,121 @@
+package com.anilili.ui.downloads
+
+import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.*
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.anilili.data.AppGraph
+import com.anilili.data.model.*
+import com.anilili.data.profiles.Profiles
+import com.anilili.data.storage.AccountScope
+import com.anilili.ui.components.PageTitleBar
+import com.anilili.ui.dialogs.*
+import com.anilili.ui.sources.SourceImageReader
+import com.anilili.ui.theme.appCanvas
+import kotlinx.coroutines.*
+
+@Composable
+internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Modifier) {
+    val vm: ReadingDownloadsViewModel = viewModel(key = "reading-downloads")
+    val state by vm.state.collectAsState()
+    val profile by Profiles.activeId.collectAsState()
+    val current = state.account?.profileId == (profile ?: "default")
+    val queue = remember { AppGraph.readingDownloadQueue }
+    val live by queue.active.collectAsState()
+    val queueMessage by queue.message.collectAsState()
+    val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    DisposableEffect(vm, lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> when (event) {
+            Lifecycle.Event.ON_START -> vm.show()
+            Lifecycle.Event.ON_STOP -> vm.stop()
+            else -> Unit
+        } }
+        lifecycle?.addObserver(observer)
+        if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) vm.show()
+        onDispose { lifecycle?.removeObserver(observer); vm.stop() }
+    }
+    state.reader?.takeIf { current }?.let { reader ->
+        SourceImageReader(reader, reader.chapters, state.busy, state.message, vm::position, vm::flush, vm::chapter, vm::back,
+            vm::retrySave, if (state.saveFailed) vm::leaveUnsaved else null)
+        return
+    }
+    BackHandler(onBack = onVideo)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var acting by remember { mutableStateOf(false) }
+    var actionMessage by remember(state.account) { mutableStateOf<String?>(null) }
+    var remove by remember(state.account) { mutableStateOf<ReadingDownload?>(null) }
+    val scroll = key(state.account) { rememberLazyListState() }
+    fun action(block: suspend (AccountScope) -> Unit) {
+        val account = state.account ?: return
+        if (acting || !current) return
+        acting = true; actionMessage = null
+        scope.launch {
+            try { block(account) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { actionMessage = "The download action could not be completed. Check your profile and available storage, then retry." }
+            finally { acting = false }
+        }
+    }
+    remove?.takeIf { current }?.let { record -> MidnightConfirmDialog(
+        kicker = "Reading downloads", title = "Remove this saved chapter?",
+        body = "${record.seriesTitle} · ${record.title} will be removed from this device. Your reading progress stays saved.",
+        confirmText = "Remove chapter",
+        onConfirm = { remove = null; action { queue.cancel(it, record.id, deleteCompleted = true) } }, onDismiss = { remove = null }) }
+    Column(modifier.fillMaxSize().appCanvas()) {
+        PageTitleBar(title = "Reading downloads", subtitle = if (current) "${state.total} chapters on this profile" else "Loading profile")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MidnightQuietAction("Video downloads", onVideo)
+            MidnightQuietAction("Cancel queued downloads", { action { queue.cancelAll(it) } }, enabled = current && !acting && !state.loading)
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll, contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (!state.loading && current && state.rows.isEmpty()) item { Text("No reading downloads here yet. Save chapters from a source's chapter list.") }
+            items(if (current) state.rows else emptyList(), key = { it.id }) { stored ->
+                val row = live?.takeIf { it.account == state.account && it.record.id == stored.id && it.record.folderId == stored.folderId }?.record ?: stored
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(row.seriesTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(row.title, style = MaterialTheme.typography.bodyLarge)
+                    val status = when (row.status) {
+                        ReadingDownloadStatus.QUEUED -> "Queued"
+                        ReadingDownloadStatus.DOWNLOADING -> "Saving ${row.pagesDone} / ${row.pageCount} pages"
+                        ReadingDownloadStatus.DONE -> if (row.id in state.unavailable) "Saved files unavailable" else "Saved · ${row.pageCount} pages"
+                        ReadingDownloadStatus.FAILED -> when (row.failure) {
+                            ReadingDownloadFailure.STORAGE -> "Not enough storage"
+                            ReadingDownloadFailure.BINDING_CHANGED -> "Source information needs to be refreshed"
+                            null -> "Interrupted"
+                            else -> "Download failed"
+                        }
+                    }
+                    Text("$status · ${Formatter.formatShortFileSize(context, row.bytes)}", style = MaterialTheme.typography.bodyMedium)
+                    if (row.status == ReadingDownloadStatus.DOWNLOADING) LinearProgressIndicator(progress = { row.progress.toFloat() }, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (row.status == ReadingDownloadStatus.DONE) {
+                            MidnightQuietAction("Read offline", { vm.open(row) }, enabled = !acting && !state.busy && row.id !in state.unavailable)
+                            MidnightQuietAction("Remove", { remove = row }, enabled = !acting, destructive = true)
+                        } else {
+                            if (row.status == ReadingDownloadStatus.FAILED) MidnightQuietAction("Retry", { action { queue.retry(it, row.id) } }, enabled = !acting)
+                            MidnightQuietAction("Cancel", { action { queue.cancel(it, row.id) } }, enabled = !acting)
+                        }
+                    }
+                }
+            }
+            if (current && state.total > 100) item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MidnightQuietAction("Previous", { vm.page(-1) }, enabled = state.offset > 0 && !acting)
+                Text("${state.offset + 1}–${minOf(state.offset + 100L, state.total)} of ${state.total}")
+                MidnightQuietAction("Next", { vm.page(1) }, enabled = state.offset + 100 < state.total && !acting)
+            } }
+            listOfNotNull(state.message, queueMessage, actionMessage).distinct().forEach { message -> item { MidnightInlineNotice(message) } }
+        }
+    }
+}

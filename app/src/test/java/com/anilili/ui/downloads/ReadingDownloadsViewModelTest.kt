@@ -1,0 +1,131 @@
+package com.anilili.ui.downloads
+
+import android.app.Application
+import androidx.lifecycle.*
+import com.anilili.data.extensions.*
+import com.anilili.data.model.*
+import com.anilili.data.reading.*
+import com.anilili.data.storage.*
+import java.io.File
+import java.io.IOException
+import java.util.Base64
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowBitmapFactory
+import org.robolectric.shadows.ShadowLooper
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+@LooperMode(LooperMode.Mode.PAUSED)
+class ReadingDownloadsViewModelTest {
+    private val context: Application get() = RuntimeEnvironment.getApplication()
+    private lateinit var database: MediaDatabase
+    private lateinit var downloads: ReadingDownloadStore
+    private lateinit var progress: ReadingProgressStore
+    private lateinit var files: ReadingChapterFiles
+    private lateinit var images: SourceImageRepository
+    private lateinit var vm: ReadingDownloadsViewModel
+    private val viewModels = ViewModelStore()
+    private val profile = MutableStateFlow<String?>("profile")
+    private val hide = MutableStateFlow(false)
+    private val account = AccountScope("profile", null)
+    private val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
+    private fun root() = File(context.filesDir, "reading-chapters")
+    private fun waitFor(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (System.nanoTime() < deadline) {
+            ShadowLooper.idleMainLooper()
+            if (condition()) return
+            Thread.sleep(5)
+        }
+        assertTrue("Reader did not reach the expected state", condition())
+    }
+    private fun saved(index: Int, group: String = "Group", number: String = "$index"): ReadingDownload = runBlocking {
+        val source = MediaSourceRef("quickjs", "repository", "source", "title", IdentityProvenance("fixture"))
+        val ref = MediaRef(MediaKind.MANGA, source.mediaKey(MediaKind.MANGA), emptyList(), sourceRef = source)
+        val unit = SourceMediaUnit("profile", "a".repeat(64), ref, "unit-$index-$group", "https://source.example/$index", "Chapter $number", number,
+            null, group, null, null, null, null, null)
+        val record = ReadingDownload(readingDownloadId("b".repeat(64), unit), ref, unit.unitId, "b".repeat(64), "Series", unit.title,
+            ReadingDownloadStatus.DOWNLOADING, index.toString(16).padStart(32, '0'), index.toLong(), sourceOrdinal = number,
+            groupId = readingDownloadGroupId("b".repeat(64), unit))
+        val page = images.stage(validate = {}) { it.write(png) }.use { files.savePage(account, record, 0, "image-sha256-" + index.toString(16).padStart(64, '0'), it) }
+        files.publish(account, record, listOf(page)).also { downloads.putMany(account, listOf(it)) }
+    }
+    @Before fun start() {
+        context.deleteDatabase("offline-reader.db"); root().deleteRecursively()
+        ShadowBitmapFactory.setAllowInvalidImageData(false)
+        database = MediaDatabase(context, "offline-reader.db"); downloads = ReadingDownloadStore(database); progress = ReadingProgressStore(database)
+        images = SourceImageRepository(context, true, {}, broker = { error("Offline reads must not use HTTP") })
+        files = ReadingChapterFiles(context, images) { owner ->
+            check(owner.profileId == profile.value)
+            database.transaction(owner.profileId) { requireAccountScope(owner) }
+        }
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                ReadingDownloadsViewModel(database, files, downloads, progress, profile, hide, ready = {}) as T
+        }
+        vm = ViewModelProvider(viewModels, factory)[ReadingDownloadsViewModel::class.java]
+        vm.show(); waitFor { !vm.state.value.loading }
+    }
+    @After fun stop() {
+        vm.stop(); viewModels.clear(); ShadowLooper.idleMainLooper()
+        runBlocking { database.transaction("cleanup") { } }
+        database.close(); root().deleteRecursively()
+    }
+
+    @Test fun offlinePagesUseOriginalIdentityAndRestoreProgressWithoutAnySourceInvocation() {
+        val first = saved(1, number = "1.5"); saved(2, number = "2.1"); saved(3, group = "Other", number = "1.5")
+        waitFor { vm.state.value.rows.size == 3 }
+        vm.open(first); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val reader = vm.state.value.reader!!
+        assertTrue(reader.pages.isEmpty()); assertEquals("", reader.unit.locator)
+        assertEquals(listOf("1.5", "2.1"), reader.chapters.map { it.ordinal })
+        runBlocking { reader.loadPage(0).use { assertArrayEquals(png, it.file.readBytes()); assertEquals(1, it.width) } }
+        vm.position(reader.unit, 0, 0.4); vm.back()
+        waitFor { vm.state.value.reader == null && !vm.state.value.busy }
+        assertEquals(0.4, runBlocking { progress.get(account.profileId, first.ref, first.unitId)!!.pageFraction!! }, 0.00001)
+        vm.open(first); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        assertEquals(0.4, vm.state.value.reader!!.fraction, 0.00001)
+    }
+
+    @Test fun profileSwitchClearsOldRowsAndClosesTheNativeArchive() {
+        val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val retired = vm.state.value.reader!!
+        profile.value = "another-profile"
+        waitFor { vm.state.value.account?.profileId == "another-profile" && vm.state.value.reader == null }
+        assertTrue(vm.state.value.rows.isEmpty())
+        try { runBlocking { retired.loadPage(0).close() }; fail("Retired account still rendered") } catch (_: IOException) { }
+        assertNotNull(runBlocking { downloads.get(account, record.id) })
+    }
+
+    @Test fun missingSavedBytesFailExplicitlyAndNeverFallBackToNetwork() {
+        val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
+        assertTrue(root().walkTopDown().single { it.name == "manifest.json" }.delete())
+        vm.open(record); waitFor { !vm.state.value.busy && vm.state.value.message != null }
+        assertNull(vm.state.value.reader)
+        assertTrue(record.id in vm.state.value.unavailable)
+        assertEquals(ReadingDownloadStatus.DONE, runBlocking { downloads.get(account, record.id)!!.status })
+    }
+
+    @Test fun failedProgressSaveKeepsTheReaderUntilTheUserRetriesSuccessfully() {
+        val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_reader_position BEFORE INSERT ON reading_positions BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        vm.position(vm.state.value.reader!!.unit, 0, 0.5); vm.back()
+        waitFor { vm.state.value.saveFailed && !vm.state.value.busy }
+        assertNotNull(vm.state.value.reader)
+        database.writableDatabase.execSQL("DROP TRIGGER reject_reader_position")
+        vm.retrySave(); waitFor { !vm.state.value.saveFailed && !vm.state.value.busy }
+        vm.back(); waitFor { vm.state.value.reader == null && !vm.state.value.busy }
+        assertEquals(0.5, runBlocking { progress.get(account.profileId, record.ref, record.unitId)!!.pageFraction!! }, 0.00001)
+    }
+}
