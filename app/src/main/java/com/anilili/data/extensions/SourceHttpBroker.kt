@@ -5,6 +5,7 @@ import com.anilili.data.remote.LegacyTrustAnchors.withLegacyTrustAnchors
 import com.anilili.data.remote.readCancellable
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.net.Proxy
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -32,33 +33,57 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
         // The pinned predecessor treats browser/responseType as hints and always fetches HTTP text.
         val rawUrl = payload.getValue("url").jsonPrimitive.content
         require(rawUrl.length <= 8192 && rawUrl.none { it <= ' ' || it == '\\' || it == '\u007f' })
-        var url = rawUrl.toHttpUrl().also(::requireSourceUrl)
-        var method = payload["method"]?.jsonPrimitive?.contentOrNull ?: "GET"
+        val url = rawUrl.toHttpUrl().also(::requireSourceUrl)
+        val method = payload["method"]?.jsonPrimitive?.contentOrNull ?: "GET"
         require(method in setOf("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"))
         val bodyText = payload["body"]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content
         require(bodyText == null || Charsets.UTF_8.newEncoder().canEncode(bodyText))
         val bodyBytes = bodyText?.toByteArray(Charsets.UTF_8)
         require(bodyBytes == null || bodyBytes.size <= 512 * 1024) { "Source request byte limit" }
         require(method !in setOf("GET", "HEAD") || bodyBytes == null)
-        var headers = sourceRequestHeaders(payload["headers"]?.jsonObject ?: JsonObject(emptyMap()))
-        var body = if (method in setOf("GET", "HEAD")) null else
+        val headers = sourceRequestHeaders(payload["headers"]?.jsonObject ?: JsonObject(emptyMap()))
+        val body = if (method in setOf("GET", "HEAD")) null else
             (bodyBytes ?: byteArrayOf()).toRequestBody(headers["Content-Type"]?.toMediaTypeOrNull())
         val follow = payload["followRedirects"]?.jsonPrimitive?.booleanOrNull != false
         val requestedTimeout = payload["timeoutMs"]?.jsonPrimitive?.doubleOrNull ?: 0.0
         require(requestedTimeout.isFinite() && requestedTimeout in 0.0..60_000.0)
         val timeout = requestedTimeout.toLong()
         val requestClient = if (timeout == 0L) client else client.newBuilder().callTimeout(minOf(timeout, 20_000), TimeUnit.MILLISECONDS).build()
+        request(url, method, headers, body, follow, requestClient, ::readResponse)
+    }
+
+    /** Caller owns the private staging stream and must validate decoding before promoting its bytes. */
+    suspend fun copyImage(image: SourcePageImage, output: OutputStream): Long = withContext(Dispatchers.IO) {
+        check(!closed) { "Source HTTP broker is closed" }
+        require(image.url.length <= 8192 && image.url.none { it <= ' ' || it == '\\' || it == '\u007f' })
+        val url = image.url.toHttpUrl().also(::requireSourceUrl)
+        val headers = sourceRequestHeaders(JsonObject(image.headers.names().associateWith {
+            JsonPrimitive(image.headers.values(it).joinToString(", "))
+        }))
+        request(url, "GET", headers, null, true, client) { response ->
+            if (!response.isSuccessful) throw IOException("Source image request failed")
+            copyResponse(response, output, MAX_IMAGE)
+        }
+    }
+
+    private suspend fun <T> request(initialUrl: HttpUrl, initialMethod: String, initialHeaders: Headers,
+        initialBody: RequestBody?, follow: Boolean, requestClient: OkHttpClient, consume: (Response) -> T): T {
+        var url = initialUrl
+        var method = initialMethod
+        var headers = initialHeaders
+        var body = initialBody
         for (redirect in 0..5) {
             requireSourceUrl(url)
             val request = Request.Builder().url(url).headers(headers).method(method, body).build()
             val result = requestClient.newCall(request).readCancellable { response ->
                 require(response.request.url == url) { "Source transport changed target" }
+                require(response.headers.size <= 128 && response.headers.byteCount() <= 32768)
                 if (follow && response.code in setOf(301, 302, 303, 307, 308) && response.header("Location") != null) {
                     FetchResult.Redirect(response.code, requireNotNull(url.resolve(response.header("Location")!!)))
-                } else FetchResult.Content(readResponse(response))
+                } else FetchResult.Content(consume(response))
             }
             when (result) {
-                is FetchResult.Content -> return@withContext result.value
+                is FetchResult.Content -> return result.value
                 is FetchResult.Redirect -> {
                     require(redirect < 5) { "Source redirect limit" }
                     requireSourceUrl(result.url)
@@ -88,17 +113,8 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
 
     private fun readResponse(response: Response): JsonObject {
         val body = response.body
-        if (body.contentLength() > MAX_RESPONSE) throw IOException("Source response byte limit")
         val output = ByteArrayOutputStream()
-        body.byteStream().use { input ->
-            val buffer = ByteArray(8192)
-            while (true) {
-                val count = input.read(buffer, 0, minOf(buffer.size, MAX_RESPONSE + 1 - output.size()))
-                if (count < 0) break
-                output.write(buffer, 0, count)
-                if (output.size() > MAX_RESPONSE) throw IOException("Source response byte limit")
-            }
-        }
+        copyResponse(response, output, MAX_RESPONSE)
         val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
         val text = charset.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(output.toByteArray())).toString()
@@ -110,13 +126,31 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
         }
     }
 
-    private sealed interface FetchResult {
-        data class Redirect(val status: Int, val url: HttpUrl) : FetchResult
-        data class Content(val value: JsonObject) : FetchResult
+    private fun copyResponse(response: Response, output: OutputStream, limit: Int): Long {
+        val body = response.body
+        if (body.contentLength() > limit) throw IOException("Source response byte limit")
+        var size = 0
+        body.byteStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer, 0, minOf(buffer.size, limit + 1 - size))
+                if (count < 0) break
+                size += count
+                if (size > limit) throw IOException("Source response byte limit")
+                output.write(buffer, 0, count)
+            }
+        }
+        return size.toLong()
+    }
+
+    private sealed interface FetchResult<out T> {
+        data class Redirect(val status: Int, val url: HttpUrl) : FetchResult<Nothing>
+        data class Content<T>(val value: T) : FetchResult<T>
     }
 
     companion object {
         private const val MAX_RESPONSE = 4 * 1024 * 1024
+        private const val MAX_IMAGE = 16 * 1024 * 1024
         private val REDIRECT_HEADERS = setOf("accept", "accept-language", "user-agent", "range")
     }
 }

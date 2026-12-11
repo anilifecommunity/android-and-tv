@@ -87,7 +87,7 @@ class SourceCatalogResultsTest {
             put("id", "unit"); put("title", "Extra"); put("url", "https://chapters.example/one"); put("number", number)
             put("scanlator", group); put("season", 2)
         }
-        val units = decodeSourceMediaUnits(origin, media.ref, JsonArray(listOf(unit("G\u200broup", "1.50"), unit("Group", "1.50"), unit("Other", "0"))))
+        val units = decodeSourceMediaUnits(origin, media.ref, JsonArray(listOf(unit("G\u200broup", "1.50"), unit("Group", "1.50"), unit("Other", "0"), unit("Other", "0"))))
         assertEquals(listOf("1.50", "1.50", "0"), units.map { it.ordinal })
         assertEquals(listOf("Group", "Group", "Other"), units.map { it.scanlatorLabel })
         assertEquals(3, units.map { it.ref }.distinct().size)

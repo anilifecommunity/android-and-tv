@@ -25,7 +25,8 @@ internal class SourceMediaUnit(val profileId: String, val configurationSha256: S
     override fun toString(): String = "SourceMediaUnit"
 }
 
-internal class SourceCatalogOrigin(val baseUrl: String, val source: ExtensionPackage, val profileId: String = "default", val configurationSha256: String? = null) {
+internal class SourceCatalogOrigin(val baseUrl: String, val source: ExtensionPackage, val profileId: String = "default", val configurationSha256: String? = null,
+    val resourceAuthority: SourceResourceAuthority? = null) {
     init { require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl) }
     private val repository = "origin-" + extensionSha256(baseUrl.toByteArray(Charsets.UTF_8))
     private val evidence = IdentityProvenance("signed-extension-package")
@@ -61,11 +62,11 @@ private fun JsonObject.sourceCount(key: String): Long? = get(key)?.takeUnless { 
 private fun JsonObject.locator(): String = requireNotNull(sourceText("url", 8192) ?: sourceText("id", 8192)).also {
     require(it.isNotBlank() && it.none { character -> character < ' ' || character == '\u007f' })
 }
-private suspend fun JsonObject.artwork(key: String, headers: String = "coverHeaders"): SourcePageImage? {
+private suspend fun JsonObject.artwork(key: String, headers: String = "coverHeaders", authority: SourceResourceAuthority? = null): SourcePageImage? {
     val url = sourceText(key, 8192)?.takeIf { it.isNotEmpty() } ?: return null
     return decodeSourcePages(JsonArray(listOf(buildJsonObject {
         put("url", url); this@artwork[headers]?.let { put("headers", it) }
-    }))).single()
+    }))).single().let { SourcePageImage(it.url, it.headers, authority) }
 }
 
 private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement): SourceMediaItem {
@@ -109,7 +110,7 @@ private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement): 
         origin.source.visibility == "adult" -> true
         else -> row.sourceBoolean("isAdult") ?: if (origin.source.visibility == "general") false else null
     }
-    return SourceMediaItem(origin.profileId, origin.configurationSha256, ref, locator, title, row.sourceText("englishTitle"), row.artwork("cover"), row.artwork("banner", "bannerHeaders"),
+    return SourceMediaItem(origin.profileId, origin.configurationSha256, ref, locator, title, row.sourceText("englishTitle"), row.artwork("cover", authority = origin.resourceAuthority), row.artwork("banner", "bannerHeaders", origin.resourceAuthority),
         genres, row.sourceText("status", 64), adult, score, row.sourceText("quality", 128), row.sourceText("dubBadge", 128),
         row.sourceCount("subCount"), row.sourceCount("dubCount"), aliases)
 }
@@ -143,7 +144,7 @@ internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: 
         }
         val unitId = "u-" + extensionSha256(extensionCanonical(JsonArray(listOf(JsonPrimitive(id), JsonPrimitive(locator), scanlator?.let(::JsonPrimitive) ?: JsonNull))))
         SourceMediaUnit(origin.profileId, origin.configurationSha256, media, unitId, locator, row.sourceText("title")?.takeIf { it.isNotBlank() } ?: "Untitled unit", ordinal,
-            row.sourceCount("season"), scanlator, row.sourceText("date", 256), row.artwork("thumbnail", "thumbnailHeaders"),
+            row.sourceCount("season"), scanlator, row.sourceText("date", 256), row.artwork("thumbnail", "thumbnailHeaders", origin.resourceAuthority),
             row.sourceText("description", 128 * 1024), row.sourceBoolean("filler"), row.sourceText("unavailable", 1024))
-    }
+    }.distinctBy { it.unitId }
 }

@@ -8,7 +8,7 @@ import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Validated reference only; the consumer must use guarded connections, never an account-bearing image client. */
-internal class SourcePageImage(val url: String, val headers: Headers) {
+internal class SourcePageImage(val url: String, val headers: Headers, val authority: SourceResourceAuthority? = null) {
     override fun toString(): String = "SourcePageImage"
 }
 

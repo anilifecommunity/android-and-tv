@@ -9,8 +9,14 @@ import kotlinx.serialization.json.*
 internal class SourceWorkCancelled : CancellationException("Source work was retired")
 internal class SourceQueueFull : IllegalStateException("Source request queue is full")
 
+internal class SourceResourceAuthority(val installation: InstalledExtensionSource, val profileId: String,
+    val authoritySha256: String, val configurationSha256: String) {
+    override fun toString(): String = "SourceResourceAuthority"
+}
+
 internal class SourceCallResult(val installation: InstalledExtensionSource, val source: ExtensionPackage,
     val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement) {
+    val resources = SourceResourceAuthority(installation, profileId, authoritySha256, configurationSha256)
     override fun toString(): String = "SourceCallResult"
 }
 
@@ -81,7 +87,9 @@ internal class SourceSessionController(
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000): JsonElement =
         callWithReceipt(ownerKey, route, method, arguments, background, timeoutMillis).value
 
-    suspend fun requireCurrent(result: SourceCallResult) {
+    suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
+
+    suspend fun requireCurrent(result: SourceResourceAuthority) {
         check(result.profileId == profileId() && isEnabled(result.installation.ownerKey)
             && registry.installedAuthority(result.installation.ownerKey) == result.authoritySha256
             && configuration(settings(result.installation)) == result.configurationSha256) { "Source result is no longer current" }
