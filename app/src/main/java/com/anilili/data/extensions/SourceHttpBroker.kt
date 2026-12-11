@@ -40,7 +40,7 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
         val bodyBytes = bodyText?.toByteArray(Charsets.UTF_8)
         require(bodyBytes == null || bodyBytes.size <= 512 * 1024) { "Source request byte limit" }
         require(method !in setOf("GET", "HEAD") || bodyBytes == null)
-        var headers = requestHeaders(payload["headers"]?.jsonObject ?: JsonObject(emptyMap()))
+        var headers = sourceRequestHeaders(payload["headers"]?.jsonObject ?: JsonObject(emptyMap()))
         var body = if (method in setOf("GET", "HEAD")) null else
             (bodyBytes ?: byteArrayOf()).toRequestBody(headers["Content-Type"]?.toMediaTypeOrNull())
         val follow = payload["followRedirects"]?.jsonPrimitive?.booleanOrNull != false
@@ -86,20 +86,6 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
         client.dispatcher.executorService.shutdown()
     }
 
-    private fun requestHeaders(values: JsonObject): Headers {
-        require(values.size <= 64)
-        var total = 0
-        return Headers.Builder().apply {
-            values.forEach { (name, value) ->
-                val text = value.jsonPrimitive.content
-                require(name.lowercase() !in FORBIDDEN_HEADERS && name.length in 1..128 && text.length <= 8192)
-                total += name.length + text.toByteArray(Charsets.UTF_8).size
-                require(total <= 32768)
-                add(name, text)
-            }
-        }.build()
-    }
-
     private fun readResponse(response: Response): JsonObject {
         val body = response.body
         if (body.contentLength() > MAX_RESPONSE) throw IOException("Source response byte limit")
@@ -132,7 +118,23 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
     companion object {
         private const val MAX_RESPONSE = 4 * 1024 * 1024
         private val REDIRECT_HEADERS = setOf("accept", "accept-language", "user-agent", "range")
-        private val FORBIDDEN_HEADERS = setOf("host", "connection", "content-length", "transfer-encoding", "upgrade",
-            "proxy-authorization", "proxy-connection", "accept-encoding", "te", "trailer")
     }
 }
+
+/** Shared request boundary for script fetches and native image/page references. */
+internal fun sourceRequestHeaders(values: JsonObject): Headers {
+    require(values.size <= 64)
+    var total = 0
+    return Headers.Builder().apply {
+        values.forEach { (name, value) ->
+            val text = value.jsonPrimitive.content
+            require(name.lowercase() !in FORBIDDEN_SOURCE_HEADERS && name.length in 1..128 && text.length <= 8192)
+            total += name.length + text.toByteArray(Charsets.UTF_8).size
+            require(total <= 32768)
+            add(name, text)
+        }
+    }.build()
+}
+
+private val FORBIDDEN_SOURCE_HEADERS = setOf("host", "connection", "content-length", "transfer-encoding", "upgrade",
+    "proxy-authorization", "proxy-connection", "accept-encoding", "te", "trailer")

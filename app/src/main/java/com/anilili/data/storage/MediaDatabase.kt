@@ -43,6 +43,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     private val mutex = Mutex()
     private val _changes = MutableStateFlow(0L)
     val changes = _changes.asStateFlow()
+    private val _registryChanges = MutableStateFlow(0L)
+    internal val registryChanges = _registryChanges.asStateFlow()
 
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -105,9 +107,9 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
 
     /** Device-local source authority/cache never enters a profile's cloud outbox. */
     internal suspend fun <T> registryTransaction(write: Boolean = false, block: SQLiteDatabase.() -> T): T =
-        atomic { db -> db.block() to write }
+        atomic(registryWrite = write) { db -> db.block() to write }
 
-    private suspend fun <T> atomic(block: (SQLiteDatabase) -> Pair<T, Boolean>): T = withContext(Dispatchers.IO) {
+    private suspend fun <T> atomic(registryWrite: Boolean = false, block: (SQLiteDatabase) -> Pair<T, Boolean>): T = withContext(Dispatchers.IO) {
         mutex.withLock {
             val db = writableDatabase
             db.beginTransaction()
@@ -130,7 +132,10 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                     // SQLITE_FULL can already have rolled back the native transaction.
                     if (failure == null) throw cleanup else failure.addSuppressed(cleanup)
                 }
-                if (committed && changed) _changes.value += 1
+                if (committed && changed) {
+                    _changes.value += 1
+                    if (registryWrite) _registryChanges.value += 1
+                }
             }
         }
     }

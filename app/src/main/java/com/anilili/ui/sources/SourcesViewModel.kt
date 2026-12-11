@@ -90,6 +90,15 @@ internal class SourcesViewModel(
         registry.remove(repository.trust.baseUrl)
     }
 
+    fun rename(repository: ExtensionRepositoryRecord, name: String?) = action(repository.trust.baseUrl, "Repository name could not be saved.") {
+        registry.rename(repository.trust.baseUrl, name)
+    }
+
+    fun approveTrust(previous: ExtensionRepositoryTrust, approved: ExtensionRepositoryTrust) = action(previous.baseUrl,
+        "Publisher approval changed or the new keys are invalid. Refresh and review the keys again.") {
+        registry.updateTrust(previous, approved)
+    }
+
     fun install(offer: SourceOffer) = action(extensionSourceOfferKey(offer.repository.trust.baseUrl, offer.source.identity),
         "Installation failed or its offer changed. The previous package and your source choices are preserved. Refresh and try again.") {
         installer.install(offer.repository.trust.baseUrl, offer.source.identity, offer.source.entrySha256)

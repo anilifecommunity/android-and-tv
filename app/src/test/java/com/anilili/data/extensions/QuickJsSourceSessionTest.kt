@@ -14,6 +14,23 @@ import okhttp3.OkHttpClient
 class QuickJsSourceSessionTest {
     private val bootstrap = File("src/main/assets/extensions/predecessor-bootstrap.js").readText()
 
+    @Test fun sourceSettingsSchemaAndSavedEditsReachTheActualNativeRuntime() = runBlocking<Unit> {
+        val code = """
+            function getSettings() { return [
+              {key:'language',label:'Language',type:'enum',options:[{value:'en',label:'English'},{value:'ja',label:'Japanese'}],default:'en'},
+              {key:'token',label:'Token',type:'text',default:''}]; }
+            function search() { return __settings.sample; }
+        """.trimIndent()
+        val saved = buildJsonObject { put("language", "ja"); put("token", "private-local-fixture"); put("future", true) }
+        val runtime = session(code, saved)
+        try {
+            val schema = decodeSourceSettingsSchema(runtime.call(SourceMethod.SETTINGS))
+            assertEquals(JsonPrimitive("ja"), schema.fields.first().value(saved["language"]))
+            assertEquals(saved, runtime.call(SourceMethod.SEARCH))
+            assertEquals(buildJsonObject { put("future", true) }, schema.reset(saved))
+        } finally { runtime.close() }
+    }
+
     private fun source(code: ByteArray, id: String = "sample"): ExtensionPackage {
         val artifact = ExtensionArtifact("https://extensions.example/source.js", code.size, extensionSha256(code))
         return ExtensionPackage(id, "Test source", "1", 1, 1, 1, 22, emptySet(),

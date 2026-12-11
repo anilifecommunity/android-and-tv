@@ -45,6 +45,21 @@ class MediaDatabaseTest {
         database.transaction(profile) { activateBinding(value, replace) }
     }
 
+    @Test fun libraryEditsDoNotInvalidateSourceInventoryAndRolledBackRegistryWritesDoNotNotify() = runBlocking<Unit> {
+        bind()
+        val sources = database.registryChanges.value
+        val all = database.changes.value
+        database.transaction("local-one") { put(item()) }
+        assertEquals(all + 1, database.changes.value)
+        assertEquals(sources, database.registryChanges.value)
+        try {
+            database.registryTransaction(write = true) { throw IOException("source commit failed") }
+        } catch (_: IOException) { }
+        assertEquals(sources, database.registryChanges.value)
+        database.registryTransaction(write = true) { execSQL("CREATE TEMP TABLE source_fixture(value TEXT)") }
+        assertEquals(sources + 1, database.registryChanges.value)
+    }
+
     @Test fun `entity outbox and notification commit together or all roll back`() = runBlocking<Unit> {
         bind()
         val before = database.changes.value
