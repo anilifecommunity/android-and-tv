@@ -65,4 +65,13 @@ class PlayerQualitySelectionTest {
         assertTrue(DefaultQuality.P720.selectsFixedRendition)
         assertTrue(DefaultQuality.P480.selectsFixedRendition)
     }
+
+    @Test fun `a newly loaded quality URL uses its real tracks and the original preference`() {
+        assertEquals(720, deferredVideoHeight(listOf(480, 720), 1080, DefaultQuality.P1080))
+        assertEquals(360, deferredVideoHeight(listOf(360, 480, 720), 480, DefaultQuality.P360))
+        assertEquals(2160, deferredVideoHeight(listOf(720, 1080, 2160), 1080, DefaultQuality.HIGHEST))
+        assertEquals(1080, deferredVideoHeight(listOf(1080, 4320), 2160, null))
+        assertNull(deferredVideoHeight(emptyList(), 1080, DefaultQuality.P1080))
+        assertNull(deferredVideoHeight(listOf(720, 1080), 1080, DefaultQuality.AUTO))
+    }
 }
