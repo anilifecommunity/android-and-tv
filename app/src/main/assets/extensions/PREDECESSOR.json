@@ -384,7 +384,7 @@
       "upstreamBlob": "9869a297e8d4a1fa8dc37086d053e762f83addb5",
       "originalSha256": "14998881cbee377e7238a6517dadfd544230385fdf6cc9278a1bd4ccab8737f5",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadQueueTest.kt",
-      "adaptedSha256": "a904dbe2c198be42b9f3ac832668689283d2499268c849269e37e9dc18f1fa88"
+      "adaptedSha256": "818aa7621361191ac4b476edfedc47e77bc831c768b98f32b8d6c138bc2f2004"
     }
   ],
   "downloadSelectionPorts": [

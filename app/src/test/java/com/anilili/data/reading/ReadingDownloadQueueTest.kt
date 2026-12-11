@@ -151,7 +151,7 @@ class ReadingDownloadQueueTest {
         cleanupCalls.set(0)
         val second = queue(committed = { _, _ -> cleanupCalls.incrementAndGet() }) { _, record, _, _ -> done(record) }
         queued(second, units(1)); paused.value = false
-        waitCount(ReadingDownloadStatus.FAILED, 1)
+        withTimeout(5000) { database.changes.first { store.page(owner).singleOrNull()?.failure == ReadingDownloadFailure.SOURCE } }
         assertEquals(0, cleanupCalls.get())
         assertEquals(ReadingDownloadFailure.SOURCE, store.page(owner).single().failure)
     }
