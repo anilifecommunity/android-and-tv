@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,13 +51,16 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                     MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
                 }
                 items(state.items, key = { "${it.ref.kind.name}:${it.ref.mediaKey}" }) { item ->
+                    val cover = item.cover
                     MidnightSettingRow(item.title, description = listOfNotNull(item.ref.format, item.status).joinToString(" · ").ifEmpty { null },
-                        onClick = { vm.select(item) }, enabled = !state.busy)
+                        onClick = { vm.select(item) }, enabled = !state.busy,
+                        leading = if (cover == null) null else { { SourceArtwork(cover, Modifier.size(54.dp, 81.dp).clip(MaterialTheme.shapes.small)) } })
                 }
                 if (!state.busy && state.page > 0 && state.items.isEmpty()) item { Text("No visible results on these pages.") }
                 if (state.more) item { MidnightQuietAction("Load more", vm::more, enabled = !state.busy) }
             } else {
                 state.detail?.let { detail ->
+                    detail.item.cover?.let { cover -> item { SourceArtwork(cover, Modifier.size(128.dp, 192.dp).clip(MaterialTheme.shapes.small)) } }
                     detail.description?.let { item { Text(it) } }
                     val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
                     if (credits.isNotEmpty()) item { Text(credits, style = MaterialTheme.typography.bodyMedium) }
