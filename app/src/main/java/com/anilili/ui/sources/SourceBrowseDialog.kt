@@ -1,8 +1,10 @@
 package com.anilili.ui.sources
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -14,6 +16,8 @@ import androidx.lifecycle.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.anilili.data.extensions.InstalledExtensionSource
 import com.anilili.data.extensions.SourceForegroundStatus
+import com.anilili.data.model.MediaKind
+import com.anilili.ui.adaptive.focusHighlight
 import com.anilili.ui.components.PageSearch
 import com.anilili.ui.dialogs.*
 
@@ -25,6 +29,8 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     } }
     val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}", factory = factory)
     val state by vm.state.collectAsState()
+    val resultsScroll = rememberLazyListState()
+    val detailsScroll = key(state.detail?.item?.ref?.target) { rememberLazyListState() }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     DisposableEffect(vm, lifecycle) {
         var window: AutoCloseable? = null
@@ -44,6 +50,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
             style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
+            state = if (state.detailsOpen) detailsScroll else resultsScroll,
             contentPadding = PaddingValues(vertical = 16.dp)) {
             if (!state.detailsOpen) {
                 item {
@@ -61,7 +68,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             } else {
                 state.detail?.let { detail ->
                     detail.item.cover?.let { cover -> item { SourceArtwork(cover, Modifier.size(128.dp, 192.dp).clip(MaterialTheme.shapes.small)) } }
-                    detail.description?.let { item { Text(it) } }
+                    detail.description?.let { item { Text(it, Modifier.focusHighlight().focusable()) } }
                     val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
                     if (credits.isNotEmpty()) item { Text(credits, style = MaterialTheme.typography.bodyMedium) }
                     if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
@@ -69,10 +76,13 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                 state.units?.let { units ->
                     if (units.isEmpty()) item { Text("This source returned no chapters or episodes.") }
                     items(units, key = { it.unitId }) { unit ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.fillMaxWidth().focusHighlight().focusable().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(unit.title, style = MaterialTheme.typography.titleMedium)
                             val subtitle = listOfNotNull(unit.season?.let { "Season $it" }, unit.ordinal, unit.scanlatorLabel, unit.unavailable).joinToString(" · ")
                             if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+                            if (unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL)) {
+                                SourceReadingMark(unit, enabled = !state.busy)
+                            }
                         }
                     }
                 }

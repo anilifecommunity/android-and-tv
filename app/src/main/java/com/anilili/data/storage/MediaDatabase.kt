@@ -37,7 +37,7 @@ internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 3,
+    context, name, null, 4,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -51,16 +51,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
 
     override fun onCreate(db: SQLiteDatabase) {
-        for (collection in LocalCollection.entries) {
-            val parent = when (collection) {
-                LocalCollection.LIST_MEMBER -> "custom_lists"
-                LocalCollection.GROUP_MEMBER -> "groups"
-                else -> null
-            }
-            val foreign = parent?.let { ", FOREIGN KEY(profile_id, scope, parent_id) REFERENCES $it(profile_id, scope, entity_key) ON DELETE CASCADE" }.orEmpty()
-            db.execSQL("CREATE TABLE ${collection.table} (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(profile_id, scope, entity_key)$foreign)")
-            db.execSQL("CREATE INDEX ${collection.table}_media ON ${collection.table}(profile_id, scope, kind, media_key)")
-        }
+        for (collection in LocalCollection.entries) createCollection(db, collection)
         db.execSQL("CREATE TABLE profile_bindings (profile_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, remote_profile_id TEXT NOT NULL, active INTEGER NOT NULL CHECK(active IN (0,1)))")
         db.execSQL("CREATE TABLE sync_outbox (sequence INTEGER PRIMARY KEY AUTOINCREMENT, profile_id TEXT NOT NULL, scope TEXT NOT NULL, account_id TEXT NOT NULL, remote_profile_id TEXT NOT NULL, op_id TEXT NOT NULL UNIQUE, collection TEXT NOT NULL, entity_key TEXT NOT NULL, parent_id TEXT, base_revision INTEGER NOT NULL, action TEXT NOT NULL CHECK(action IN ('upsert','delete')), payload TEXT, sent INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE INDEX sync_outbox_pending ON sync_outbox(profile_id, scope, sequence)")
@@ -73,9 +64,21 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..2 && newVersion == 3) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..3 && newVersion == 4) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
-        createExtensionInstallationTables(db)
+        if (oldVersion < 3) createExtensionInstallationTables(db)
+        createCollection(db, LocalCollection.READING_POSITION)
+    }
+
+    private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {
+        val parent = when (collection) {
+            LocalCollection.LIST_MEMBER -> "custom_lists"
+            LocalCollection.GROUP_MEMBER -> "groups"
+            else -> null
+        }
+        val foreign = parent?.let { ", FOREIGN KEY(profile_id, scope, parent_id) REFERENCES $it(profile_id, scope, entity_key) ON DELETE CASCADE" }.orEmpty()
+        db.execSQL("CREATE TABLE ${collection.table} (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(profile_id, scope, entity_key)$foreign)")
+        db.execSQL("CREATE INDEX ${collection.table}_media ON ${collection.table}(profile_id, scope, kind, media_key)")
     }
 
     private fun createExtensionTables(db: SQLiteDatabase) {

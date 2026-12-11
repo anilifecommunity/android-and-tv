@@ -28,6 +28,7 @@ import com.anilili.data.extensions.SourcePackageInstaller
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
+import com.anilili.data.reading.ReadingProgressStore
 import com.anilili.playback.PlaybackStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
@@ -47,6 +48,7 @@ import java.util.concurrent.TimeUnit
 object AppGraph {
     private lateinit var applicationContext: Context
     internal val mediaDatabase by lazy { MediaDatabase(applicationContext) }
+    internal val readingProgress by lazy { ReadingProgressStore(mediaDatabase) }
     internal val sourceRegistry by lazy { ExtensionRepositoryRegistry(mediaDatabase) }
     internal val sourceCatalog by lazy { SourceCatalogRepository(sourceSessions) }
     internal val sourceImages by lazy {
