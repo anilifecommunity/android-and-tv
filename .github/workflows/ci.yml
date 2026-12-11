@@ -39,7 +39,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
       - name: Test and lint the Android runtime
         run: ./gradlew :buildSrc:test :cloudstream-runtime:assemble :cloudstream-runtime:testAndroidHostTest :cloudstream-runtime:lint --max-workers=2 --no-configuration-cache --console=plain
@@ -102,7 +102,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
       - name: Run unit tests
         run: ./gradlew :app:${{ matrix.task }} --max-workers=2 --no-configuration-cache --console=plain
@@ -150,7 +150,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/sd/2.0.0') }}
 
       - name: Lint and assemble debug and minified release APKs
         run: ./gradlew :app:${{ matrix.lint }} :app:${{ matrix.assemble }} :app:${{ matrix.release }} --max-workers=2 --no-configuration-cache --console=plain
