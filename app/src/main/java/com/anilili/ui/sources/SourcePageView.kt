@@ -17,7 +17,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private val verify: suspend () -> Unit, private val initialFraction: Double,
     private val position: (Double) -> Unit, private val turn: (Int) -> Boolean, private val failed: () -> Unit,
     initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {},
-    private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}, private val menu: () -> Unit = {}) : View(context) {
+    private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}, private val menu: () -> Unit = {},
+    private val action: (ReaderTapAction) -> Unit = { if (it == ReaderTapAction.toggleMenu) menu() }) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var requests: Channel<SourceTileViewport>? = null
@@ -39,6 +40,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private var gestureX = 0f
     private var gestureY = 0f
     private var pinched = false
+    private val tap = ReaderTapGesture(ViewConfiguration.get(context).scaledTouchSlop.toDouble())
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             zoom(detector.scaleFactor.toDouble(), detector.focusX.toDouble(), detector.focusY.toDouble()); return true
@@ -46,8 +48,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     })
 
     init {
-        isFocusable = true; isFocusableInTouchMode = true
-        contentDescription = "Reading page. Use arrow keys to pan or change pages."
+        isFocusable = true; isFocusableInTouchMode = true; isClickable = true
+        contentDescription = "Reading page. Use arrow keys to pan or change pages. Activate to show or hide controls."
         setBackgroundColor(Color.BLACK)
         initialized = true
     }
@@ -105,7 +107,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
 
     private fun stop() {
         if (!initialized) return
-        gestureStart = null
+        gestureStart = null; tap.cancel()
         touching(false)
         epoch++; requests?.close(); requests = null
         worker?.cancel(); worker = null
@@ -127,7 +129,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     }
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        gestureStart = null
+        gestureStart = null; tap.cancel()
         if (w <= 0 || h <= 0) { stop(); return }
         viewport?.let { before ->
             update(SourceTileViewport(before.imageWidth, before.imageHeight, w, h, before.scale, before.left, before.top))
@@ -143,7 +145,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     fun configure(next: ReaderPreferences, backgroundColor: Int) {
         if (next == preferences && backgroundColor == background) return
         val fitChanged = next.text("fitMode") != preferences?.text("fitMode")
-        if (next.text("readingMode") != preferences?.text("readingMode")) gestureStart = null
+        if (next.text("readingMode") != preferences?.text("readingMode")) { gestureStart = null; tap.cancel() }
         preferences = next; background = backgroundColor
         paint.colorFilter = readerColorMatrix(next.text("colorFilter"))?.let(::ColorMatrixColorFilter)
         setBackgroundColor(backgroundColor)
@@ -186,18 +188,20 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!isEnabled) return false
+        if (!isEnabled) { gestureStart = null; tap.cancel(); touching(false); parent?.requestDisallowInterceptTouchEvent(false); return false }
         if (event.pointerCount == 0 || (0 until event.pointerCount).any { !event.getX(it).isFinite() || !event.getY(it).isFinite() }) {
-            gestureStart = null; touching(false); parent?.requestDisallowInterceptTouchEvent(false); return false
+            gestureStart = null; tap.cancel(); touching(false); parent?.requestDisallowInterceptTouchEvent(false); return false
         }
         pinch.onTouchEvent(event)
         if (event.pointerCount > 1) pinched = true
+        tap.move(event.x.toDouble(), event.y.toDouble(), event.pointerCount)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 touching(true)
                 parent?.requestDisallowInterceptTouchEvent(true)
                 lastX = event.x; lastY = event.y; gestureX = event.x; gestureY = event.y
                 gestureStart = viewport; pinched = false; requestFocus()
+                tap.begin(event.x.toDouble(), event.y.toDouble(), event.eventTime)
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!pinch.isInProgress && event.pointerCount == 1) viewport?.let {
@@ -213,14 +217,26 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                 val threshold = maxOf(48.0 * resources.displayMetrics.density, (if (mode == "vertical_paged") height else width) * .15)
                 val step = if (!pinched && start != null) readerSwipeStep(mode, start,
                     event.x.toDouble() - gestureX, event.y.toDouble() - gestureY, threshold) else null
-                if (step != null) turn(step) else performClick()
+                val tapped = tap.end(event.x.toDouble(), event.y.toDouble(), event.eventTime)
+                if (step != null) turn(step) else if (tapped && !pinched && start != null && width > 0 && height > 0) {
+                    super.performClick()
+                    val selected = (preferences ?: ReaderPreferences()).tapLayout(ReaderTapLayout.scrolls(mode))
+                        .actionAt(event.x.toDouble() / width, event.y.toDouble() / height, mode == "rtl")
+                    when (selected) {
+                        ReaderTapAction.nextPage -> turn(1)
+                        ReaderTapAction.prevPage -> turn(-1)
+                        ReaderTapAction.scrollUp -> viewport?.let { update(it.shift(0.0, height * .85)) }
+                        ReaderTapAction.scrollDown -> viewport?.let { update(it.shift(0.0, -height * .85)) }
+                        else -> action(selected)
+                    }
+                }
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
-            MotionEvent.ACTION_CANCEL -> { gestureStart = null; touching(false); parent?.requestDisallowInterceptTouchEvent(false) }
+            MotionEvent.ACTION_CANCEL -> { gestureStart = null; tap.cancel(); touching(false); parent?.requestDisallowInterceptTouchEvent(false) }
         }
         return true
     }
-    override fun performClick(): Boolean { super.performClick(); return true }
+    override fun performClick(): Boolean { super.performClick(); if (isEnabled) action(ReaderTapAction.toggleMenu); return true }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (!isEnabled) return super.onKeyDown(keyCode, event)
         if (keyCode == KeyEvent.KEYCODE_MENU) { menu(); return true }

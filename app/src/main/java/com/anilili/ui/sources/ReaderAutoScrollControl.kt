@@ -9,7 +9,7 @@ import com.anilili.ui.dialogs.MidnightQuietAction
 
 @Composable
 internal fun ReaderAutoScrollControl(preferences: ReaderPreferences, running: MutableState<Boolean>, paused: Boolean,
-    paged: Boolean, onStep: suspend (ReaderAutoScrollStep) -> Boolean) {
+    paged: Boolean, showButton: Boolean = true, onStep: suspend (ReaderAutoScrollStep) -> Boolean) {
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     val visible = preferences.flag("autoScrollButton")
     val currentPaused by rememberUpdatedState(paused)
@@ -27,6 +27,6 @@ internal fun ReaderAutoScrollControl(preferences: ReaderPreferences, running: Mu
             }
         }
     }
-    if (visible) MidnightQuietAction(if (running.value) "Stop auto-scroll" else "Start auto-scroll",
+    if (visible && showButton) MidnightQuietAction(if (running.value) "Stop auto-scroll" else "Start auto-scroll",
         { running.value = !running.value }, enabled = lifecycle != null)
 }

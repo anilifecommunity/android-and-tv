@@ -58,6 +58,7 @@ private fun label(value: JsonPrimitive, field: String) = when {
 @Composable
 internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreferenceState, onClose: () -> Unit) {
     var selected by remember { mutableStateOf<String?>(null) }
+    var tapZonesOpen by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -82,6 +83,10 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
         Text("Reader settings", style = MaterialTheme.typography.headlineSmall)
         Text("Defaults apply to this profile's readers.")
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!AppGraph.isTv) item {
+                MidnightSettingRow("Tap zones", description = "Choose what each area of a reader page does.", enabled = !saving,
+                    onClick = { tapZonesOpen = true })
+            }
             if (!novel) item {
                 MidnightSettingRow("Page fit for this title", value = state.fitOverride ?: "Follow profile default", enabled = !saving,
                     onClick = { selected = "titleFit" })
@@ -96,6 +101,7 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
         }
         MidnightQuietAction("Close", onClose)
     }
+    if (tapZonesOpen) ReaderTapZonesDialog(state.defaults, saving, failed, ::save, { tapZonesOpen = false })
     selected?.let { field ->
         val values = if (field in setOf("titleFit", "titleMode")) listOf(JsonPrimitive("inherit")) + readerChoices.getValue(if (field == "titleFit") "fitMode" else "readingMode")
             else readerChoices[field] ?: listOf(JsonPrimitive(true), JsonPrimitive(false))
