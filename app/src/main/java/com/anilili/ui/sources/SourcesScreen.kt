@@ -28,6 +28,7 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
     val installing by vm.installing.collectAsState()
     val choices by SettingsStore.extensionSourceChoices.collectAsState()
     val disabledBuiltIns by SettingsStore.disabledProviders.collectAsState()
+    val autoUpdates by SettingsStore.extensionAutoUpdates.collectAsState()
     var categoryName by rememberSaveable { mutableStateOf(SourceCategory.STREAMING.name) }
     val category = SourceCategory.entries.firstOrNull { it.name == categoryName } ?: SourceCategory.STREAMING
     var query by rememberSaveable { mutableStateOf("") }
@@ -151,6 +152,8 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
     }
     if (repositories) MidnightModal(onDismiss = { repositories = false }) {
         MidnightModalTitle("Sources", "Repositories", "Removing a repository retains installed sources, saved media and publisher history.")
+        MidnightSettingSwitchRow("Update installed sources automatically", autoUpdates, SettingsStore::setExtensionAutoUpdates,
+            description = "Checks every 12 hours on an unmetered network. Keeps your selected publishers and disabled choices; yields to playback and source use.")
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             state.repositories.forEach { repository ->
                 Text(repository.displayName, style = MaterialTheme.typography.titleMedium)

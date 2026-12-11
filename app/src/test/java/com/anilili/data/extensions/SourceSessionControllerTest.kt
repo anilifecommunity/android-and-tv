@@ -145,6 +145,7 @@ class SourceSessionControllerTest {
         val runtime = runtime()
         val background = async { search(runtime, first, "hold-background", background = true) }
         assertEquals("hold-background", next())
+        assertFalse(runtime.foregroundBusy.value)
         assertEquals(JsonPrimitive(1), runtime.call(second.ownerKey, "detail", SourceMethod.INFO))
         cancelled(background)
         assertEquals(1, peak.get())
@@ -156,6 +157,7 @@ class SourceSessionControllerTest {
         val runtime = runtime(conservative = false)
         val one = async { search(runtime, first, "hold-one") }
         assertEquals("hold-one", next())
+        assertTrue(runtime.foregroundBusy.value)
         val two = async { search(runtime, second, "hold-two") }
         assertEquals("hold-two", next())
         val three = async { runtime.call(third.ownerKey, "third", SourceMethod.INFO) }
@@ -164,6 +166,7 @@ class SourceSessionControllerTest {
         assertEquals(JsonPrimitive("first-profile:${first.baseUrl}"), one.await().jsonObject["setting"])
         assertEquals(JsonPrimitive("first-profile:${second.baseUrl}"), two.await().jsonObject["setting"])
         assertEquals(JsonPrimitive(1), three.await())
+        assertFalse(runtime.foregroundBusy.value)
         assertEquals(2, peak.get())
         assertEquals(3, created.get())
     }
