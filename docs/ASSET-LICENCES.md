@@ -14,3 +14,12 @@ maintainer-supplied `Kyro_smooth_anilife gif.gif` was superseded and is not redi
 
 Third-party catalogue artwork, posters, backdrops, and provider media are fetched at runtime and
 are not redistributed as project branding.
+
+The unchanged Google Translate attribution badge at
+`app/src/main/res/drawable-nodpi/google_translate_attribution.png` is Google's
+`png/white-regular@3x.png`, provided in its official
+[attribution badge archive](https://docs.cloud.google.com/static/translate/images/google-translate-attribution.zip).
+It is a Google brand asset used under the [translation attribution requirements](https://cloud.google.com/translate/attribution),
+not Anilife branding or GPL artwork. Archive SHA-256:
+`1cf5975466881127a227d4c0510518a83542eacff57d0ac5240430263035ee1b`;
+unchanged PNG SHA-256: `f5a888a335c107b6cc106e59804d08b5feb35b3755188b17ffc5e577298e6f1e`.

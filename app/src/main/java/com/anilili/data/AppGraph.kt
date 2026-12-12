@@ -88,7 +88,7 @@ object AppGraph {
             execute = ::downloadReadingChapter, discard = readingChapterFiles::remove,
             recover = readingChapterFiles::recoverPublished, committed = readingChapterFiles::cleanupStaging)
     }
-    private suspend fun requireReadingAccount(account: AccountScope) {
+    internal suspend fun requireReadingAccount(account: AccountScope) {
         SettingsStore.awaitLoaded()
         check((Profiles.activeId.value ?: "default") == account.profileId)
         mediaDatabase.transaction(account.profileId) { requireAccountScope(account) }

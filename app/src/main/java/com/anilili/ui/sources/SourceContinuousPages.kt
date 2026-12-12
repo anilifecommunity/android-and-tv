@@ -59,7 +59,8 @@ private data class StripPosition(val cursor: Int, val fraction: Double, val coun
 @Composable
 internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: ReaderPreferences, paused: Boolean,
     controlsVisible: Boolean, autoScroll: MutableState<Boolean>, onAction: (ReaderTapAction) -> Unit, onMenu: () -> Unit,
-    modifier: Modifier, firstShape: SourceStripShape? = null, onPosition: (SourceImageReaderState, Int, Double) -> Unit) {
+    modifier: Modifier, firstShape: SourceStripShape? = null,
+    onTranslationPage: (() -> ReaderTranslationPage?) -> Unit = {}, onPosition: (SourceImageReaderState, Int, Double) -> Unit) {
     val crop = preferences.flag("cropBorders")
     val strip = reader.strip
     val snapshot = strip?.snapshot?.collectAsState()?.value ?: remember(reader) { SourceStripSnapshot(listOf(reader)) }
@@ -154,6 +155,26 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
             val restorePage = pageIndices[restore.first] ?: currentPage
             var restored by remember(reader, crop, width, height, zoom) { mutableStateOf(false) }
             val latestLayout by rememberUpdatedState(layout)
+            SideEffect { onTranslationPage(page@{
+                val source = snapshot.pages.getOrNull(counterPage) ?: return@page null
+                val shape = shapes[source.key] ?: return@page null
+                val visibleBands = list.layoutInfo.visibleItemsInfo.filter {
+                    it.index in 0 until layout.size && layout.band(it.index).page == counterPage && painted[layout.band(it.index).key] == true
+                }
+                if (visibleBands.isEmpty()) return@page null
+                val top = visibleBands.minOf { item ->
+                    val content = layout.band(item.index).content ?: return@page null
+                    content.top + maxOf(0, list.layoutInfo.viewportStartOffset - item.offset).toDouble() * content.height / item.size.coerceAtLeast(1)
+                }
+                val bottom = visibleBands.maxOf { item ->
+                    val content = layout.band(item.index).content ?: return@page null
+                    content.top + minOf(item.size, list.layoutInfo.viewportEndOffset - item.offset).toDouble() * content.height / item.size.coerceAtLeast(1)
+                }
+                val scale = shape.content.width / (width * zoom)
+                val crop = readingTranslationCrop(shape.content, shape.content.left + horizontal * scale, top,
+                    shape.content.left + (horizontal + width) * scale, bottom) ?: return@page null
+                ReaderTranslationPage(reader, source.reader, source.page, crop)
+            }) }
             val latestRestored by rememberUpdatedState(restored)
             SideEffect { prepared = restored }
             val visible = list.layoutInfo.visibleItemsInfo.map { it.index }.toSet()

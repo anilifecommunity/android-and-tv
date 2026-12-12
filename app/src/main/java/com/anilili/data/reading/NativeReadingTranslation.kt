@@ -41,6 +41,7 @@ internal class NativeReadingTranslation(context: Context) {
         ReadingOcrScript.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
     }
     private val text = NativeReadingTextTranslation(app)
+    fun supportsOfflineTranslation(): Boolean = runCatching { text.requireAvailable(); true }.getOrDefault(false)
     fun offlineLanguages(): List<String> = text.offlineLanguages()
     suspend fun installedLanguages(): List<String> = text.installedLanguages()
     suspend fun downloadTextModels(source: String, target: String) = text.downloadTextModels(source, target)
