@@ -47,10 +47,22 @@ class ReadingOcrInputTest {
                 assertTrue(files.none(File::exists)); assertFalse(bitmap.isRecycled)
                 assertEquals(crop, input.crop); assertEquals(512, input.pageWidth); assertEquals(2048, input.pageHeight)
                 assertTrue(bitmap.allocationByteCount <= 1024 * 1024)
-                assertEquals(Color.RED, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
-                assertEquals(Color.RED, bitmap.getPixel(1, 1))
+                // Robolectric4.15's region shadow has geometry/lifetime only; raster graphics are native.
+                if (fallback) {
+                    assertEquals(Color.RED, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+                    assertEquals(Color.RED, bitmap.getPixel(1, 1))
+                } else { assertEquals(256, bitmap.width); assertEquals(1024, bitmap.height) }
             } finally { input.close(); input.close() }
             assertTrue(bitmap.isRecycled)
+        }
+    }
+
+    @Test fun decoderOutputOverTheInputAllowanceUsesBoundedRasterRatherThanRelaxingTheLimit() = runBlocking<Unit> {
+        var loads = 0; var releases = 0
+        // The installed region shadow ignores inSampleSize, exercising an oversized decoder result.
+        openReadingOcrInput(null, load = { loads++; image { releases++ } }, verify = {}).use { input ->
+            assertEquals(2, loads); assertEquals(2, releases)
+            assertTrue(input.bitmap.allocationByteCount <= 1024 * 1024)
         }
     }
 

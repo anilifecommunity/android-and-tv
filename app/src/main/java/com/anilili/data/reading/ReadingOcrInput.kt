@@ -32,7 +32,12 @@ internal suspend fun openReadingOcrInput(crop: SourceContentRect?, load: suspend
                     val decoder = (if (openRegion == null) SourceTileDecoder.open(image) else openRegion(image))
                         ?: throw IOException("Unsupported OCR region")
                     try { bitmap = decoder.decode(bounds.left, bounds.top, bounds.width, bounds.height, sample)
-                        ?: throw IOException("Unsupported OCR region") }
+                        ?: throw IOException("Unsupported OCR region")
+                        if (requireNotNull(bitmap).allocationByteCount > 1024 * 1024) {
+                            bitmap?.recycle(); bitmap = null
+                            throw IOException("Unsupported OCR sampling")
+                        }
+                    }
                     finally { decoder.close() }
                 } catch (_: IOException) {
                     image.close()

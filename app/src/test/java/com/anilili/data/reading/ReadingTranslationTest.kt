@@ -57,7 +57,11 @@ class ReadingTranslationTest {
         catch (error: ReadingTranslationException) { assertEquals("platform_task_cancelled", error.code) }
         assertEquals(1, released)
         val failure = IllegalArgumentException("fixture"); val failed = TaskCompletionSource<String>(); failed.setException(failure)
-        try { awaitReadingTranslationTask(failed.task); fail("Failure succeeded") } catch (error: IllegalArgumentException) { assertSame(failure, error) }
+        try { awaitReadingTranslationTask(failed.task); fail("Failure succeeded") } catch (error: IllegalArgumentException) {
+            assertEquals(failure.message, error.message)
+            // Stack recovery may copy the exception; the original must remain in its cause chain.
+            assertTrue(generateSequence<Throwable>(error) { it.cause }.any { it === failure })
+        }
     }
 
     @Test fun onlyOwnedDeadlinesBecomeModelErrorsAndNestedTimeoutsStayCancellation() = runBlocking<Unit> {
