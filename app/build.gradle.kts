@@ -234,7 +234,8 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             // repo1 repeatedly rate-limits hosted framework downloads; keep the same Maven Central artifacts.
-            all { it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2") }
+            // Robolectric downloads SDKs outside Gradle's repository chain; Central throttles hosted runners.
+            all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
             // Production code logs through DiagnosticsLog, which reads SystemClock. Without this,
             // any unit test that walks a logging path dies on "not mocked" instead of asserting.
             isReturnDefaultValues = true
@@ -381,6 +382,12 @@ dependencies {
     "mobileImplementation"(libs.androidx.media3.cast)
     implementation(libs.androidx.media3.transformer)
     implementation(libs.play.services.cronet)
+    implementation(libs.mlkit.ocr.latin)
+    implementation(libs.mlkit.ocr.chinese)
+    implementation(libs.mlkit.ocr.devanagari)
+    implementation(libs.mlkit.ocr.japanese)
+    implementation(libs.mlkit.ocr.korean)
+    "mobileImplementation"(libs.mlkit.translate)
     implementation(libs.androidx.appcompat)
     // Pinned, and not by accident. It arrived held back from GeckoView's own requirement when the
     // pipe ran on that engine: 147 asked for lifecycle 2.10 / core 1.17, and that uplift changes

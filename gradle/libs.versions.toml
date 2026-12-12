@@ -9,6 +9,10 @@ navigation = "2.8.5"
 # 1.9+ raises minSdk to 23. Keep the last API-22-compatible line for Fire OS 5.
 media3 = "1.8.1"
 playServicesCronet = "18.0.1"
+# Later OCR wrappers raise the application floor; translation17.0.3 also fixes16KiB native alignment.
+mlkitOcr = "19.0.0"
+mlkitOcrScript = "16.0.0"
+mlkitTranslate = "17.0.3"
 fragment = "1.8.5"
 # Match NiceHttp's client, including DNS, logging and the compatibility MockWebServer facade.
 okhttp = "5.3.2"
@@ -103,6 +107,12 @@ androidx-media3-database = { group = "androidx.media3", name = "media3-database"
 androidx-media3-cast = { group = "androidx.media3", name = "media3-cast", version.ref = "media3" }
 androidx-media3-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3" }
 play-services-cronet = { group = "com.google.android.gms", name = "play-services-cronet", version.ref = "playServicesCronet" }
+mlkit-ocr-latin = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition", version.ref = "mlkitOcr" }
+mlkit-ocr-chinese = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-chinese", version.ref = "mlkitOcrScript" }
+mlkit-ocr-devanagari = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-devanagari", version.ref = "mlkitOcrScript" }
+mlkit-ocr-japanese = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-japanese", version.ref = "mlkitOcrScript" }
+mlkit-ocr-korean = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-korean", version.ref = "mlkitOcrScript" }
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 androidx-fragment-ktx = { group = "androidx.fragment", name = "fragment-ktx", version.ref = "fragment" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }

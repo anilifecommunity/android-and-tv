@@ -79,6 +79,12 @@
         android:theme="@style/Theme.MiruroNative"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
 
+        <!-- Translation initializes only after an explicit reader action. -->
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            tools:node="remove" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
