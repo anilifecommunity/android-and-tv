@@ -127,7 +127,7 @@ class SourceVideoProxyTest {
     }
 
     @Test fun exactNativeCaptionGrantsDoNotGrantDirectoriesAndExpireWithTheSession() {
-        val app = RuntimeEnvironment.getApplication<Application>()
+        val app = RuntimeEnvironment.getApplication()
         val directory = File(app.cacheDir, "external-subtitles").apply { mkdirs() }
         val caption = File(directory, "native-caption.srt").apply { writeText("1\n00:00:00,000 --> 00:00:01,000\nHello\n") }
         val other = File(directory, "ungranted.srt").apply { writeText("private") }
