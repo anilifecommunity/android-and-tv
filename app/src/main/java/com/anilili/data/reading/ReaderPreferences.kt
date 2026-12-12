@@ -4,6 +4,7 @@ import com.anilili.data.model.MediaRef
 import com.anilili.data.extensions.extensionSha256
 import com.anilili.data.storage.*
 import kotlinx.serialization.json.*
+import java.util.Locale
 
 /** Native display/comfort portion of the pinned reader preferences; no source or account secrets. */
 internal class ReaderPreferences(private val values: JsonObject = JsonObject(emptyMap())) {
@@ -31,6 +32,18 @@ private fun number(default: Double, range: ClosedFloatingPointRange<Double>) = R
 }
 private fun flag(default: Boolean) = ReaderPreferenceField(JsonPrimitive(default)) { !it.isString && it.booleanOrNull != null }
 private fun tapZones() = ReaderPreferenceField(JsonPrimitive("")) { it.isString && it.content.length <= ReaderTapLayout.MAXIMUM_JSON }
+private fun translationLanguage(default: String) = ReaderPreferenceField(JsonPrimitive(default)) {
+    it.isString && ReadingTranslationLanguages.canonicalCodeFor(it.content) == it.content
+}
+private fun translationColor(default: String) = ReaderPreferenceField(JsonPrimitive(default)) {
+    it.isString && Regex("#[0-9a-fA-F]{8}").matches(it.content)
+}
+
+internal fun readerTranslationColor(text: String): String? {
+    val value = text.trim().removePrefix("#")
+    if (!Regex("[0-9a-fA-F]{6}|[0-9a-fA-F]{8}").matches(value)) return null
+    return "#" + (if (value.length == 6) "FF$value" else value).uppercase(Locale.ROOT)
+}
 
 internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "fontSize" to number(16.0, 8.0..72.0), "lineHeight" to number(1.6, 1.0..3.0),
@@ -52,6 +65,12 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "autoWebtoon" to flag(true), "showPageNumber" to flag(true), "webtoonPageGap" to number(0.0, 0.0..64.0),
     "preloadCount" to number(6.0, 1.0..8.0),
     "orientation" to choice("system", "system", "portrait", "landscape"),
+    "translationSourceLanguage" to translationLanguage("ja"), "translationTargetLanguage" to translationLanguage("en"),
+    "translationEngine" to choice("online", "online", "offline"),
+    "translationProvider" to choice("google", "google", "gemini", "groq"),
+    "translationFontSize" to number(14.0, 8.0..32.0),
+    "translationTextColor" to translationColor("#FFFFFFFF"), "translationBackgroundColor" to translationColor("#FF000000"),
+    "translationBackgroundOpacity" to number(1.0, 0.0..1.0),
 )
 
 internal data class ReaderPreferenceState(val defaults: ReaderPreferences = ReaderPreferences(),
@@ -90,11 +109,25 @@ internal class ReaderPreferencesStore(private val database: MediaDatabase) {
                 else put(LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", key); put("value", value) }))
                 return@transaction
             }
-            val raw = raw()
-            val defaults = (raw["defaults"] as? JsonObject).orEmpty().toMutableMap()
-            if (value == null) defaults.remove(field) else defaults[field] = value
-            val next = JsonObject(raw + mapOf("defaults" to JsonObject(defaults)))
-            put(LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", key); put("value", next.toString()) }))
+            writeDefaults(mapOf(field to value))
         }
+    }
+
+    suspend fun setDefaults(profile: String, changes: Map<String, JsonPrimitive?>) {
+        val snapshot = changes.toMap()
+        require(snapshot.isNotEmpty())
+        for ((field, value) in snapshot) {
+            val definition = requireNotNull(READER_PREFERENCE_FIELDS[field])
+            require(value == null || definition.valid(value))
+        }
+        database.transaction(profile) { writeDefaults(snapshot) }
+    }
+
+    private fun MediaDatabase.Transaction.writeDefaults(changes: Map<String, JsonPrimitive?>) {
+        val raw = raw()
+        val defaults = (raw["defaults"] as? JsonObject).orEmpty().toMutableMap()
+        for ((field, value) in changes) if (value == null) defaults.remove(field) else defaults[field] = value
+        val next = JsonObject(raw + mapOf("defaults" to JsonObject(defaults)))
+        put(LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", key); put("value", next.toString()) }))
     }
 }
