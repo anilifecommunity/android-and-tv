@@ -226,7 +226,7 @@ class SourceSessionControllerTest {
         assertEquals(before, created.get())
     }
 
-    @Test fun typedVideoStreamsRetainTheVerifiedInvocationWithoutAnotherRuntimeAndRetireWithConfiguration() = runBlocking<Unit> {
+    @Test fun typedVideoStreamsUseOneVerifiedInvocationAndRetireWithConfiguration() = runBlocking<Unit> {
         val video = install(FixtureExtensionPublisher("https://video-fixture.example/extensions/", scalar = 5,
             contentKinds = listOf("MOVIE", "TV", "ANIME"), capabilities = listOf("search", "detail", "episodes", "streams")))
         val runtime = runtime(); val catalogue = SourceCatalogRepository(runtime)
@@ -237,8 +237,8 @@ class SourceSessionControllerTest {
             null, null, null, null, null, null, null, null)
         val before = created.get()
         val result = catalogue.streams(video.ownerKey, "video", unit, "dub")
-        assertEquals(before, created.get()); assertEquals(1, result.sources.size)
-        assertEquals("stream-2", result.sources.single().label); assertEquals("dub", result.sources.single().quality)
+        assertEquals(before + 1, created.get()); assertEquals(1, result.sources.size)
+        assertEquals("stream-1", result.sources.single().label); assertEquals("dub", result.sources.single().quality)
         assertEquals(video, result.authority.installation); assertEquals(receipt.configurationSha256, result.authority.configurationSha256)
         assertEquals(profile, result.authority.profileId); runtime.requireCurrent(result.authority)
         assertEquals("SourceVideoResult", result.toString())
