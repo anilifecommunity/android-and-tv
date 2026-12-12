@@ -539,6 +539,8 @@ class PlaybackService : MediaSessionService() {
 
                     override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                         if (activePlayer !== source) return
+                        if (mediaItem == null && activeSourceProxyKey != null)
+                            com.anilili.data.AppGraph.sourceVideoPlayback.releaseOtherThan(null)
                         DiagnosticsLog.event(
                             "PlaybackService media transition reason=$reason " +
                                 "mediaId=${mediaItem?.mediaId?.take(120) ?: "none"}",
@@ -890,6 +892,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         DiagnosticsLog.event("PlaybackService.onDestroy")
+        if (activeSourceProxyKey != null) com.anilili.data.AppGraph.sourceVideoPlayback.releaseOtherThan(null)
         val closeCronet = synchronized(transportLock) {
             transportDestroyed = true
             shutdownCronet.also { shutdownCronet = null }
@@ -1057,6 +1060,7 @@ class PlaybackService : MediaSessionService() {
         fun pauseActivePlayback() {
             DiagnosticsLog.event("PlaybackService.pauseActivePlayback")
             val active = activePlayer ?: return
+            if (activeSourceProxyKey != null) com.anilili.data.AppGraph.sourceVideoPlayback.run { capture(); flush() }
             if (active.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) {
                 DiagnosticsLog.event("PlaybackService.pauseActivePlayback skipped remote route")
                 return
@@ -1096,6 +1100,8 @@ class PlaybackService : MediaSessionService() {
             progressive: Boolean = false,
             sourceProxyKey: String? = null,
         ) {
+            if (activeSourceProxyKey != null && activeSourceProxyKey != sourceProxyKey)
+                com.anilili.data.AppGraph.sourceVideoPlayback.releaseOtherThan(sourceProxyKey)
             activeSourceProxyKey = sourceProxyKey
             activePlaylistKey = playlistKey
             activeAvoidCronet = avoidCronet

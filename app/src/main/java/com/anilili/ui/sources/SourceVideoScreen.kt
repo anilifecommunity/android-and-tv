@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.anilili.playback.SleepTimer
+import com.anilili.playback.SourceVideoState
 import com.anilili.ui.adaptive.LocalAppDeviceProfile
 import com.anilili.ui.dialogs.*
 import com.anilili.ui.watch.*
@@ -56,6 +57,7 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                     onShowEpisodePicker = if (episodes.size > 1) fun() { episodePicker = true } else null,
                     onToggleFullscreen = leave, modifier = Modifier.fillMaxSize(), allowStallFailover = false,
                     sourceProxyKey = video.media.session.key, onControlsVisibilityChanged = { controls = it },
+                    notificationRoute = com.anilili.ui.nav.Routes.SOURCES,
                     onProgress = { url, position, duration -> onPosition(url, position, duration, false) },
                     onFinalProgress = { url, position, duration -> onPosition(url, position, duration, true) },
                     sourceOptions = video.result.sources.mapIndexed { index, source -> PlayerSourceOption("source-$index",

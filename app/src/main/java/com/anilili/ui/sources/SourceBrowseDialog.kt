@@ -36,7 +36,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     DisposableEffect(vm, lifecycle) {
         var window: AutoCloseable? = null
         fun start() { if (window == null) { window = SourceForegroundStatus.enter(); vm.show() } }
-        fun stop() { vm.stop(); window?.close(); window = null }
+        fun stop() { vm.stop(keepVideo = true); window?.close(); window = null }
         val observer = LifecycleEventObserver { _, event -> when (event) {
             Lifecycle.Event.ON_START -> start()
             Lifecycle.Event.ON_STOP -> stop()

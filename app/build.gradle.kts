@@ -413,6 +413,7 @@ dependencies {
     implementation(libs.acinq.secp256k1.android)
     baselineProfile(project(":benchmark"))
     testImplementation(libs.junit)
+    testImplementation(libs.cloudstream.coroutines.test)
     // 4.16+ drops API 22, which remains a supported application platform.
     testImplementation("org.robolectric:robolectric:4.15.1")
     testImplementation(libs.okhttp.mockwebserver)

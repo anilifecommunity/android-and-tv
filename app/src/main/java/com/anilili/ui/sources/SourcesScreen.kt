@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
+    val playback by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     val state by vm.state.collectAsState()
     val busy by vm.busy.collectAsState()
     val installing by vm.installing.collectAsState()
@@ -41,6 +42,9 @@ internal fun SourcesScreen(vm: SourcesViewModel = viewModel()) {
     var removing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var configuring by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var browsing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
+    LaunchedEffect(playback?.video) {
+        if (browsing == null) browsing = playback?.video?.result?.authority?.installation
+    }
     var removingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
     var renamingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
     var approvingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
