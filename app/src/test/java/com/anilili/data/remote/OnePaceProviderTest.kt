@@ -33,6 +33,7 @@ class OnePaceProviderTest {
             requests += request
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("Fixture").apply {
                 if (request.url.encodedPath == "/en/watch") code(200).body(body.toResponseBody())
+                else if (request.url.queryParameter("res") == "480") code(404).body("".toResponseBody())
                 else code(302).header("Location", "https://pixeldrain.net/u/Jw3EnidT").body("".toResponseBody())
             }.build()
         }.build()
@@ -64,5 +65,13 @@ class OnePaceProviderTest {
             catch (_: IllegalStateException) { }
             assertEquals(good, provider(flight).catalogue(force = true))
         }
+    }
+
+    @Test fun anUnavailableRenditionDoesNotDiscardThePlayableQuality() = runBlocking<Unit> {
+        val body = flight.replace("\"items\":[", "\"items\":[{\"href\":\"/go/orange-town-01?lang=en&type=sub&res=480\",\"resolution\":480},")
+        val provider = provider(body)
+        provider.catalogue(force = true)
+        assertEquals(listOf(1080), provider.sources("sub", 1).streams.map { it.height })
+        assertEquals(3, requests.size)
     }
 }

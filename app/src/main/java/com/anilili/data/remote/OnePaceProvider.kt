@@ -186,7 +186,8 @@ internal class OnePaceFileResolver(client: OkHttpClient) {
                     ?: throw IOException("One Pace episode redirect is missing")
             }
         }
-        throw IOException("One Pace episode redirect limit reached")
+        return OnePaceParser.pixeldrainId(address)?.let { file.copy(id = it) }
+            ?: throw IOException("One Pace episode redirect limit reached")
     }
 }
 
