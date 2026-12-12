@@ -75,5 +75,6 @@ kotlin {
 }
 
 tasks.withType<Test>().configureEach {
-    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    // Match the app's official Central mirror for uncached API22 fixtures on hosted runners.
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
 }

@@ -47,9 +47,11 @@ internal suspend fun openReadingOcrInput(crop: SourceContentRect?, load: suspend
                         val height = maxOf(1, (bounds.height.toLong() * raster.height / pageHeight).toInt())
                         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                         bitmap = output
-                        Canvas(output).drawBitmap(raster, RectF(bounds.left.toFloat() * raster.width / pageWidth,
-                            bounds.top.toFloat() * raster.height / pageHeight, bounds.right.toFloat() * raster.width / pageWidth,
-                            bounds.bottom.toFloat() * raster.height / pageHeight), RectF(0f, 0f, width.toFloat(), height.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+                        Canvas(output).apply {
+                            scale(width.toFloat() / bounds.width, height.toFloat() / bounds.height)
+                            translate(-bounds.left.toFloat(), -bounds.top.toFloat())
+                            drawBitmap(raster, null, RectF(0f, 0f, pageWidth.toFloat(), pageHeight.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+                        }
                     } } finally { page.close() }
                 }
             } finally { image.close() }

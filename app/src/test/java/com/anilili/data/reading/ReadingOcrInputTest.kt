@@ -26,6 +26,7 @@ class ReadingOcrInputTest {
         try {
             bitmap.eraseColor(Color.BLUE)
             Canvas(bitmap).drawRect(0f, 0f, 256f, 2048f, Paint().apply { color = Color.RED })
+            Canvas(bitmap).drawRect(0f, 0f, 512f, 256f, Paint().apply { color = Color.GREEN })
             file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         } finally { bitmap.recycle() }
         return SourceImageFile(file, 512, 2048, release = released)
@@ -47,6 +48,7 @@ class ReadingOcrInputTest {
                 assertEquals(crop, input.crop); assertEquals(512, input.pageWidth); assertEquals(2048, input.pageHeight)
                 assertTrue(bitmap.allocationByteCount <= 1024 * 1024)
                 assertEquals(Color.RED, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+                assertEquals(Color.RED, bitmap.getPixel(1, 1))
             } finally { input.close(); input.close() }
             assertTrue(bitmap.isRecycled)
         }
