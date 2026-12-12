@@ -231,23 +231,28 @@ class ReadingDownloadQueueTest {
             ReadingDownloadStatus.QUEUED, index.toString(16).padStart(32, '0'), index.toLong())) }
         store.putMany(owner, rows)
         val calls = mutableListOf<String>()
-        suspend fun runRecovery(completed: Int) {
+        val attempts = Channel<Unit>(Channel.UNLIMITED)
+        suspend fun runRecovery(completed: Int, expectedCalls: Int) {
             paused.value = true
+            val before = synchronized(calls) { calls.size }
             val next = queue(committed = { _, row ->
                 synchronized(calls) { calls.add(row.id) }
-                if (row.id == rows.first().id) throw java.io.IOException("fixture")
+                try { if (row.id == rows.first().id) throw java.io.IOException("fixture") }
+                finally { attempts.send(Unit) }
             })
             paused.value = false
-            withTimeout(5000) { database.changes.first {
-                store.page(owner, limit = 500).count { !it.cleanupPending } == completed
-            } }
+            withTimeout(5000) {
+                repeat(expectedCalls - before) { attempts.receive() }
+                database.changes.first { store.get(owner, rows[completed].id)?.cleanupPending == false }
+            }
             next.shutdown()
+            assertEquals(completed, store.page(owner, limit = 500).count { !it.cleanupPending })
         }
-        runRecovery(99)
+        runRecovery(99, 100)
         assertEquals(rows.take(100).map { it.id }, calls.toList())
-        runRecovery(199)
+        runRecovery(199, 200)
         assertEquals(rows.take(200).map { it.id }, calls.toList())
-        runRecovery(204)
+        runRecovery(204, 206)
         assertTrue(rows.all { row -> calls.contains(row.id) })
         assertTrue(calls.groupingBy { it }.eachCount().filterKeys { it != rows.first().id }.values.all { it == 1 })
         assertEquals(rows.first().id, store.pendingCleanup(owner).single().id)
