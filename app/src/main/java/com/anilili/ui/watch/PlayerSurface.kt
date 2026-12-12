@@ -2434,7 +2434,7 @@ fun PlayerSurface(
                 skipTimingStatus = skipTimingStatus,
                 skipReport = skipReport,
                 onReportSkipTiming = onReportSkipTiming,
-                onOpenInExternalPlayer = if (sourceProxyKey != null) null else {
+                onOpenInExternalPlayer = if (sourceProxyKey != null) null else fun() {
                     settingsExpanded = false
                     // The other player fetches the stream itself, so this one must let go of it
                     // first: two readers on the same short-lived CDN token is how a source that
