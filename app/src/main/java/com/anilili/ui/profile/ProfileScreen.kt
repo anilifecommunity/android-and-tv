@@ -280,10 +280,13 @@ fun ProfileScreen(
     onResume: (HistoryEntry) -> Unit,
     onOpenDetails: (HistoryEntry) -> Unit,
     onPlayDownload: (String) -> Unit,
+    onSourceVideo: () -> Unit,
     modifier: Modifier = Modifier,
     vm: ProfileViewModel = viewModel(),
 ) {
     val context = LocalContext.current
+    var sourceLibraryVisible by rememberSaveable { mutableStateOf(false) }
+    if (sourceLibraryVisible) com.anilili.ui.sources.SourceLibraryDialog({ sourceLibraryVisible = false }, onSourceVideo)
     val device = LocalAppDeviceProfile.current
     val token by AuthManager.token.collectAsState()
     val malLoggedIn by MalAuthManager.loggedIn.collectAsState()
@@ -740,6 +743,9 @@ fun ProfileScreen(
                             }
                         }
 
+                        item(key = "source-library") {
+                            MidnightQuietAction("Source library", { sourceLibraryVisible = true }, Modifier.padding(horizontal = device.pagePadding))
+                        }
                         if (selectedViews.isEmpty() && shownCustomLists.isEmpty()) {
                             item { EmptyPanel("Choose a list above to show it here") }
                         }

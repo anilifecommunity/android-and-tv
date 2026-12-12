@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 
 /** Only composed visible chapter rows query progress; scrolling never loads every saved chapter. */
 @Composable
-internal fun SourceReadingMark(unit: SourceMediaUnit, enabled: Boolean) {
+internal fun SourceReadingMark(unit: SourceMediaUnit, enabled: Boolean, expectedAccount: AccountScope? = null) {
     val changes by AppGraph.mediaDatabase.changes.collectAsState()
     val progress = AppGraph.readingProgress
     var read by remember(unit) { mutableStateOf<Boolean?>(null) }
@@ -25,6 +25,7 @@ internal fun SourceReadingMark(unit: SourceMediaUnit, enabled: Boolean) {
         try {
             if (currentProfile()) {
                 val captured = AppGraph.mediaDatabase.accountScope(unit.profileId)
+                check(expectedAccount == null || captured == expectedAccount)
                 read = progress.isRead(unit.profileId, unit.media, unit.unitId, captured)
                 account = captured; failed = false
             }
@@ -39,6 +40,7 @@ internal fun SourceReadingMark(unit: SourceMediaUnit, enabled: Boolean) {
                 saving = true; failed = false
                 scope.launch {
                     try {
+                        check(expectedAccount == null || captured == expectedAccount)
                         progress.setRead(unit.profileId, unit.media, unit.unitId, nextRead, captured)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { failed = true }

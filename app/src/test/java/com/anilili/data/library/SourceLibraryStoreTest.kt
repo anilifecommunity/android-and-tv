@@ -22,12 +22,12 @@ class SourceLibraryStoreTest {
     private lateinit var store: SourceLibraryStore
     private val source = InstalledExtensionSource("a".repeat(64), "https://repository.example/", "quickjs:fixture",
         "Fixture", "1", 1, "b".repeat(64), 1, true, null)
-    private fun item(kind: MediaKind = MediaKind.TV, adult: Boolean? = false): SourceMediaItem {
+    private fun item(kind: MediaKind = MediaKind.TV, adult: Boolean? = false, id: String = "42", title: String = "Fixture title"): SourceMediaItem {
         val bound = MediaSourceRef("quickjs", "origin-${extensionSha256(source.baseUrl.toByteArray())}", "fixture",
-            extensionSha256("42".toByteArray()), IdentityProvenance("fixture"))
+            extensionSha256(id.toByteArray()), IdentityProvenance("fixture"))
         val ref = MediaRef(kind, bound.mediaKey(kind), emptyList(), sourceRef = bound)
         return SourceMediaItem("profile", "c".repeat(64), ref, "https://provider.example/title/42?token=private-fixture",
-            "Fixture title", null, null, null, emptyList(), null, adult, null, null, null, null, null, emptyList())
+            title, null, null, null, emptyList(), null, adult, null, null, null, null, null, emptyList())
     }
     @Before fun open() = runBlocking<Unit> {
         context.getDatabasePath("source-library.db").parentFile!!.mkdirs()
@@ -76,7 +76,7 @@ class SourceLibraryStoreTest {
 
     @Test fun privacyAgeFiltersAndBookmarkRemovalPreserveIndependentProgress() = runBlocking<Unit> {
         val account = database.accountScope("profile")
-        store.save(account, source, item(), "PLANNING", privateSession = true)
+        assertFalse(store.save(account, source, item(), "PLANNING", privateSession = true))
         IncognitoMode.set(true); store.save(account, source, item(), "CURRENT"); IncognitoMode.set(false)
         assertTrue(store.page(account).entries.isEmpty())
         store.save(account, source, item(adult = null), "CURRENT")
@@ -131,5 +131,33 @@ class SourceLibraryStoreTest {
             })
             fail("Plain source URL stored")
         } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun titleAndStatusSearchFindOlderRowsBeyondTheDisplayedPage() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        repeat(20) { store.save(account, source, item(id = "$it", title = "Other $it"), "CURRENT") }
+        val target = item(id = "old", title = "CAFÉ CODE")
+        assertTrue(store.save(account, source, target, "PAUSED"))
+        database.writableDatabase.execSQL("UPDATE library_items SET updated_at=0 WHERE media_key=?", arrayOf(target.ref.mediaKey))
+        assertEquals(target.ref, store.page(account, limit = 1, query = "café", status = "PAUSED").entries.single().ref)
+        assertTrue(store.page(account, limit = 1, query = "café", status = "CURRENT").entries.isEmpty())
+        try { store.page(account, query = "x".repeat(257)); fail("Unbounded search accepted") } catch (_: IllegalArgumentException) { }
+        try { store.page(account, status = "unknown"); fail("Unknown status accepted") } catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun emptySearchBatchesRetainAForwardCursorWithoutReadingTheWholeLibrary() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        database.transaction("profile") {
+            repeat(1005) { index ->
+                put(LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
+                    put("ref", storageJson.encodeToJsonElement(item(id = "$index").ref))
+                    put("title", "Other"); put("savedAt", 1L); put("isAdult", false)
+                }))
+            }
+        }
+        val first = store.page(account, limit = 1, query = "missing")
+        assertTrue(first.entries.isEmpty()); assertEquals(1000, first.nextOffset)
+        val last = store.page(account, offset = first.nextOffset!!, limit = 1, query = "missing")
+        assertTrue(last.entries.isEmpty()); assertNull(last.nextOffset)
     }
 }

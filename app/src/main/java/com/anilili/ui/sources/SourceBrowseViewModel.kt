@@ -62,7 +62,8 @@ internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hi
 }
 
 internal class SourceBrowseViewModel(private val owner: String,
-    private val catalogue: SourceCatalogRepository = AppGraph.sourceCatalog) : ViewModel() {
+    private val catalogue: SourceCatalogRepository = AppGraph.sourceCatalog,
+    private val initialItem: SourceMediaItem? = null, private val initialAccount: AccountScope? = null) : ViewModel() {
     init { require(EXTENSION_HASH.matches(owner)) }
     private val _state = MutableStateFlow(SourceBrowseState())
     val state = _state.asStateFlow()
@@ -110,7 +111,12 @@ internal class SourceBrowseViewModel(private val owner: String,
             val accounts = combine(AppGraph.mediaDatabase.changes, Profiles.activeId) { _, profile ->
                 AppGraph.mediaDatabase.accountScope(profile ?: "default")
             }.distinctUntilChanged()
-            combine(visible, invalidations, accounts) { active, _, _ -> active }.collect { active -> if (active) restoreOrRefresh() }
+            combine(visible, invalidations, accounts) { active, _, account -> active to account }.collect { (active, account) ->
+                if (active) {
+                    if (initialAccount != null && account != initialAccount) stop()
+                    else restoreOrRefresh()
+                }
+            }
         }
         viewModelScope.launch {
             combine(videoProgress.state, videoProgress.saveFailed) { playback, failed -> playback to failed }.collect { (playback, failed) ->
@@ -131,7 +137,11 @@ internal class SourceBrowseViewModel(private val owner: String,
         launch("The previous video is no longer available. Return to Sources and try again.") { epoch, snapshot ->
             val resume = videoProgress.restore(owner)
             if (!current(epoch, snapshot)) return@launch
-            if (resume == null) { refresh(); return@launch }
+            if (resume == null || initialItem != null && resume.video.unit.media.target != initialItem.ref.target) {
+                if (initialItem == null) refresh()
+                else { resultStamp = snapshot; select(initialItem) }
+                return@launch
+            }
             resultStamp = snapshot
             _state.value = before.copy(detailsOpen = true, detail = resume.detail, units = resume.units, video = resume.video,
                 reader = null, imageReader = null, busy = false, saveFailed = videoProgress.saveFailed.value,
@@ -140,6 +150,12 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
 
     private fun stamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
+    private suspend fun sourceAccount(profile: String): AccountScope {
+        val account = initialAccount ?: AppGraph.mediaDatabase.accountScope(profile)
+        check(account.profileId == profile)
+        AppGraph.requireReadingAccount(account)
+        return account
+    }
     fun show() { visible.value = true }
     fun retryVideo() { if (visible.value && !_state.value.busy) restoreOrRefresh() }
     fun stop(keepVideo: Boolean = false) {
@@ -160,7 +176,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         work?.cancel()
         _state.update { it.copy(busy = true, message = null) }
         work = viewModelScope.launch {
-            try { operation(number, snapshot) }
+            try { initialAccount?.let { AppGraph.requireReadingAccount(it) }; operation(number, snapshot) }
             catch (_: TimeoutCancellationException) { if (current(number, snapshot)) _state.update { it.copy(message = failure) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (current(number, snapshot)) _state.update { it.copy(message = failure) } }
@@ -203,6 +219,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         _state.update { it.copy(detailsOpen = true, detail = null, units = null) }
         launch("Details could not be loaded. Return to the results or refresh the source catalogue.") { epoch, snapshot ->
             val detail = catalogue.detail(owner, route, item, if (SettingsStore.preferDub.value) "dub" else "sub")
+            check(!SettingsStore.hideAdultContent.value || detail.item.isAdult == false)
             if (current(epoch, snapshot)) _state.update { it.copy(detail = detail, units = detail.units) }
         }
     }
@@ -223,7 +240,7 @@ internal class SourceBrowseViewModel(private val owner: String,
                 chapters.all { it in allowed && it.unavailable == null }
             }
             if (!valid || !current(number, snapshot)) return@launch
-            val account = AppGraph.mediaDatabase.accountScope(item.profileId)
+            val account = sourceAccount(item.profileId)
             val count = AppGraph.readingDownloadQueue.enqueue(account, owner, "reading-download:$owner", item.title, chapters, item.isAdult)
             if (current(number, snapshot)) _state.update { it.copy(message = if (count == 0) "These chapters are already saved or queued." else "$count chapters queued. Open Downloads → Reading downloads to follow progress or read offline.") }
         }
@@ -294,7 +311,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             val choice = selected ?: initialSourceVideo(result.sources, SettingsStore.defaultQuality.value, SettingsStore.preferDub.value)
                 ?: error("Unsupported source video")
             val source = result.sources.getOrNull(choice)?.takeIf(::sourceVideoSupported) ?: error("Unsupported source video")
-            val account = prior?.account ?: AppGraph.mediaDatabase.accountScope(unit.profileId)
+            val account = prior?.account ?: sourceAccount(unit.profileId)
             AppGraph.requireReadingAccount(account)
             val stored = AppGraph.videoProgress.get(account, unit.media, unit.unitId)
             val start = if (prior != null && position != null) position else stored?.takeUnless { it.completed }?.positionMs ?: 0L
@@ -344,7 +361,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
             _state.update { it.copy(reader = SourceNovelReaderState(unit, preview), imageReader = null) }
             val text = catalogue.text(owner, route, unit)
-            val account = AppGraph.mediaDatabase.accountScope(unit.profileId)
+            val account = sourceAccount(unit.profileId)
             val reader = withContext(Dispatchers.Default) {
                 val document = novelDocument(text)
                 val ordered = ascendingReadingChapters(chapters)
@@ -388,7 +405,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             if (!saveBeforeNavigation(epoch, snapshot)) return@launch
             _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
             _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview), reader = null) }
-            val account = AppGraph.mediaDatabase.accountScope(unit.profileId)
+            val account = sourceAccount(unit.profileId)
             val ordered = withContext(Dispatchers.Default) { ascendingReadingChapters(chapters) }
             val reader = imageChapter(unit, preview, ordered, account, true)
             if (current(epoch, snapshot)) {
