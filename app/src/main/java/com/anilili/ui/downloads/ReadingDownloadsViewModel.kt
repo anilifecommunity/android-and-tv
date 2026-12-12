@@ -88,12 +88,16 @@ internal class ReadingDownloadsViewModel(
                     val total = downloads.count(account, hideAdult = hide)
                     if (start > 0 && start >= total) { offset.value = ((total - 1).coerceAtLeast(0) / 100 * 100).toInt(); return@collectLatest }
                     val rows = downloads.page(account, start, 100, hideAdult = hide)
-                    availability.keys.retainAll(rows.toSet())
-                    for (row in rows) if (row.status == ReadingDownloadStatus.DONE && row !in availability) availability[row] = files.available(account, row)
+                    val contentRows = rows.map { it.withoutCleanupReceipt() }
+                    availability.keys.retainAll(contentRows.toSet())
+                    for (index in rows.indices) {
+                        val row = rows[index]; val key = contentRows[index]
+                        if (row.status == ReadingDownloadStatus.DONE && key !in availability) availability[key] = files.available(account, row)
+                    }
                     val displayed = currentRecord
                     if (displayed != null) {
                         val persisted = downloads.get(account, displayed.id)
-                        if (currentRecord === displayed && persisted != displayed) { epoch++; retireReader() }
+                        if (currentRecord === displayed && persisted?.withoutCleanupReceipt() != displayed.withoutCleanupReceipt()) { epoch++; retireReader() }
                     }
                     _state.update { it.copy(rows = rows, total = total, offset = start, loading = false, account = account,
                         unavailable = availability.filterValues { present -> !present }.keys.map { row -> row.id }.toSet()) }
@@ -264,3 +268,6 @@ internal class ReadingDownloadsViewModel(
     fun stop() { pendingSaves(); retireReader(); visible.value = false }
     override fun onCleared() { stop() }
 }
+
+/** Cleanup receipts leave the chapter's bytes and access identity unchanged. */
+private fun ReadingDownload.withoutCleanupReceipt() = copy(cleanupPending = true, cleanupAttemptedAt = 0)

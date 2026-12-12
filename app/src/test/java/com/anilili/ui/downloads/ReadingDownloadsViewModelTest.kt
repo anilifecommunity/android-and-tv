@@ -119,6 +119,23 @@ class ReadingDownloadsViewModelTest {
         assertNotNull(runBlocking { downloads.get(account, record.id) })
     }
 
+    @Test fun cleanupReceiptsKeepTheOpenReaderButChangedArtifactsStillRetireIt() {
+        val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val reader = vm.state.value.reader!!
+        val attempted = runBlocking { downloads.updateCleanup(account, record, complete = false)!! }
+        waitFor { vm.state.value.rows.single().cleanupAttemptedAt == attempted.cleanupAttemptedAt }
+        assertSame(reader, vm.state.value.reader)
+        val cleaned = runBlocking { downloads.updateCleanup(account, attempted, complete = true)!! }
+        waitFor { !vm.state.value.rows.single().cleanupPending }
+        assertSame(reader, vm.state.value.reader)
+        runBlocking { reader.loadPage(0).use { assertArrayEquals(png, it.file.readBytes()) } }
+        runBlocking { downloads.putMany(account, listOf(cleaned.copy(artifactSha256 = "d".repeat(64)))) }
+        waitFor { vm.state.value.reader == null }
+        try { runBlocking { reader.loadPage(0).close() }; fail("Changed artifact kept its archive session") }
+        catch (_: IOException) { }
+    }
+
     @Test fun removingDisplayedMetadataStillRetiresTheReader() {
         val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
         vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
