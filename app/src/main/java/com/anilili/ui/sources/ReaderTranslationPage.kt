@@ -43,6 +43,16 @@ internal class ReaderPageTranslation(val page: ReaderTranslationPage, val key: R
     val google: Boolean get() = key.engine == ReadingTranslationEngine.OFFLINE || key.provider == ReadingOnlineTranslationProvider.GOOGLE
 }
 
+internal data class ReaderTranslationPresentation(val translation: ReaderPageTranslation, val overlay: ReadingTranslationOverlay)
+
+internal fun readerVisibleTranslations(visible: List<ReaderTranslationPage>, queue: ReaderChapterTranslationQueue?,
+    manual: ReaderPageTranslation?): List<ReaderPageTranslation> = visible.take(2).mapNotNull { page ->
+    // shortcut: retain at most two visible page layouts; widen only after low-memory reader measurements.
+    val result = manual?.takeIf { it.page.owner === page.owner && it.page.pageId == page.pageId }
+        ?: queue?.takeIf { it.owner === page.owner }?.result(page.page)
+    result?.takeIf { it.page.pageId == page.pageId }?.let { ReaderPageTranslation(page, it.key, it.result) }
+}
+
 /** A changed reload must release its staging/cache lease before a caller can retry. */
 internal fun readingTranslationImage(image: SourceImageFile, expectedRevision: String): SourceImageFile {
     if (image.contentSha256 != expectedRevision) {

@@ -60,8 +60,9 @@ private data class StripPosition(val cursor: Int, val fraction: Double, val coun
 internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: ReaderPreferences, paused: Boolean,
     controlsVisible: Boolean, autoScroll: MutableState<Boolean>, onAction: (ReaderTapAction) -> Unit, onMenu: () -> Unit,
     modifier: Modifier, firstShape: SourceStripShape? = null,
-    translation: ReaderPageTranslation? = null, overlay: ReadingTranslationOverlay? = null,
+    translations: List<ReaderTranslationPresentation> = emptyList(),
     onTranslationCounter: (SourceImageReaderState, Int) -> Unit = { _, _ -> },
+    onTranslationViewports: (List<ReaderTranslationPage>) -> Unit = {},
     onTranslationPage: (() -> ReaderTranslationPage?) -> Unit = {}, onPosition: (SourceImageReaderState, Int, Double) -> Unit) {
     val crop = preferences.flag("cropBorders")
     val strip = reader.strip
@@ -157,28 +158,36 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
             val restorePage = pageIndices[restore.first] ?: currentPage
             var restored by remember(reader, crop, width, height, zoom) { mutableStateOf(false) }
             val latestLayout by rememberUpdatedState(layout)
-            SideEffect { onTranslationPage(page@{
-                val source = snapshot.pages.getOrNull(counterPage) ?: return@page null
-                val shape = shapes[source.key] ?: return@page null
+            fun translationPage(index: Int): ReaderTranslationPage? {
+                val source = snapshot.pages.getOrNull(index) ?: return null
+                val shape = shapes[source.key] ?: return null
                 val visibleBands = list.layoutInfo.visibleItemsInfo.filter {
-                    it.index in 0 until layout.size && layout.band(it.index).page == counterPage && painted[layout.band(it.index).key] == true
+                    it.index in 0 until layout.size && layout.band(it.index).page == index && painted[layout.band(it.index).key] == true
                 }
-                if (visibleBands.isEmpty()) return@page null
+                if (visibleBands.isEmpty()) return null
                 val revisions = visibleBands.map { views[layout.band(it.index).key]?.translationRevision() }.distinct()
-                val revision = revisions.singleOrNull() ?: return@page null
+                val revision = revisions.singleOrNull() ?: return null
                 val top = visibleBands.minOf { item ->
-                    val content = layout.band(item.index).content ?: return@page null
+                    val content = layout.band(item.index).content ?: return null
                     content.top + maxOf(0, list.layoutInfo.viewportStartOffset - item.offset).toDouble() * content.height / item.size.coerceAtLeast(1)
                 }
                 val bottom = visibleBands.maxOf { item ->
-                    val content = layout.band(item.index).content ?: return@page null
+                    val content = layout.band(item.index).content ?: return null
                     content.top + minOf(item.size, list.layoutInfo.viewportEndOffset - item.offset).toDouble() * content.height / item.size.coerceAtLeast(1)
                 }
                 val scale = shape.content.width / (width * zoom)
                 val crop = readingTranslationCrop(shape.content, shape.content.left + horizontal * scale, top,
-                    shape.content.left + (horizontal + width) * scale, bottom) ?: return@page null
-                ReaderTranslationPage(reader, source.reader, source.page, crop, revision, width * zoom / shape.content.width)
-            }) }
+                    shape.content.left + (horizontal + width) * scale, bottom) ?: return null
+                return ReaderTranslationPage(reader, source.reader, source.page, crop, revision, width * zoom / shape.content.width)
+            }
+            SideEffect {
+                onTranslationPage { translationPage(counterPage) }
+                val pixels = list.layoutInfo.visibleItemsInfo.filter { it.index in 0 until layout.size && painted[layout.band(it.index).key] == true }
+                    .groupBy { layout.band(it.index).page }.mapValues { (_, bands) -> bands.sumOf { item ->
+                        maxOf(0, minOf(list.layoutInfo.viewportEndOffset, item.offset + item.size) - maxOf(list.layoutInfo.viewportStartOffset, item.offset))
+                    } }
+                onTranslationViewports((listOf(counterPage) + pixels.keys.sortedByDescending { pixels[it] }).distinct().take(2).mapNotNull(::translationPage))
+            }
             val latestRestored by rememberUpdatedState(restored)
             SideEffect { prepared = restored }
             val visible = list.layoutInfo.visibleItemsInfo.map { it.index }.toSet()
@@ -334,8 +343,8 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                                 ).also { views[band.key] = it; it.isEnabled = false; it.isFocusable = false; it.contentDescription = "Page ${source.page + 1}" }
                             }, update = {
                                 it.configure(fitted, background)
-                                val match = translation?.takeIf { value -> value.page.owner === source.reader && value.page.page == source.page }
-                                it.showTranslation(if (match == null) null else overlay, match?.page?.revision)
+                                val match = translations.firstOrNull { value -> value.translation.page.owner === source.reader && value.translation.page.page == source.page }
+                                it.showTranslation(match?.overlay, match?.translation?.page?.revision)
                             }, onRelease = {
                                 if (views[band.key] === it) { views.remove(band.key); painted.remove(band.key) }
                                 it.dispose()
