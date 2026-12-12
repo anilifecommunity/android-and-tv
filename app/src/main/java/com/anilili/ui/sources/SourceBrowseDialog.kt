@@ -1,6 +1,7 @@
 package com.anilili.ui.sources
 
 import androidx.compose.foundation.layout.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -58,8 +59,19 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         return
     }
     if (playbackOnly) {
+        BackHandler { if (!state.busy) vm.back() }
         Box(Modifier.fillMaxSize()) {
-            if (!inPictureInPicture) CircularProgressIndicator(Modifier.align(androidx.compose.ui.Alignment.Center))
+            if (!inPictureInPicture) Column(Modifier.align(androidx.compose.ui.Alignment.Center).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.busy || state.message == null) CircularProgressIndicator()
+                state.message?.let { Text(it) }
+                if (!state.busy && state.message != null) {
+                    MidnightQuietAction("Retry", vm::retryVideo)
+                    MidnightQuietAction("Back to Sources", vm::back)
+                    val pending = com.anilili.data.AppGraph.sourceVideoPlayback.state.value?.video
+                    if (state.saveFailed && pending != null) MidnightQuietAction("Leave without saving this position", { vm.leaveUnsavedVideo(pending) })
+                }
+            }
         }
         return
     }
