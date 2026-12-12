@@ -28,6 +28,20 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ReadingDownloadsViewModelTest {
+    @Test fun verifiedPageGeometryDoesNotNeedAThirdArchiveHandleOrAResourceCopy() {
+        val record = saved(1)
+        waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val reader = vm.state.value.reader!!
+        assertNotNull(reader.chapterSource); assertNull(reader.archive)
+        runBlocking { kotlinx.coroutines.withTimeout(5000) {
+            files.open(account, record).use { files.open(account, record).use {
+                val shape = reader.stripShape(0, false)
+                assertEquals(1, shape.width); assertEquals(1, shape.height)
+            } }
+        } }
+        assertTrue(File(context.cacheDir, "source-page-staging").listFiles().orEmpty().isEmpty())
+    }
     @Test fun continuousGeometryProbesUseOnlyTheOwnedArchiveAndRetireWithTheirProfile() {
         val record = saved(1)
         waitFor { vm.state.value.rows.size == 1 }

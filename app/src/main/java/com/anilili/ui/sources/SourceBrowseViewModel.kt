@@ -20,13 +20,17 @@ internal class SourceNovelReaderState(val unit: SourceMediaUnit, val preview: Bo
 internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Boolean, val pages: List<SourcePageImage> = emptyList(),
     val pageIds: List<String> = emptyList(), val page: Int = 0, val fraction: Double = 0.0, val previous: SourceMediaUnit? = null,
     val next: SourceMediaUnit? = null, val chapterLabel: String = "", val account: AccountScope? = null,
-    val chapters: List<SourceMediaUnit> = emptyList(), val archive: ReadingArchiveSession? = null) {
+    val chapters: List<SourceMediaUnit> = emptyList(), val archive: ReadingArchiveSession? = null,
+    val chapterSource: ReadingChapterSource? = null) {
     val pageCount: Int get() = pageIds.size
-    suspend fun loadPage(index: Int) = archive?.page(index) ?: AppGraph.sourceImages.load(pages[index])
+    suspend fun loadPage(index: Int) = chapterSource?.page(index) ?: archive?.page(index) ?: AppGraph.sourceImages.load(pages[index])
     suspend fun verifyPage(index: Int) {
-        if (archive != null) archive.validate()
+        if (chapterSource != null) chapterSource.validate()
+        else if (archive != null) archive.validate()
         else AppGraph.sourceSessions.requireCurrent(requireNotNull(pages[index].authority))
     }
+    fun close() { chapterSource?.close(); archive?.close() }
+    suspend fun closeAndJoin() { chapterSource?.closeAndJoin(); archive?.closeAndJoin() }
 }
 
 internal data class SourceBrowseState(

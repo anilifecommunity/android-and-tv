@@ -43,7 +43,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
     val preferences = settings?.effective
     val images = remember(reader) { SourcePagePrefetch(reader.pageCount, fetch = reader::loadPage, verify = reader::verifyPage) }
-    DisposableEffect(reader) { onDispose { reader.archive?.close() } }
+    DisposableEffect(reader) { onDispose { reader.close() } }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     val conservative = hasConservativeMemoryBudget(LocalView.current.context)
     LaunchedEffect(images, lifecycle, preferences?.number("preloadCount")) {

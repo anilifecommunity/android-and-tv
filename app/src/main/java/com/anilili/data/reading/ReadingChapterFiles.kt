@@ -30,10 +30,13 @@ internal const val MAX_CHAPTER_TEXT_BYTES = 4 * 1024 * 1024
 private val PAGE_NAME = Regex("[0-9]{5}\\.image")
 
 @Serializable
-internal data class ReadingChapterPage(val pageId: String, val name: String, val bytes: Long, val sha256: String, val crc32: Long) {
+internal data class ReadingChapterPage(val pageId: String, val name: String, val bytes: Long, val sha256: String, val crc32: Long,
+    val width: Int? = null, val height: Int? = null) {
     init {
         require(IMAGE_PAGE_ID.matches(pageId) && PAGE_NAME.matches(name))
         require(bytes in 1..MAX_SOURCE_IMAGE_BYTES.toLong() && READING_DOWNLOAD_HASH.matches(sha256) && crc32 in 0..0xffffffffL)
+        require((width == null) == (height == null))
+        if (width != null) requireSourceImageDimensions(width, requireNotNull(height))
     }
 }
 
@@ -84,6 +87,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     private val writes = Mutex()
     private val archiveSlots = Semaphore(2)
     private val sessions = java.util.concurrent.ConcurrentHashMap<ReadingArchiveSession, File>()
+    private val sources = java.util.concurrent.ConcurrentHashMap<ReadingChapterSource, File>()
 
     private fun directory(account: AccountScope, record: ReadingDownload, create: Boolean = true): File {
         val owner = extensionSha256(buildJsonArray {
@@ -144,7 +148,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
                 val copied = FileOutputStream(partial).use { output ->
                     image.file.inputStream().use { input -> copyChecked(input, output, MAX_SOURCE_IMAGE_BYTES.toLong()) }.also { output.fd.sync() }
                 }
-                val page = ReadingChapterPage(pageId, target.name, copied.bytes, copied.sha256, copied.crc32)
+                val page = ReadingChapterPage(pageId, target.name, copied.bytes, copied.sha256, copied.crc32, image.width, image.height)
                 FileOutputStream(receiptPart).use { it.write(storageJson.encodeToString(page).toByteArray(Charsets.UTF_8)); it.fd.sync() }
                 verify(account)
                 val existing = try { if (target.isFile) inspect(target, MAX_SOURCE_IMAGE_BYTES.toLong()) else null }
@@ -171,7 +175,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
             check(value == page.content())
             images.stage(validate = { verify(account) }) { output ->
                 file.inputStream().use { check(copyChecked(it, output, MAX_SOURCE_IMAGE_BYTES.toLong()) == value) }
-            }.use { }
+            }.use { image -> check(page.width == null || page.width == image.width && page.height == image.height) }
             page
         } }
 
@@ -260,19 +264,57 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
                 check(archive.length() == value.archiveBytes && archive.lastModified() == modified)
                 val zip = ZipFile(archive)
                 try {
-                    val entries = zip.entries(); var index = 0
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        check(index < value.pages.size + if (value.text == null) 0 else 1)
-                        val page = value.pages.getOrNull(index)
-                        val content = page?.content() ?: requireNotNull(value.text).content()
-                        val name = page?.name ?: requireNotNull(value.text).name
-                        index++
-                        check(!entry.isDirectory && entry.name == name && entry.method == ZipEntry.STORED &&
-                            entry.size == content.bytes && entry.compressedSize == content.bytes && entry.crc == content.crc32)
-                    }
-                    check(index == value.pages.size + if (value.text == null) 0 else 1)
+                    zip.requireManifest(value)
                     ReadingArchiveSession(zip, archive, modified, value, images, verify = { verify(account) }, released = {
+                        session?.let { sessions.remove(it) }; archiveSlots.release()
+                    }).also { session = it; sessions[it] = directory }
+                } catch (failure: Throwable) { zip.close(); throw failure }
+            } }
+            currentCoroutineContext().ensureActive()
+            return result
+        } catch (failure: Throwable) {
+            if (session != null) session?.close() else archiveSlots.release()
+            throw failure
+        }
+    }
+
+    /** Authenticate once; individual reads keep their own short-lived ZIP and resource checks. */
+    suspend fun source(account: AccountScope, record: ReadingDownload, verifyCurrent: suspend () -> Unit = {}): ReadingChapterSource {
+        val initial = open(account, record)
+        var prepared: ReadingChapterSource? = null
+        try {
+            val result = guarded(account) { writes.withLock {
+                verifyCurrent(); initial.validate()
+                val directory = directory(account, record, create = false)
+                val value = manifest(directory, record)
+                check(value == initial.manifest)
+                val archive = child(directory, "chapter.cbz")
+                val metadata = child(directory, "manifest.json")
+                val modified = initial.modified
+                ReadingChapterSource(archive, modified, metadata, value,
+                    verify = { verify(account); verifyCurrent() },
+                    open = { source -> openSource(account, record, archive, modified, value, source) },
+                    released = { sources.remove(it) }).also { prepared = it; sources[it] = directory }
+            } }
+            result.validate(); currentCoroutineContext().ensureActive()
+            return result
+        } catch (failure: Throwable) { prepared?.close(); throw failure }
+        finally { withContext(NonCancellable) { initial.closeAndJoin() } }
+    }
+
+    private suspend fun openSource(account: AccountScope, record: ReadingDownload, archive: File, modified: Long,
+        value: ReadingChapterManifest, source: ReadingChapterSource): ReadingArchiveSession {
+        archiveSlots.acquire()
+        var session: ReadingArchiveSession? = null
+        try {
+            val result = guarded(account) { writes.withLock {
+                source.validate()
+                val directory = directory(account, record, create = false)
+                check(archive == child(directory, "chapter.cbz") && manifest(directory, record) == value)
+                val zip = ZipFile(archive)
+                try {
+                    zip.requireManifest(value)
+                    ReadingArchiveSession(zip, archive, modified, value, images, verify = source::validate, released = {
                         session?.let { sessions.remove(it) }; archiveSlots.release()
                     }).also { session = it; sessions[it] = directory }
                 } catch (failure: Throwable) { zip.close(); throw failure }
@@ -321,6 +363,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     suspend fun remove(account: AccountScope, record: ReadingDownload) = guarded(account) { writes.withLock {
         val directory = directory(account, record, create = false)
         if (!directory.exists()) return@withLock
+        sources.entries.filter { it.value == directory }.forEach { it.key.closeAndJoin() }
         sessions.entries.filter { it.value == directory }.forEach { it.key.closeAndJoin() }
         val entries = requireNotNull(directory.listFiles())
         check(entries.size <= 4016)
@@ -332,7 +375,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     } }
 }
 
-internal class ReadingArchiveSession internal constructor(private val zip: ZipFile, private val file: File, private val modified: Long,
+internal class ReadingArchiveSession internal constructor(private val zip: ZipFile, private val file: File, val modified: Long,
     val manifest: ReadingChapterManifest, private val images: SourceImageRepository, private val verify: suspend () -> Unit,
     private val released: () -> Unit) : Closeable {
     private val lock = Any()
@@ -363,7 +406,7 @@ internal class ReadingArchiveSession internal constructor(private val zip: ZipFi
                 val page = manifest.pages.getOrNull(index) ?: throw IOException("Downloaded page is unavailable")
                 images.stage(validate = ::validate) { output ->
                     zip.getInputStream(zip.getEntry(page.name)).use { check(copyChecked(it, output, page.bytes) == page.content()) }
-                }.also { lease = it }
+                }.also { lease = it; check(page.width == null || page.width == it.width && page.height == it.height) }
             }
         } catch (cancelled: CancellationException) { lease?.close(); throw cancelled }
         catch (_: Exception) { lease?.close(); throw IOException("Downloaded page is unavailable") }
@@ -404,6 +447,20 @@ private fun ReadingDownload.completed(manifest: ReadingChapterManifest, encoded:
     artifactSha256 = extensionSha256(encoded), failure = null)
 private fun ReadingChapterPage.content() = Content(bytes, sha256, crc32)
 private fun ReadingChapterTextResource.content() = Content(bytes, sha256, crc32)
+private fun ZipFile.requireManifest(value: ReadingChapterManifest) {
+    val entries = entries(); var index = 0
+    while (entries.hasMoreElements()) {
+        val entry = entries.nextElement()
+        check(index < value.pages.size + if (value.text == null) 0 else 1)
+        val page = value.pages.getOrNull(index)
+        val content = page?.content() ?: requireNotNull(value.text).content()
+        val name = page?.name ?: requireNotNull(value.text).name
+        index++
+        check(!entry.isDirectory && entry.name == name && entry.method == ZipEntry.STORED &&
+            entry.size == content.bytes && entry.compressedSize == content.bytes && entry.crc == content.crc32)
+    }
+    check(index == value.pages.size + if (value.text == null) 0 else 1)
+}
 private suspend fun inspect(file: File, limit: Long, allowEmpty: Boolean = false): Content = file.inputStream().use { copyChecked(it, null, limit, allowEmpty) }
 private suspend fun copyChecked(input: InputStream, output: OutputStream?, limit: Long, allowEmpty: Boolean = false): Content {
     val digest = MessageDigest.getInstance("SHA-256"); val crc = CRC32()
