@@ -141,6 +141,7 @@ internal class SourceBrowseViewModel(private val owner: String,
 
     private fun stamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
     fun show() { visible.value = true }
+    fun retryVideo() { if (visible.value && !_state.value.busy) restoreOrRefresh() }
     fun stop(keepVideo: Boolean = false) {
         captureVideoPosition()
         flushProgress()
@@ -228,11 +229,13 @@ internal class SourceBrowseViewModel(private val owner: String,
         }
     }
     fun back() {
-        if (_state.value.video != null) {
-            captureVideoPosition()
+        val video = _state.value.video ?: videoProgress.state.value?.video?.takeIf { it.result.authority.installation.ownerKey == owner }
+        if (video != null) {
+            videoProgress.capture()
+            PlaybackService.pauseActivePlayback()
             launch("The playback position could not be saved. Check available storage and try again.") { epoch, snapshot ->
                 if (saveBeforeNavigation(epoch, snapshot)) {
-                    _state.value.video?.let { videoProgress.release(it) }
+                    videoProgress.release(video, savePosition = false)
                     _state.update { it.copy(video = null, message = null) }
                 }
             }
@@ -319,7 +322,8 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
 
     fun leaveUnsavedVideo(video: SourceVideoState) {
-        if (_state.value.busy || !_state.value.saveFailed || _state.value.video !== video) return
+        if (_state.value.busy || !_state.value.saveFailed || videoProgress.state.value?.video !== video ||
+            video.result.authority.installation.ownerKey != owner) return
         captureVideoPosition()
         launch("The player could not be closed. Try again.") { epoch, snapshot ->
             try { videoProgress.flush()?.await() }

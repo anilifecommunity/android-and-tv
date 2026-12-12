@@ -67,6 +67,9 @@ class RoutesTest {
         assertTrue(Routes.hostsPlayer(Routes.tabRoute(Routes.WATCH)))
         assertTrue(Routes.hostsPlayer(Routes.tabRoute(Routes.DOWNLOAD)))
         assertTrue(Routes.hostsPlayer(Routes.tabRoute(Routes.LOCAL_VIDEO)))
+        assertTrue(Routes.hostsPlayer(Routes.SOURCE_VIDEO))
+        assertFalse(Routes.SOURCE_VIDEO in Routes.tabRoutes)
+        assertEquals("source-video", Routes.SOURCE_VIDEO)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.anilili.ui.sources
 
 import androidx.compose.foundation.layout.*
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,13 +23,16 @@ import com.anilili.ui.components.PageSearch
 import com.anilili.ui.dialogs.*
 
 @Composable
-internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit) {
+internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit,
+    onVideoReady: (() -> Unit)? = null, playbackOnly: Boolean = false, inPictureInPicture: Boolean = false,
+    onPictureInPictureReadyChanged: (Boolean) -> Unit = {}) {
     val factory = remember(source.ownerKey) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey) as T
     } }
     val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}", factory = factory)
     val state by vm.state.collectAsState()
+    val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
     val resultsScroll = rememberLazyListState()
     val detailsScroll = key(state.detail?.item?.ref?.target) { rememberLazyListState() }
@@ -47,10 +51,29 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         onDispose { lifecycle?.removeObserver(observer); stop() }
     }
     state.video?.let { video ->
+        if (onVideoReady != null) { LaunchedEffect(video) { onVideoReady() }; return }
         SourceVideoScreen(video, state.busy, state.message, state.saveFailed,
             { url, position, duration, final -> vm.videoPosition(video, url, position, duration, final) },
             { vm.playVideo(video.unit, it) }, vm::back, { vm.leaveUnsavedVideo(video) },
-            { unit, auto -> vm.playVideo(unit, autoAdvanced = auto) }, state.units.orEmpty())
+            { unit, auto -> vm.playVideo(unit, autoAdvanced = auto) }, state.units.orEmpty(),
+            inPictureInPicture, onPictureInPictureReadyChanged)
+        return
+    }
+    if (playbackOnly) {
+        BackHandler { if (!state.busy) vm.back() }
+        Box(Modifier.fillMaxSize()) {
+            if (!inPictureInPicture) Column(Modifier.align(androidx.compose.ui.Alignment.Center).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.busy || state.message == null) CircularProgressIndicator()
+                state.message?.let { Text(it) }
+                if (!state.busy && state.message != null) {
+                    MidnightQuietAction("Retry", vm::retryVideo)
+                    MidnightQuietAction("Back to Sources", vm::back)
+                    val pending = retained?.video
+                    if (state.saveFailed && pending != null) MidnightQuietAction("Leave without saving this position", { vm.leaveUnsavedVideo(pending) })
+                }
+            }
+        }
         return
     }
     state.reader?.let { reader ->
