@@ -27,7 +27,7 @@ class ReadingPageTranslationServiceTest {
         var recognitions = 0; var translations = 0
         try {
             suspend fun request() = service.translate(key(), recognize = { recognitions++; gate.await(); ocr() },
-                translate = { texts -> translations++; assertEquals(listOf("日本語"), texts); listOf("Translated") }, verify = {})
+                translate = { texts -> translations++; assertEquals(listOf("日本語"), texts); listOf("English output") }, verify = {})
             val first = async(start = CoroutineStart.UNDISPATCHED) { request() }
             val second = async(start = CoroutineStart.UNDISPATCHED) { request() }
             assertEquals(1, recognitions); gate.complete(Unit)
@@ -35,8 +35,8 @@ class ReadingPageTranslationServiceTest {
             assertSame(result, second.await()); assertSame(result, request()); assertEquals(1, translations)
             assertEquals(1600, result.width); assertEquals(2400, result.height)
             assertEquals(ReadingTextBounds(.1, .2, .5, .3), result.regions.single().bounds)
-            assertEquals("日本語", result.regions.single().original); assertEquals("Translated", result.regions.single().translated)
-            assertFalse(result.toString().contains("日本語")); assertFalse(result.regions.single().toString().contains("Translated"))
+            assertEquals("日本語", result.regions.single().original); assertEquals("English output", result.regions.single().translated)
+            assertFalse(result.toString().contains("日本語")); assertFalse(result.regions.single().toString().contains("English output"))
         } finally { service.close(); workers.cancel() }
     }
 

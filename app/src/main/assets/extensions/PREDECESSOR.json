@@ -405,7 +405,7 @@
       "upstreamBlob": "fe74b9fe17fb7491a22f69a4c46da4a6e2b882bf",
       "originalSha256": "359d99534397f95663d391a91e7a144485a7ef2ca59ae90eabf4fe5ff54c8191",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingPageTranslationServiceTest.kt",
-      "adaptedSha256": "9dcc6da47f965cb7882e23e560519a45e95e8d1eaa20b6544c4d5b145d667acf"
+      "adaptedSha256": "ee0644b73ebb66fefaf334a1be53c8fc1a5bb36cba6f414db0f4a713fb0f0d0c"
     }
   ],
   "incognitoPorts": [
