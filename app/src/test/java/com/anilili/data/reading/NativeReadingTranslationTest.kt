@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 class NativeReadingTranslationTest {
     @Test @Config(sdk = [35], qualifiers = "television")
     fun tvCannotStartOfflineTranslationOrModelSetupEvenWithTheMobileApk() = runBlocking<Unit> {
-        val context = RuntimeEnvironment.getApplication<Application>()
+        val context = RuntimeEnvironment.getApplication()
         val translation = NativeReadingTranslation(context)
         var verified = false
         val actions: List<suspend () -> Unit> = listOf(
