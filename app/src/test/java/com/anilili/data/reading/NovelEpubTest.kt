@@ -1,6 +1,7 @@
 package com.anilili.data.reading
 
 import android.app.Application
+import com.anilili.data.model.NovelInlineStyle
 import java.io.File
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -29,7 +30,7 @@ class NovelEpubTest {
         val chapters = listOf(EpubChapter("Second & <part>", "2.5"), EpubChapter("Chapter 3 [IMG]", "3"))
         val text = "  中文 📚\n\n<script>literal & text</script>\u0000\u0001 tail  "
         val loaded = mutableListOf<Int>()
-        NovelEpub.write(output, "Book & <title>", chapters, true, {}, { loaded.add(it); text })
+        NovelEpub.write(output, "Book & <title>", chapters, true, {}, { loaded.add(it); EpubText(text) })
         assertEquals(listOf(0, 1), loaded)
         ZipInputStream(output.inputStream()).use { zip ->
             val first = zip.nextEntry
@@ -69,11 +70,27 @@ class NovelEpubTest {
         assertEquals("Next", epubChapterTitle(EpubChapter("Next", "1e999999"), true))
     }
 
+    @Test fun typedFormattingExportsOnlySafeInlineTagsAndKeepsLiteralText() = runBlocking<Unit> {
+        val output = File(temporary.root, "styled.epub")
+        val text = "Plain bold italic <not markup>"
+        val start = text.indexOf("bold"); val end = text.indexOf(" <")
+        NovelEpub.write(output, "Book", listOf(EpubChapter("One")), false, {}, {
+            EpubText(text, listOf(NovelInlineStyle(start, end, bold = true, italic = true)))
+        })
+        ZipFile(output).use { zip ->
+            val chapter = xml(zip, "OEBPS/ch001.xhtml")
+            assertEquals(text, chapter.getElementsByTagNameNS("*", "pre").item(0).textContent)
+            assertEquals("bold italic", chapter.getElementsByTagNameNS("*", "strong").item(0).textContent)
+            assertEquals("bold italic", chapter.getElementsByTagNameNS("*", "em").item(0).textContent)
+            assertEquals(0, chapter.getElementsByTagNameNS("*", "not").length)
+        }
+    }
+
     @Test fun failureCancellationAndExistingExportsKeepGoodFilesAndRemoveOnlyOwnPartials() = runBlocking<Unit> {
         val output = File(temporary.root, "book.epub")
         val good = File(temporary.root, "other.epub").apply { writeText("keep") }
         suspend fun rejected(load: suspend (Int) -> String) {
-            try { NovelEpub.write(output, "Book", listOf(EpubChapter("One")), false, {}, load); fail("Invalid export accepted") }
+            try { NovelEpub.write(output, "Book", listOf(EpubChapter("One")), false, {}, { EpubText(load(it)) }); fail("Invalid export accepted") }
             catch (_: IllegalArgumentException) { }
             catch (_: CancellationException) { }
             assertFalse(output.exists()); assertEquals("keep", good.readText())
@@ -81,7 +98,7 @@ class NovelEpubTest {
         }
         rejected { "" }; rejected { "a".repeat(MAX_CHAPTER_TEXT_BYTES + 1) }; rejected { throw CancellationException("fixture") }
         output.writeText("existing")
-        try { NovelEpub.write(output, "Book", listOf(EpubChapter("One")), false, {}, { "new" }); fail("Good export replaced") }
+        try { NovelEpub.write(output, "Book", listOf(EpubChapter("One")), false, {}, { EpubText("new") }); fail("Good export replaced") }
         catch (_: IllegalStateException) { }
         assertEquals("existing", output.readText())
     }

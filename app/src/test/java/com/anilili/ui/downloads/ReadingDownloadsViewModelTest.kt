@@ -49,9 +49,10 @@ class ReadingDownloadsViewModelTest {
             if (condition()) return
             Thread.sleep(5)
         }
-        assertTrue("Reader did not reach the expected state", condition())
+        assertTrue("Reader did not reach the expected state: busy=${vm.state.value.busy}, loading=${vm.state.value.loading}, novel=${vm.state.value.novel != null}, message=${vm.state.value.message}", condition())
     }
-    private fun saved(index: Int, group: String = "Group", number: String = "$index", kind: MediaKind = MediaKind.MANGA, body: String = "Novel text"): ReadingDownload = runBlocking {
+    private fun saved(index: Int, group: String = "Group", number: String = "$index", kind: MediaKind = MediaKind.MANGA, body: String = "Novel text",
+        styles: List<NovelInlineStyle> = emptyList()): ReadingDownload = runBlocking {
         val source = MediaSourceRef("quickjs", "repository", "source", "title", IdentityProvenance("fixture"))
         val ref = MediaRef(kind, source.mediaKey(kind), emptyList(), sourceRef = source)
         val unit = SourceMediaUnit("profile", "a".repeat(64), ref, "unit-$index-$group", "https://source.example/$index", "Chapter $number", number,
@@ -59,7 +60,7 @@ class ReadingDownloadsViewModelTest {
         val record = ReadingDownload(readingDownloadId("b".repeat(64), unit), ref, unit.unitId, "b".repeat(64), "Series", unit.title,
             ReadingDownloadStatus.DOWNLOADING, index.toString(16).padStart(32, '0'), index.toLong(), sourceOrdinal = number,
             groupId = readingDownloadGroupId("b".repeat(64), unit))
-        val done = if (kind == MediaKind.NOVEL) files.publish(account, record, emptyList(), files.saveText(account, record, body)) else {
+        val done = if (kind == MediaKind.NOVEL) files.publish(account, record, emptyList(), files.saveText(account, record, body, styles)) else {
             val page = images.stage(validate = {}) { it.write(png) }.use { files.savePage(account, record, 0, "image-sha256-" + index.toString(16).padStart(64, '0'), it) }
             files.publish(account, record, listOf(page))
         }
@@ -118,6 +119,13 @@ class ReadingDownloadsViewModelTest {
         assertNotNull(runBlocking { downloads.get(account, record.id) })
     }
 
+    @Test fun removingDisplayedMetadataStillRetiresTheReader() {
+        val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        runBlocking { downloads.remove(account, record.id) }
+        waitFor { vm.state.value.reader == null && vm.state.value.rows.isEmpty() }
+    }
+
     @Test fun missingSavedBytesFailExplicitlyAndNeverFallBackToNetwork() {
         val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
         assertTrue(root().walkTopDown().single { it.name == "manifest.json" }.delete())
@@ -142,18 +150,22 @@ class ReadingDownloadsViewModelTest {
 
     @Test fun offlineNovelKeepsItsTextRevisionOffsetAndGroupWithoutSourceAccess() {
         val body = "First paragraph 📚.\n\n" + "A".repeat(9000)
-        val record = saved(1, number = "1.5", kind = MediaKind.NOVEL, body = body)
+        val styles = listOf(NovelInlineStyle(0, 15, bold = true))
+        val record = saved(1, number = "1.5", kind = MediaKind.NOVEL, body = body, styles = styles)
         saved(2, number = "2.1", kind = MediaKind.NOVEL)
         waitFor { vm.state.value.rows.size == 2 }
         vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
         val reader = vm.state.value.novel!!
         assertEquals(novelDocument(body).revision, reader.document!!.revision)
+        assertEquals(styles, reader.document.styles)
         assertEquals(body.length, reader.document.length)
         assertEquals("", reader.unit.locator); assertEquals("2.1", reader.next!!.ordinal)
-        vm.novelPosition(reader.unit, 4096, 512); vm.back()
-        waitFor { vm.state.value.novel == null && !vm.state.value.busy }
-        vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
-        assertEquals(4096, vm.state.value.novel!!.offset)
+        repeat(20) { index ->
+            vm.novelPosition(vm.state.value.novel!!.unit, 4096 + index, 512); vm.back()
+            waitFor { vm.state.value.novel == null && !vm.state.value.busy }
+            vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
+            assertEquals(4096 + index, vm.state.value.novel!!.offset)
+        }
         profile.value = "another-profile"
         waitFor { vm.state.value.novel == null && vm.state.value.account?.profileId == "another-profile" }
     }

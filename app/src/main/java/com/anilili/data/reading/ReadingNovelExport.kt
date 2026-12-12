@@ -34,7 +34,7 @@ internal class ReadingNovelExport(private val context: Context, private val file
                 load = { index ->
                     val chapter = chapters[index]; verify(account, chapter)
                     val session = files.open(account, chapter)
-                    try { session.text().also { verify(account, chapter); progress(index + 1, chapters.size) } }
+                    try { EpubText(session.text(), requireNotNull(session.manifest.text).styles).also { verify(account, chapter); progress(index + 1, chapters.size) } }
                     finally { withContext(NonCancellable) { session.closeAndJoin() } }
                 })
             chapters.forEach { verify(account, it) }

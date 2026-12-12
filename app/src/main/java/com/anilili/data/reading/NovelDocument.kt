@@ -1,6 +1,8 @@
 package com.anilili.data.reading
 
 import com.anilili.data.extensions.extensionSha256
+import com.anilili.data.model.NovelInlineStyle
+import com.anilili.data.model.validateNovelStyles
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 
@@ -8,8 +10,9 @@ internal class NovelTextBlock(val start: Int, val text: String, val paragraphEnd
     override fun toString() = "NovelTextBlock"
 }
 
-/** Lazy native text layout; chapter markup has already crossed the source's plain-text boundary. */
-internal class NovelDocument(val blocks: List<NovelTextBlock>, val length: Int, val revision: String, val hasContent: Boolean) {
+/** Lazy native text layout; markup has already crossed the source's typed text/style boundary. */
+internal class NovelDocument(val blocks: List<NovelTextBlock>, val length: Int, val revision: String, val hasContent: Boolean,
+    val styles: List<NovelInlineStyle> = emptyList()) {
     override fun toString() = "NovelDocument"
 
     fun blockAt(offset: Int): Int? {
@@ -72,11 +75,12 @@ internal suspend fun NovelDocument.withBlockUnits(maximum: Int): NovelDocument =
             addAll(novelTextBlocks(block.text, maximum, block.start))
         }
     }
-    NovelDocument(shorter, length, revision, hasContent)
+    NovelDocument(shorter, length, revision, hasContent, styles)
 }
 
-internal fun novelDocument(text: String): NovelDocument {
+internal fun novelDocument(text: String, styles: List<NovelInlineStyle> = emptyList()): NovelDocument {
     require(text.length <= 4 * 1024 * 1024 && Charsets.UTF_8.newEncoder().canEncode(text))
+    validateNovelStyles(text, styles)
     val blocks = novelTextBlocks(text, 2048)
-    return NovelDocument(blocks, text.length, "text-sha256-" + extensionSha256(text.toByteArray(Charsets.UTF_8)), text.any { !it.isWhitespace() })
+    return NovelDocument(blocks, text.length, "text-sha256-" + extensionSha256(text.toByteArray(Charsets.UTF_8)), text.any { !it.isWhitespace() }, styles)
 }

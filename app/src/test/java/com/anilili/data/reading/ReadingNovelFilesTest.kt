@@ -72,6 +72,23 @@ class ReadingNovelFilesTest {
         files.cleanupStaging(account, done)
     }
 
+    @Test fun verifiedStylesRoundTripWithoutChangingTheTextRevisionOrOldPlaintextContract() = runBlocking<Unit> {
+        val body = "First 📚 bold and italic."
+        val styles = listOf(NovelInlineStyle(body.indexOf("bold"), body.indexOf("bold") + 4, bold = true),
+            NovelInlineStyle(body.indexOf("italic"), body.indexOf("italic") + 6, italic = true))
+        val resource = files.saveText(account, record, body, styles)
+        val done = files.publish(account, record, emptyList(), resource)
+        files.cleanupStaging(account, done)
+        files.open(account, done).use { session ->
+            assertEquals(styles, session.manifest.text!!.styles)
+            assertEquals(body, session.text())
+            assertEquals(novelDocument(body).revision, novelDocument(session.text(), session.manifest.text!!.styles).revision)
+        }
+        try { files.saveText(account, record.copy(id = "d".repeat(64), folderId = "d".repeat(32)), body,
+            listOf(NovelInlineStyle(0, body.length + 1, bold = true))); fail("Styles escaped text") }
+        catch (_: IOException) { }
+    }
+
     @Test fun blankOversizedInvalidUnicodeAndEscapingResourceNamesAreRejected() = runBlocking<Unit> {
         for (body in listOf("", " \n\t", "\uD800", "x".repeat(MAX_CHAPTER_TEXT_BYTES + 1))) unavailable { files.saveText(account, record, body) }
         val text = files.saveText(account, record, "Valid")

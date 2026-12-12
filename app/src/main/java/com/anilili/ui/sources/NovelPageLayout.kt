@@ -16,7 +16,7 @@ internal suspend fun layoutNovelPages(document: NovelDocument, measurer: TextMea
         var used = 0L
         for (block in document.sliceBlocks(start, end)) {
             currentCoroutineContext().ensureActive()
-            val styled = novelWordSpacing(block.text, letter, word)
+            val styled = novelWordSpacing(block.text, letter, word, document.styles, block.start)
             used += measurer.measure(styled, style, constraints = Constraints(maxWidth = width), skipCache = true).size.height
             if (block.paragraphEnd) used += paragraphPixels
             if (used > height) return@paginateNovelText false

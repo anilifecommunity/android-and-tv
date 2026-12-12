@@ -4,6 +4,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import com.anilili.data.model.NovelInlineStyle
+import com.anilili.data.model.validateNovelStyles
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -12,8 +14,10 @@ internal class SourcePageImage(val url: String, val headers: Headers, val author
     override fun toString(): String = "SourcePageImage"
 }
 
-/** Plain text only. A source's folder/path field never grants native filesystem access. */
-internal class SourceChapterText(val text: String, val title: String?, val nextChapterLocator: String?, val authority: SourceResourceAuthority? = null) {
+/** Typed text/styles only. A source's folder/path field never grants native filesystem access. */
+internal class SourceChapterText(val text: String, val title: String?, val nextChapterLocator: String?, val authority: SourceResourceAuthority? = null,
+    val styles: List<NovelInlineStyle> = emptyList()) {
+    init { validateNovelStyles(text, styles) }
     override fun toString(): String = "SourceChapterText"
 }
 
@@ -51,12 +55,12 @@ internal suspend fun decodeSourceChapterText(value: JsonElement): SourceChapterT
                 && raw.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024) { "Source chapter byte limit" }
         }
     }
-    val plain = text("text") ?: text("html")?.let {
-        SourceHtmlText.extract(it.toByteArray(Charsets.UTF_8), paragraphs = true).toString(Charsets.UTF_8)
+    val content = text("text")?.let { SourceStyledText(it, emptyList()) } ?: text("html")?.let {
+        SourceHtmlText.styled(it.toByteArray(Charsets.UTF_8))
     } ?: error("Source chapter text is missing")
     val title = text("title")?.also { require(it.codePointCount(0, it.length) <= 512) }
     val next = text("nextUrl")?.takeIf { it.isNotEmpty() }?.let { documentLocator(JsonPrimitive(it), allowFragment = true) }
-    SourceChapterText(plain, title, next)
+    SourceChapterText(content.text, title, next, styles = content.styles)
 }
 
 private fun documentLocator(value: JsonElement, allowFragment: Boolean): String {

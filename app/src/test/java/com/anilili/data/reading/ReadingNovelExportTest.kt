@@ -15,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowStatFs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
@@ -27,17 +28,20 @@ class ReadingNovelExportTest {
     private lateinit var previous: DownloadLocation
     private var current = account
     private val root get() = File(context.filesDir, "reading-chapters")
-    private suspend fun saved(index: Int): ReadingDownload {
+    private suspend fun saved(index: Int, styled: Boolean = false): ReadingDownload {
         val source = MediaSourceRef("quickjs", "repository", "source", "novel", IdentityProvenance("fixture"))
         val ref = MediaRef(MediaKind.NOVEL, source.mediaKey(MediaKind.NOVEL), emptyList(), sourceRef = source)
         val record = ReadingDownload(index.toString(16).padStart(64, '0'), ref, "chapter-$index", "f".repeat(64), "Book 📚", "Part $index",
             ReadingDownloadStatus.DOWNLOADING, index.toString(16).padStart(32, '0'), index.toLong(), sourceOrdinal = "$index", groupId = "e".repeat(64))
-        return files.publish(account, record, emptyList(), files.saveText(account, record, "Owned text $index"))
+        val body = "Owned text $index"
+        val styles = if (styled) listOf(NovelInlineStyle(6, body.length, bold = true)) else emptyList()
+        return files.publish(account, record, emptyList(), files.saveText(account, record, body, styles))
     }
     @Before fun start() {
         root.deleteRecursively()
         files = ReadingChapterFiles(context, SourceImageRepository(context, true, {}, broker = { error("Export must not use HTTP") })) { check(it == current) }
         previous = DownloadLocations.current(context); destination = temporary.newFolder("destination")
+        ShadowStatFs.registerStats(destination.absolutePath, 1_000_000, 1_000_000, 1_000_000)
         DownloadLocations.setLocation(context, DownloadLocation.AppDirectory(destination.path))
     }
     @After fun stop() { DownloadLocations.setLocation(context, previous); root.deleteRecursively() }
@@ -76,5 +80,25 @@ class ReadingNovelExportTest {
         files.open(account, chapter).use { assertEquals("Owned text 1", it.text()) }
         val scratch = DownloadLocations.scratchDirectory(context, DownloadLocations.current(context))
         assertFalse(scratch.listFiles().orEmpty().any { it.name.startsWith("reading-") })
+    }
+
+    @Test fun aFullDestinationRejectsPublicationAndKeepsTheOwnedDownload() = runBlocking<Unit> {
+        val chapter = saved(1)
+        ShadowStatFs.registerStats(destination.absolutePath, 0, 0, 0)
+        try { ReadingNovelExport(context, files) { owner, _ -> check(owner == current) }.save(account, listOf(chapter), false) { _, _ -> }; fail("Full destination accepted") }
+        catch (_: IllegalStateException) { }
+        assertFalse(destination.walkTopDown().any { it.isFile })
+        files.open(account, chapter).use { assertEquals("Owned text 1", it.text()) }
+    }
+
+    @Test fun ownedFormattingReachesExportWithoutFetchingOrReinterpretingTheChapter() = runBlocking<Unit> {
+        val chapter = saved(1, styled = true)
+        val saved = ReadingNovelExport(context, files) { owner, _ -> check(owner == current) }.save(account, listOf(chapter), false) { _, _ -> }
+        ZipFile(File(saved.uri.path!!)).use { zip ->
+            val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
+                .parse(zip.getInputStream(zip.getEntry("OEBPS/ch001.xhtml")))
+            assertEquals("Owned text 1", document.getElementsByTagNameNS("*", "pre").item(0).textContent)
+            assertEquals("text 1", document.getElementsByTagNameNS("*", "strong").item(0).textContent)
+        }
     }
 }

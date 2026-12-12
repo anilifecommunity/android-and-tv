@@ -152,7 +152,7 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
                     DisposableEffect(pagination, page) { onDispose { painted.remove(page) } }
                     Column(Modifier.fillMaxWidth()) {
                         for (block in blocks) {
-                            val text = remember(block, letter, word) { novelWordSpacing(block.text, letter, word) }
+                            val text = remember(document, block, letter, word) { novelWordSpacing(block.text, letter, word, document.styles, block.start) }
                             Text(text, Modifier.padding(bottom = if (block.paragraphEnd) paragraph else 0.dp), style = style,
                                 onTextLayout = { painted[page] = true })
                         }
