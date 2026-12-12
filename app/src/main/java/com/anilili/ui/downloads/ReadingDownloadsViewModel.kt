@@ -90,7 +90,11 @@ internal class ReadingDownloadsViewModel(
                     val rows = downloads.page(account, start, 100, hideAdult = hide)
                     availability.keys.retainAll(rows.toSet())
                     for (row in rows) if (row.status == ReadingDownloadStatus.DONE && row !in availability) availability[row] = files.available(account, row)
-                    if (currentRecord != null && downloads.get(account, currentRecord!!.id) != currentRecord) { epoch++; retireReader() }
+                    val displayed = currentRecord
+                    if (displayed != null) {
+                        val persisted = downloads.get(account, displayed.id)
+                        if (currentRecord === displayed && persisted != displayed) { epoch++; retireReader() }
+                    }
                     _state.update { it.copy(rows = rows, total = total, offset = start, loading = false, account = account,
                         unavailable = availability.filterValues { present -> !present }.keys.map { row -> row.id }.toSet()) }
                 } catch (cancelled: CancellationException) { throw cancelled }
