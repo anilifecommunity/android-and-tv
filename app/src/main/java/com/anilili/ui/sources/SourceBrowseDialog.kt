@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.anilili.data.extensions.InstalledExtensionSource
+import com.anilili.data.extensions.SourceMediaItem
 import com.anilili.data.extensions.SourceForegroundStatus
 import com.anilili.data.model.MediaKind
 import com.anilili.ui.adaptive.focusHighlight
@@ -25,12 +26,13 @@ import com.anilili.ui.dialogs.*
 @Composable
 internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit,
     onVideoReady: (() -> Unit)? = null, playbackOnly: Boolean = false, inPictureInPicture: Boolean = false,
-    onPictureInPictureReadyChanged: (Boolean) -> Unit = {}) {
-    val factory = remember(source.ownerKey) { object : ViewModelProvider.Factory {
+    onPictureInPictureReadyChanged: (Boolean) -> Unit = {}, initialItem: SourceMediaItem? = null,
+    initialAccount: com.anilili.data.storage.AccountScope? = null) {
+    val factory = remember(source.ownerKey, initialItem, initialAccount) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey, initialItem = initialItem, initialAccount = initialAccount) as T
     } }
-    val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}", factory = factory)
+    val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}:${initialItem?.ref?.mediaKey.orEmpty()}", factory = factory)
     val state by vm.state.collectAsState()
     val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
@@ -109,6 +111,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                 if (state.more) item { MidnightQuietAction("Load more", vm::more, enabled = !state.busy) }
             } else {
                 state.detail?.let { detail ->
+                    item { SourceLibraryControl(source, detail.item, enabled = !state.busy, expectedAccount = initialAccount) }
                     detail.item.cover?.let { cover -> item { SourceArtwork(cover, Modifier.size(128.dp, 192.dp).clip(MaterialTheme.shapes.small)) } }
                     detail.description?.let { item { Text(it, Modifier.focusHighlight().focusable()) } }
                     val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
@@ -126,7 +129,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                             val subtitle = listOfNotNull(unit.season?.let { "Season $it" }, unit.ordinal, unit.scanlatorLabel, unit.unavailable).joinToString(" · ")
                             if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium)
                             if (unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL)) {
-                                SourceReadingMark(unit, enabled = !state.busy)
+                                SourceReadingMark(unit, enabled = !state.busy, expectedAccount = initialAccount)
                             }
                             if (unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null) {
                                 MidnightQuietAction("Play / resume", { vm.playVideo(unit) }, enabled = !state.busy)

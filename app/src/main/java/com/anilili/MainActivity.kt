@@ -1966,6 +1966,7 @@ private fun AppNavHost(
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route MORE content entered") }
                 TvTopNavigationInset {
                     ProfileScreen(
+                        onSourceVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
                         onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
                         onResume = { e ->
                             nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel))

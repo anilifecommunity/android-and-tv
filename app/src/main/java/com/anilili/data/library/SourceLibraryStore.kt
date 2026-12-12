@@ -5,7 +5,6 @@ import com.anilili.data.auth.SecureTokenStore
 import com.anilili.data.extensions.*
 import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaRef
-import com.anilili.data.privacy.IncognitoMode
 import com.anilili.data.storage.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,8 +30,7 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             row.value["savedAt"]?.jsonPrimitive?.longOrNull != null)
     }
 
-    suspend fun save(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem, status: String,
-        privateSession: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun save(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem, status: String) = withContext(Dispatchers.IO) {
         require(status in SOURCE_LIBRARY_STATUSES && item.profileId == account.profileId)
         val ref = item.ref
         val bound = requireNotNull(ref.sourceRef)
@@ -46,13 +44,11 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             put("configuration", configuration); put("locator", item.locator)
         }.toString()
         require(payload.toByteArray(Charsets.UTF_8).size <= 65_536)
-        if (privateSession || IncognitoMode.on) return@withContext
         val binding = LocalEntity(LocalCollection.SOURCE_BINDING, buildJsonObject {
             put("ref", storageJson.encodeToJsonElement(ref)); put("payload", cipher(account, ref).encrypt(payload))
         })
         database.transaction(account.profileId) {
             requireAccountScope(account)
-            if (privateSession || IncognitoMode.on) return@transaction
             val previous = entity(LocalCollection.LIBRARY, key(ref))?.value.orEmpty() - "poster"
             val now = System.currentTimeMillis()
             val metadata = LocalEntity(LocalCollection.LIBRARY, JsonObject(previous + buildJsonObject {
@@ -61,8 +57,8 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
                 put("savedAt", previous["savedAt"]?.jsonPrimitive?.longOrNull ?: now); put("updatedAt", now)
             }))
             put(binding); put(metadata)
+            Unit
         }
-        Unit
     }
 
     suspend fun get(account: AccountScope, ref: MediaRef): SourceLibraryEntry? = database.transaction(account.profileId) {
@@ -71,12 +67,23 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
     }
 
     suspend fun page(account: AccountScope, kind: MediaKind? = null, offset: Int = 0, limit: Int = 100,
-        hideAdult: Boolean = true): SourceLibraryPage = database.transaction(account.profileId) {
+        hideAdult: Boolean = true, query: String = "", status: String? = null): SourceLibraryPage = database.transaction(account.profileId) {
         requireAccountScope(account)
         require(limit in 1..1000 && offset in 0..Int.MAX_VALUE - limit)
-        val rows = entities(LocalCollection.LIBRARY, kind, limit, offset)
-        SourceLibraryPage(rows.mapNotNull(::entry).filter { it.saved && (!hideAdult || it.isAdult == false) },
-            (offset + rows.size).takeIf { rows.size == limit })
+        require(query.length <= 256 && (status == null || status in SOURCE_LIBRARY_STATUSES))
+        val result = mutableListOf<SourceLibraryEntry>()
+        var cursor = offset
+        var more = true
+        while (result.size < limit && cursor - offset < 1000 && more) {
+            val count = minOf(100, limit - result.size, Int.MAX_VALUE - cursor)
+            if (count == 0) { more = false; break }
+            val rows = entities(LocalCollection.LIBRARY, kind, count, cursor)
+            cursor += rows.size
+            more = rows.size == count
+            result += rows.mapNotNull(::entry).filter { it.saved && (!hideAdult || it.isAdult == false) &&
+                it.title.contains(query.trim(), ignoreCase = true) && (status == null || it.status == status) }
+        }
+        SourceLibraryPage(result, cursor.takeIf { more && it <= Int.MAX_VALUE - limit })
     }
 
     suspend fun open(account: AccountScope, ref: MediaRef): SavedSourceItem? = withContext(Dispatchers.IO) {
@@ -100,10 +107,9 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             null, null, emptyList(), null, metadata.isAdult, null, null, null, null, null, emptyList()))
     }
 
-    suspend fun remove(account: AccountScope, ref: MediaRef, privateSession: Boolean = false) = database.transaction(account.profileId) {
+    suspend fun remove(account: AccountScope, ref: MediaRef) = database.transaction(account.profileId) {
         require(ref.sourceRef?.engine == "quickjs")
         requireAccountScope(account)
-        if (privateSession || IncognitoMode.on) return@transaction
         val previous = entity(LocalCollection.LIBRARY, key(ref)) ?: return@transaction
         // Bookmark removal must keep progress, custom-list metadata and the original source for history.
         put(LocalEntity(LocalCollection.LIBRARY, JsonObject(previous.value - setOf("savedAt", "status") +
