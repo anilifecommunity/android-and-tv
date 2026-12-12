@@ -45,7 +45,7 @@ class ReadingDownloadsViewModelTest {
             if (condition()) return
             Thread.sleep(5)
         }
-        assertTrue("Reader did not reach the expected state", condition())
+        assertTrue("Reader did not reach the expected state: busy=${vm.state.value.busy}, loading=${vm.state.value.loading}, novel=${vm.state.value.novel != null}, message=${vm.state.value.message}", condition())
     }
     private fun saved(index: Int, group: String = "Group", number: String = "$index", kind: MediaKind = MediaKind.MANGA, body: String = "Novel text"): ReadingDownload = runBlocking {
         val source = MediaSourceRef("quickjs", "repository", "source", "title", IdentityProvenance("fixture"))
@@ -110,6 +110,13 @@ class ReadingDownloadsViewModelTest {
         assertNotNull(runBlocking { downloads.get(account, record.id) })
     }
 
+    @Test fun removingDisplayedMetadataStillRetiresTheReader() {
+        val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        runBlocking { downloads.remove(account, record.id) }
+        waitFor { vm.state.value.reader == null && vm.state.value.rows.isEmpty() }
+    }
+
     @Test fun missingSavedBytesFailExplicitlyAndNeverFallBackToNetwork() {
         val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
         assertTrue(root().walkTopDown().single { it.name == "manifest.json" }.delete())
@@ -142,10 +149,12 @@ class ReadingDownloadsViewModelTest {
         assertEquals(novelDocument(body).revision, reader.document!!.revision)
         assertEquals(body.length, reader.document.length)
         assertEquals("", reader.unit.locator); assertEquals("2.1", reader.next!!.ordinal)
-        vm.novelPosition(reader.unit, 4096, 512); vm.back()
-        waitFor { vm.state.value.novel == null && !vm.state.value.busy }
-        vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
-        assertEquals(4096, vm.state.value.novel!!.offset)
+        repeat(20) { index ->
+            vm.novelPosition(vm.state.value.novel!!.unit, 4096 + index, 512); vm.back()
+            waitFor { vm.state.value.novel == null && !vm.state.value.busy }
+            vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
+            assertEquals(4096 + index, vm.state.value.novel!!.offset)
+        }
         profile.value = "another-profile"
         waitFor { vm.state.value.novel == null && vm.state.value.account?.profileId == "another-profile" }
     }
