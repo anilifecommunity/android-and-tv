@@ -228,7 +228,7 @@ class SourceSessionControllerTest {
 
     @Test fun typedVideoStreamsRetainTheVerifiedInvocationWithoutAnotherRuntimeAndRetireWithConfiguration() = runBlocking<Unit> {
         val video = install(FixtureExtensionPublisher("https://video-fixture.example/extensions/", scalar = 5,
-            contentKinds = listOf("MOVIE", "TV", "ANIME"), capabilities = listOf("streams")))
+            contentKinds = listOf("MOVIE", "TV", "ANIME"), capabilities = listOf("search", "detail", "episodes", "streams")))
         val runtime = runtime(); val catalogue = SourceCatalogRepository(runtime)
         val receipt = runtime.callWithReceipt(video.ownerKey, "video", SourceMethod.INFO)
         val origin = SourceCatalogOrigin(video.baseUrl, receipt.source, profile, receipt.configurationSha256, receipt.resources)
