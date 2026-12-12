@@ -114,8 +114,8 @@ internal class ReadingDownloadsViewModel(
 
     private fun retireReader() {
         operation?.cancel(); operation = null
-        _state.value.reader?.archive?.close()
-        _state.value.novel?.images?.archive?.close()
+        _state.value.reader?.close()
+        _state.value.novel?.images?.close()
         chapterRecords = emptyList(); currentRecord = null
         _state.update { it.copy(reader = null, novel = null, busy = false, saveFailed = false, exportChapters = emptyList(), exportProgress = null, exported = null) }
     }
@@ -177,18 +177,21 @@ internal class ReadingDownloadsViewModel(
         val mark = stamp()
         _state.update { it.copy(busy = true, message = null) }
         operation = viewModelScope.launch {
-            var opened: ReadingArchiveSession? = null
+            var opened: ReadingChapterSource? = null
             try {
                 try { flush() }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { _state.update { it.copy(saveFailed = true, message = "Save the current position before opening another chapter, or choose Leave without saving.") }; return@launch }
                 requireOwner(account, mark)
-                _state.value.reader?.archive?.closeAndJoin()
-                _state.value.novel?.images?.archive?.closeAndJoin()
+                _state.value.reader?.closeAndJoin()
+                _state.value.novel?.images?.closeAndJoin()
                 _state.update { it.copy(reader = null, novel = null) }
                 val current = requireNotNull(downloads.get(account, record.id))
                 check(current.status == ReadingDownloadStatus.DONE && !(hideAdult.value && current.isAdult == true))
-                opened = files.open(account, current)
+                opened = files.source(account, current) {
+                    requireOwner(account, mark)
+                    check(downloads.get(account, current.id)?.withoutCleanupReceipt() == current.withoutCleanupReceipt() && !(hideAdult.value && current.isAdult == true))
+                }
                 val session = requireNotNull(opened)
                 val siblings = downloads.siblings(account, current, hideAdult.value)
                 val units = withContext(Dispatchers.Default) { ascendingReadingChapters(siblings.map { it.offlineUnit(account.profileId) }) }
@@ -206,7 +209,7 @@ internal class ReadingDownloadsViewModel(
                     val imageAnchor = progress.novelImageResume(account.profileId, current.ref, current.unitId, document.revision, ids)
                         ?: document.imageAnchorAt(permille)
                     val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
-                    val images = if (ids.isEmpty()) null else SourceImageReaderState(selected, false, pageIds = ids, account = account, archive = session)
+                    val images = if (ids.isEmpty()) null else SourceImageReaderState(selected, false, pageIds = ids, account = account, chapterSource = session)
                     requireOwner(account, mark); session.validate()
                     if (images == null) session.closeAndJoin()
                     chapterRecords = siblings; currentRecord = current
@@ -219,7 +222,7 @@ internal class ReadingDownloadsViewModel(
                     chapterRecords = siblings; currentRecord = current
                     _state.update { it.copy(reader = SourceImageReaderState(selected, false, pageIds = ids, page = page, fraction = fraction,
                         previous = units.getOrNull(index - 1), next = units.getOrNull(index + 1),
-                        chapterLabel = label, account = account, chapters = units, archive = session), saveFailed = false) }
+                        chapterLabel = label, account = account, chapters = units, chapterSource = session), saveFailed = false) }
                 }
                 opened = null
             } catch (cancelled: CancellationException) { throw cancelled }

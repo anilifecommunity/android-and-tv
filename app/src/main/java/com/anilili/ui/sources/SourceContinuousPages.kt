@@ -37,6 +37,12 @@ import kotlinx.coroutines.flow.collect
 
 internal suspend fun SourceImageReaderState.stripShape(page: Int, crop: Boolean): SourceStripShape = withContext(Dispatchers.IO) {
     verifyPage(page)
+    val descriptor = (chapterSource?.manifest ?: archive?.manifest)?.pages?.getOrNull(page)
+    if (!crop && descriptor?.width != null) {
+        val shape = SourceStripShape(descriptor.width, requireNotNull(descriptor.height))
+        verifyPage(page)
+        return@withContext shape
+    }
     val shape = loadPage(page).use { image ->
         if (!crop) SourceStripShape(image.width, image.height) else {
             val tiled = SourceTiledPage.open(image, 1024 * 1024)

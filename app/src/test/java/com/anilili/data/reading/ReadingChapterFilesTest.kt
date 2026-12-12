@@ -9,6 +9,7 @@ import java.io.IOException
 import java.util.Base64
 import java.util.zip.ZipFile
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -54,6 +55,91 @@ class ReadingChapterFilesTest {
         files = ReadingChapterFiles(context, images) { check(it == account) }
     }
     @After fun stop() { root.deleteRecursively(); staging.deleteRecursively() }
+
+    @Test fun severalOwnedSourcesLeaveBothArchiveSlotsFreeAndReadThroughBoundedTransientSessions() = runBlocking<Unit> {
+        val records = (1..3).map { index ->
+            val target = record.copy(id = index.toString(16).padStart(64, '0'), folderId = index.toString(16).padStart(32, '0'), unitId = "chapter-$index")
+            files.publish(account, target, listOf(save(0, target = target)))
+        }
+        val sources = mutableListOf<ReadingChapterSource>()
+        try {
+            withTimeout(5000) { for (done in records) sources += files.source(account, done) }
+            withTimeout(5000) {
+                files.open(account, records[0]).use { files.open(account, records[1]).use { } }
+                sources[0].page(0).use { sources[1].page(0).use {
+                    files.open(account, records[0]).use { files.open(account, records[1]).use { } }
+                } }
+                sources.map { source -> async { source.page(0).use { assertArrayEquals(png, it.file.readBytes()) } } }.awaitAll()
+            }
+            assertTrue(staging.listFiles().orEmpty().isEmpty())
+        } finally { sources.forEach { it.closeAndJoin() } }
+        records.forEach { assertTrue(files.available(account, it)) }
+    }
+
+    @Test fun authenticatedDimensionsDefaultToAbsentForLegacyManifestsWithoutRewritingThem() = runBlocking<Unit> {
+        val done = files.publish(account, record, listOf(save(0)))
+        val metadata = owned("manifest.json")
+        val value = storageJson.parseToJsonElement(metadata.readText()).jsonObject
+        assertEquals(1, value.getValue("pages").jsonArray[0].jsonObject.getValue("width").jsonPrimitive.int)
+        val legacy = JsonObject(value + ("pages" to JsonArray(value.getValue("pages").jsonArray.map { page ->
+            JsonObject(page.jsonObject - "width" - "height")
+        }))).toString().toByteArray(Charsets.UTF_8)
+        metadata.writeBytes(legacy)
+        val old = done.copy(artifactSha256 = extensionSha256(legacy))
+        files.source(account, old).use { source ->
+            assertNull(source.manifest.pages.single().width)
+            assertNull(source.manifest.pages.single().height)
+            source.page(0).use { assertEquals(1, it.width); assertEquals(1, it.height) }
+        }
+        assertArrayEquals(legacy, metadata.readBytes())
+    }
+
+    @Test fun sourcePageReadsStillAuthenticateChangedBytesEvenWhenFileSizeAndTimestampMatch() = runBlocking<Unit> {
+        val done = files.publish(account, record, listOf(save(0)))
+        val archive = owned("chapter.cbz")
+        val bytes = archive.readBytes(); val modified = archive.lastModified()
+        files.source(account, done).use { source ->
+            val offset = (0..bytes.size - png.size).first { start -> png.indices.all { bytes[start + it] == png[it] } }
+            val changed = bytes.copyOf().also { it[offset + png.size - 1] = (it[offset + png.size - 1].toInt() xor 1).toByte() }
+            archive.writeBytes(changed); assertTrue(archive.setLastModified(modified))
+            source.validate()
+            unavailable { source.page(0).close() }
+            archive.writeBytes(bytes); assertTrue(archive.setLastModified(modified))
+            source.page(0).use { assertArrayEquals(png, it.file.readBytes()) }
+            val metadata = owned("manifest.json")
+            metadata.appendText(" ")
+            unavailable { source.page(0).close() }
+        }
+        assertTrue(staging.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun sourceRetirementAndCurrentRecordChecksDoNotDeleteTheSavedArtifact() = runBlocking<Unit> {
+        val done = files.publish(account, record, listOf(save(0)))
+        var current = true
+        val source = files.source(account, done) { check(current) }
+        current = false
+        unavailable { source.page(0).close() }
+        current = true
+        source.page(0).use { assertArrayEquals(png, it.file.readBytes()) }
+        source.closeAndJoin()
+        unavailable { source.page(0).close() }
+        assertTrue(files.available(account, done)); assertTrue(staging.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun deletingAChapterCancelsAndJoinsItsPendingSourceReadBeforeRemovingOwnedFiles() = runBlocking<Unit> {
+        val done = files.publish(account, record, listOf(save(0)))
+        val entered = CompletableDeferred<Unit>(); val gate = CompletableDeferred<Unit>()
+        var intercept = false
+        val source = files.source(account, done) { if (intercept) { entered.complete(Unit); gate.await() } }
+        intercept = true
+        val reading = async { source.page(0).close() }
+        try {
+            withTimeout(5000) { entered.await(); files.remove(account, done); reading.join() }
+            assertTrue(reading.isCancelled)
+            assertFalse(files.available(account, done))
+            assertTrue(staging.listFiles().orEmpty().isEmpty())
+        } finally { gate.complete(Unit); source.closeAndJoin(); reading.cancelAndJoin() }
+    }
 
     @Test fun illustratedNovelsKeepExactTextStylesAndOwnedImagesAfterCleanup() = runBlocking<Unit> {
         val record = novel()
@@ -243,6 +329,8 @@ class ReadingChapterFilesTest {
         fun invalid(block: () -> Unit) { try { block(); fail("Malformed manifest accepted") } catch (_: IllegalArgumentException) { } }
         for (name in listOf("../00000.image", "/00000.image", "dir/00000.image", "00000.image/", "00000.IMAGE")) invalid { page.copy(name = name) }
         invalid { page.copy(bytes = 0) }; invalid { page.copy(crc32 = -1) }
+        invalid { page.copy(width = 1) }; invalid { page.copy(height = 1) }
+        invalid { page.copy(width = 0, height = 1) }; invalid { page.copy(width = 100000, height = 100000) }
         invalid { ReadingChapterManifest(record.id, MediaKind.MANGA, emptyList(), 1, "e".repeat(64)) }
         invalid { ReadingChapterManifest(record.id, MediaKind.NOVEL, listOf(page), 1, "e".repeat(64)) }
         invalid { ReadingChapterManifest(record.id, MediaKind.MANGA, listOf(page, page.copy(name = "00001.image")), 2, "e".repeat(64)) }
