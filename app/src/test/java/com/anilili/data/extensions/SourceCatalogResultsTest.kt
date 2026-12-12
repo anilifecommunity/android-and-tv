@@ -116,4 +116,46 @@ class SourceCatalogResultsTest {
         try { decodeSourceMediaDetail(origin(), item("different"), media.ref); fail("Detail silently changed media identity") }
         catch (_: InvalidSourceCatalogResult) { }
     }
+
+    @Test fun explicitVideoUnitIdentitySurvivesRotatingLocatorsWithoutCrossingSeasonsOrEditions() = runBlocking<Unit> {
+        for (kind in listOf("anime", "movie", "tv")) {
+            val origin = origin(setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV))
+            val media = decodeSourceMediaPage(origin, JsonArray(listOf(item(kind = kind)))).items.single()
+            fun row(token: String, season: Int = 1, number: String = "1.5", group: String = "Original") = buildJsonObject {
+                put("id", "episode-1"); put("url", "https://video.example/episode?token=$token")
+                put("season", season); put("number", number); put("scanlator", group)
+            }
+            suspend fun single(row: JsonObject) = decodeSourceMediaUnits(origin, media.ref, JsonArray(listOf(row))).single()
+            val first = single(row("first-private"))
+            val rotated = single(row("rotated-private"))
+            assertEquals(first.ref, rotated.ref); assertNotEquals(first.locator, rotated.locator)
+            assertNotEquals(first.ref, single(row("first-private", season = 2)).ref)
+            assertNotEquals(first.ref, single(row("first-private", number = "1.6")).ref)
+            assertNotEquals(first.ref, single(row("first-private", group = "Other")).ref)
+            assertFalse(first.unitId.contains("private"))
+            val noIdA = single(JsonObject(row("first-private").filterKeys { it != "id" }))
+            val noIdB = single(JsonObject(row("rotated-private").filterKeys { it != "id" }))
+            assertNotEquals(noIdA.ref, noIdB.ref)
+            assertNotEquals(noIdA.ref, single(JsonObject(row("first-private", season = 2).filterKeys { it != "id" })).ref)
+        }
+    }
+
+    @Test fun ambiguousVideoIdsKeepDistinctLocatorsAndReadingIdsKeepTheirExistingStoredEncoding() = runBlocking<Unit> {
+        val videoOrigin = origin(setOf(MediaKind.TV))
+        val video = decodeSourceMediaPage(videoOrigin, JsonArray(listOf(item(kind = "tv")))).items.single()
+        fun row(address: String) = buildJsonObject {
+            put("id", "reused"); put("url", address); put("number", "1"); put("season", 1); put("scanlator", "Group")
+        }
+        val a = row("https://video.example/a"); val b = row("https://video.example/b")
+        val first = decodeSourceMediaUnits(videoOrigin, video.ref, JsonArray(listOf(a, b, a)))
+        val reversed = decodeSourceMediaUnits(videoOrigin, video.ref, JsonArray(listOf(b, a)))
+        assertEquals(2, first.size); assertEquals(2, first.map { it.ref }.distinct().size)
+        assertEquals(first.associate { it.locator to it.ref }, reversed.associate { it.locator to it.ref })
+        val readingOrigin = origin()
+        val reading = decodeSourceMediaPage(readingOrigin, JsonArray(listOf(item()))).items.single()
+        val chapter = decodeSourceMediaUnits(readingOrigin, reading.ref, JsonArray(listOf(a))).single()
+        val existing = "u-" + extensionSha256(extensionCanonical(JsonArray(listOf(
+            JsonPrimitive("reused"), JsonPrimitive("https://video.example/a"), JsonPrimitive("Group")))))
+        assertEquals(existing, chapter.unitId)
+    }
 }
