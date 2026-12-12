@@ -59,9 +59,11 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
     controlsVisible: Boolean, autoScroll: MutableState<Boolean>, onAction: (ReaderTapAction) -> Unit, onMenu: () -> Unit,
     modifier: Modifier, firstShape: SourceStripShape? = null, onPosition: (Int, Double) -> Unit) {
     val crop = preferences.flag("cropBorders")
-    val shapes = remember(reader, crop) { mutableStateMapOf<Int, SourceStripShape>().apply { if (!crop && firstShape != null) put(0, firstShape) } }
+    val pageIds = remember(reader) { sourceStripPageIds(reader.unit, reader.pageIds) }
+    val pageIndices = remember(pageIds) { pageIds.withIndex().associate { it.value to it.index } }
+    val shapes = remember(reader, crop) { mutableStateMapOf<String, SourceStripShape>().apply { if (!crop && firstShape != null) put(pageIds.first(), firstShape) } }
     val failed = remember(reader, crop) { mutableStateMapOf<String, Boolean>() }
-    val attempts = remember(reader, crop) { mutableStateMapOf<Int, Int>() }
+    val attempts = remember(reader, crop) { mutableStateMapOf<String, Int>() }
     val painted = remember(reader, crop) { mutableStateMapOf<String, Boolean>() }
     val views = remember(reader, crop) { mutableMapOf<String, SourcePageView>() }
     val list = rememberLazyListState(initialFirstVisibleItemIndex = reader.page)
@@ -106,20 +108,21 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
             val width = constraints.maxWidth
             val height = constraints.maxHeight
             if (width <= 0 || height <= 0) return@BoxWithConstraints
-            val known = shapes.toMap()
+            val known = pageIds.mapIndexedNotNull { index, key -> shapes[key]?.let { index to it } }.toMap()
             val latestKnown by rememberUpdatedState(known)
             val context = LocalContext.current
             val conservative = hasConservativeMemoryBudget(context)
             val allowance = maxOf(4, sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
                 conservative, width, height) - 1024 * 1024)
-            val result = remember(reader, known, width, height, zoom) { runCatching { SourceStripLayout(reader.pageIds, known, width, height, zoom) } }
+            val result = remember(pageIds, known, width, height, zoom) { runCatching { SourceStripLayout(pageIds, known, width, height, zoom) } }
             val layout = result.getOrNull()
             if (layout == null) {
                 SideEffect { prepared = false }
                 MidnightInlineNotice("This strip exceeds the reader's layout limit. Choose paged mode in Reader settings.")
                 return@BoxWithConstraints
             }
-            val pages = remember(reader, crop, width, height, zoom, allowance) { SourceStripPages { page ->
+            val pages = remember(reader, crop, width, height, zoom, allowance) { SourceStripPages { key ->
+                val page = pageIndices.getValue(key)
                 val shape = latestKnown.getValue(page)
                 val pageHeight = shape.content.height * width.toDouble() * zoom / shape.content.width
                 val tiled = pageHeight > height * 2.0
@@ -134,18 +137,19 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
             val latestRestored by rememberUpdatedState(restored)
             SideEffect { prepared = restored }
             val visible = list.layoutInfo.visibleItemsInfo.map { it.index }.toSet()
-            LaunchedEffect(reader, crop, restore, attempts[restore.first], paused) {
+            LaunchedEffect(reader, crop, restore, attempts[pageIds[restore.first]], paused) {
                 val page = restore.first
-                if (!paused && shapes[page] == null) try {
-                    shapes[page] = reader.stripShape(page, crop); failed.remove("page:$page")
+                val key = pageIds[page]
+                if (!paused && shapes[key] == null) try {
+                    shapes[key] = reader.stripShape(page, crop); failed.remove("page:$key")
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { failed["page:$page"] = true }
+                catch (_: Exception) { failed["page:$key"] = true }
             }
             LaunchedEffect(reader, crop, currentPage, restored, paused, ready, preferences.number("preloadCount")) {
                 if (restored && !paused && ready) {
                     val count = preferences.preloadCount(conservative)
                     for (next in currentPage + 1..minOf(reader.pageCount - 1, currentPage + count)) try {
-                        if (shapes[next] == null) shapes[next] = reader.stripShape(next, crop)
+                        if (shapes[pageIds[next]] == null) shapes[pageIds[next]] = reader.stripShape(next, crop)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { break } // A visible page retains its own retry.
                 }
@@ -241,24 +245,25 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                     }.focusable()) {
                 items(count = layout.size, key = { layout.band(it).key }) { index ->
                     val band = layout.band(index)
-                    val attempt = attempts[band.page] ?: 0
-                    LaunchedEffect(band.page, crop, attempt, index in visible, paused) {
-                        if (!paused && band.page != restore.first && index in visible && shapes[band.page] == null) try {
-                            shapes[band.page] = reader.stripShape(band.page, crop); failed.remove("page:${band.page}")
+                    val pageKey = pageIds[band.page]
+                    val attempt = attempts[pageKey] ?: 0
+                    LaunchedEffect(pageKey, crop, attempt, index in visible, paused) {
+                        if (!paused && band.page != restore.first && index in visible && shapes[pageKey] == null) try {
+                            shapes[pageKey] = reader.stripShape(band.page, crop); failed.remove("page:$pageKey")
                         } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { failed["page:${band.page}"] = true }
+                        catch (_: Exception) { failed["page:$pageKey"] = true }
                     }
                     Box(Modifier.fillMaxWidth().height(with(density) { band.height.toDp() }).clipToBounds()) {
-                        if (failed[band.key] == true || failed["page:${band.page}"] == true) Column(Modifier.align(Alignment.Center)) {
+                        if (failed[band.key] == true || failed["page:$pageKey"] == true) Column(Modifier.align(Alignment.Center)) {
                             MidnightInlineNotice("Page ${band.page + 1} could not be loaded.")
                             MidnightQuietAction("Retry page", {
-                                failed.remove(band.key); failed.remove("page:${band.page}"); attempts[band.page] = attempt + 1
+                                failed.remove(band.key); failed.remove("page:$pageKey"); attempts[pageKey] = attempt + 1
                             })
                         } else if (band.content != null && !paused && restored && index in visible) key(band.content, width, height, zoom, attempt) {
                             AndroidView(modifier = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true)
                                 .requiredWidth(with(density) { (width * zoom).toFloat().toDp() }).fillMaxHeight()
                                 .graphicsLayer { translationX = -horizontal.toFloat() }, factory = { context ->
-                                SourcePageView(context, open = { _, _ -> pages.acquire(band.page) }, verify = { reader.verifyPage(band.page) }, initialFraction = 0.0,
+                                SourcePageView(context, open = { _, _ -> pages.acquire(pageKey) }, verify = { reader.verifyPage(band.page) }, initialFraction = 0.0,
                                     position = { painted[band.key] = true }, turn = { false }, failed = { failed[band.key] = true; painted.remove(band.key) },
                                     initialPreferences = fitted, loading = { if (it) painted.remove(band.key) }, contentOverride = band.content
                                 ).also { views[band.key] = it; it.isEnabled = false; it.isFocusable = false; it.contentDescription = "Page ${band.page + 1}" }
@@ -267,7 +272,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                                 it.dispose()
                             })
                         }
-                        if (painted[band.key] != true && failed[band.key] != true && failed["page:${band.page}"] != true)
+                        if (painted[band.key] != true && failed[band.key] != true && failed["page:$pageKey"] != true)
                             CircularProgressIndicator(Modifier.align(Alignment.Center))
                     }
                     if (band.last && band.page < reader.pageCount - 1) Spacer(Modifier.height(preferences.number("webtoonPageGap").dp))

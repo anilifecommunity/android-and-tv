@@ -18,26 +18,48 @@ import org.robolectric.shadows.ShadowBitmapFactory
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourceTiledPageTest {
+    private val stripKey = "image-sha256-" + "a".repeat(64)
+    @Test fun chapterKeysCannotReuseAnotherChaptersLiveDecoderAtTheSameFlatPosition() = runBlocking<Unit> {
+        val opened = mutableListOf<String>()
+        val pool = SourceStripPages { key ->
+            opened += key
+            SourceTiledPage.open(image {}, 1024, openRegion = { null })
+        }
+        val secondKey = "image-sha256-" + "b".repeat(64)
+        val first = pool.acquire(stripKey)
+        val second = pool.acquire(secondKey)
+        val again = pool.acquire(stripKey)
+        try {
+            assertEquals(listOf(stripKey, secondKey), opened)
+            val a = first.frame(emptyList()); val b = second.frame(emptyList()); val c = again.frame(emptyList())
+            try {
+                assertSame(a.tiles.single().second.bitmap, c.tiles.single().second.bitmap)
+                assertNotSame(a.tiles.single().second.bitmap, b.tiles.single().second.bitmap)
+            } finally { a.close(); b.close(); c.close() }
+            try { pool.acquire("0"); fail("Unscoped strip key") } catch (_: IllegalArgumentException) { }
+            assertEquals(2, opened.size)
+        } finally { first.close(); second.close(); again.close(); pool.close() }
+    }
     @Test fun stripBandsShareOnePageUntilTheLastViewClosesAndNeverResurrectRetiredResources() = runBlocking<Unit> {
         var opens = 0; var releases = 0
         val pool = SourceStripPages {
             opens++
             SourceTiledPage.open(image { releases++ }, 1024, openRegion = { null })
         }
-        val first = pool.acquire(0)
-        val second = pool.acquire(0)
+        val first = pool.acquire(stripKey)
+        val second = pool.acquire(stripKey)
         assertEquals(1, opens)
         first.close()
-        val third = pool.acquire(0)
+        val third = pool.acquire(stripKey)
         val bitmap = second.frame(emptyList()).use { it.tiles.single().second.bitmap }
         assertEquals(1, opens); assertFalse(bitmap.isRecycled)
         second.close(); assertFalse(bitmap.isRecycled)
         third.close(); assertTrue(bitmap.isRecycled)
         assertNull(first.retainShared())
-        val fresh = pool.acquire(0)
+        val fresh = pool.acquire(stripKey)
         assertEquals(2, opens)
         pool.close()
-        try { pool.acquire(0); fail("Closed strip acquired a page") } catch (_: IllegalStateException) { }
+        try { pool.acquire(stripKey); fail("Closed strip acquired a page") } catch (_: IllegalStateException) { }
         fresh.close(); fresh.close()
         assertEquals(2, releases)
     }
@@ -52,7 +74,7 @@ class SourceTiledPageTest {
             page
         }
         val opening = async {
-            try { pool.acquire(0); fail("Retired strip published its page") } catch (_: IllegalStateException) { }
+            try { pool.acquire(stripKey); fail("Retired strip published its page") } catch (_: IllegalStateException) { }
         }
         withTimeout(5000) { started.await() }
         pool.close(); gate.complete(Unit)

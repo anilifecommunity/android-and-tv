@@ -1,12 +1,34 @@
 package com.anilili.data.reading
 
 import com.anilili.data.extensions.SourcePageImage
+import com.anilili.data.extensions.SourceMediaUnit
+import com.anilili.data.model.*
 import okhttp3.Headers
 import org.junit.Assert.*
 import org.junit.Test
 
 class ImageReadingAnchorTest {
     private fun image(url: String, vararg headers: String) = SourcePageImage(url, Headers.headersOf(*headers))
+
+    @Test fun stripKeysSeparateChaptersProfilesSourcesAndConfigurationWithoutChangingProgressIds() {
+        fun unit(id: String = "chapter-1", profile: String = "default", source: String = "source", config: String = "a".repeat(64)): SourceMediaUnit {
+            val origin = MediaSourceRef("js", "repository", source, "show", IdentityProvenance("fixture"))
+            val media = MediaRef(MediaKind.MANGA, origin.mediaKey(MediaKind.MANGA), emptyList(), sourceRef = origin)
+            return SourceMediaUnit(profile, config, media, id, "private-locator", "Chapter", "1", null, null, null, null, null, null, null)
+        }
+        val ids = sourcePageIds(listOf(image("https://example.test/1"), image("https://example.test/2")))
+        val original = ids.toList()
+        val keys = sourceStripPageIds(unit(), ids)
+        assertEquals(keys.reversed(), sourceStripPageIds(unit(), ids.reversed()))
+        assertTrue(keys.all(IMAGE_PAGE_ID::matches)); assertEquals(2, keys.distinct().size)
+        for (other in listOf(unit(id = "chapter-2"), unit(profile = "other"), unit(source = "other"), unit(config = "b".repeat(64))))
+            assertTrue(keys.intersect(sourceStripPageIds(other, ids).toSet()).isEmpty())
+        assertEquals(original, ids); assertEquals(ids.first() to 0.4, parseImageReadingAnchor(imageReadingAnchor(ids.first(), 0.4)))
+        assertFalse(keys.toString().contains("private-locator"))
+        for (bad in listOf(emptyList(), listOf(ids.first(), ids.first()), listOf("private-locator"), List(2001) { ids.first() })) {
+            try { sourceStripPageIds(unit(), bad); fail("Invalid chapter pages") } catch (_: IllegalArgumentException) { }
+        }
+    }
 
     @Test fun resourceIdentitySurvivesOrderingButKeepsDuplicatesAndCredentialVariantsSeparate() {
         val first = image("https://example.test/1", "Referer", "https://example.test", "X-Source", "fixture")
