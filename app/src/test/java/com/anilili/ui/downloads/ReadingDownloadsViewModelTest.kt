@@ -52,7 +52,7 @@ class ReadingDownloadsViewModelTest {
         assertTrue("Reader did not reach the expected state: busy=${vm.state.value.busy}, loading=${vm.state.value.loading}, novel=${vm.state.value.novel != null}, message=${vm.state.value.message}", condition())
     }
     private fun saved(index: Int, group: String = "Group", number: String = "$index", kind: MediaKind = MediaKind.MANGA, body: String = "Novel text",
-        styles: List<NovelInlineStyle> = emptyList()): ReadingDownload = runBlocking {
+        styles: List<NovelInlineStyle> = emptyList(), illustrations: List<NovelIllustration> = emptyList()): ReadingDownload = runBlocking {
         val source = MediaSourceRef("quickjs", "repository", "source", "title", IdentityProvenance("fixture"))
         val ref = MediaRef(kind, source.mediaKey(kind), emptyList(), sourceRef = source)
         val unit = SourceMediaUnit("profile", "a".repeat(64), ref, "unit-$index-$group", "https://source.example/$index", "Chapter $number", number,
@@ -60,7 +60,12 @@ class ReadingDownloadsViewModelTest {
         val record = ReadingDownload(readingDownloadId("b".repeat(64), unit), ref, unit.unitId, "b".repeat(64), "Series", unit.title,
             ReadingDownloadStatus.DOWNLOADING, index.toString(16).padStart(32, '0'), index.toLong(), sourceOrdinal = number,
             groupId = readingDownloadGroupId("b".repeat(64), unit))
-        val done = if (kind == MediaKind.NOVEL) files.publish(account, record, emptyList(), files.saveText(account, record, body, styles)) else {
+        val done = if (kind == MediaKind.NOVEL) {
+            val pages = illustrations.mapNotNull { it.pageId }.mapIndexed { page, id ->
+                images.stage(validate = {}) { it.write(png) }.use { files.savePage(account, record, page, id, it) }
+            }
+            files.publish(account, record, pages, files.saveText(account, record, body, styles, illustrations))
+        } else {
             val page = images.stage(validate = {}) { it.write(png) }.use { files.savePage(account, record, 0, "image-sha256-" + index.toString(16).padStart(64, '0'), it) }
             files.publish(account, record, listOf(page))
         }
@@ -106,6 +111,41 @@ class ReadingDownloadsViewModelTest {
         assertEquals(0.4, runBlocking { progress.get(account.profileId, first.ref, first.unitId)!!.pageFraction!! }, 0.00001)
         vm.open(first); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
         assertEquals(0.4, vm.state.value.reader!!.fraction, 0.00001)
+    }
+
+    @Test fun offlineNovelIllustrationsRestoreExactPositionsAndCloseTheirOwnedSession() {
+        val id = "image-sha256-" + "a".repeat(64)
+        val body = "ab📚 cd"
+        val revision = novelDocument(body).revision
+        val record = saved(1, kind = MediaKind.NOVEL, body = body, illustrations = listOf(NovelIllustration(4, id, "Caption")))
+        runBlocking { progress.save(account.profileId, record.ref, record.unitId, 500, 1000, false, 4, revision,
+            account = account, novelImageAnchor = imageReadingAnchor(id, 0.4)) }
+        waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
+        val reader = vm.state.value.novel!!
+        assertEquals(imageReadingAnchor(id, 0.4), reader.imageAnchor)
+        assertEquals(listOf(id), reader.images!!.pageIds); assertTrue(reader.images.pages.isEmpty())
+        runBlocking { reader.images.loadPage(0).use { assertArrayEquals(png, it.file.readBytes()) } }
+        vm.novelPosition(reader.unit, 4, 700, imageReadingAnchor(id, 0.8)); vm.back()
+        waitFor { vm.state.value.novel == null && !vm.state.value.busy }
+        try { runBlocking { reader.images.loadPage(0).close() }; fail("Closed novel kept its archive") } catch (_: IOException) { }
+        vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
+        assertEquals(imageReadingAnchor(id, 0.8), vm.state.value.novel!!.imageAnchor)
+    }
+
+    @Test fun imageOnlyOfflineResumeUsesPortableFractionAndRetiredSessionsStayClosedAfterProfileReturn() {
+        val ids = listOf("image-sha256-" + "a".repeat(64), "image-sha256-" + "b".repeat(64))
+        val record = saved(1, kind = MediaKind.NOVEL, body = "", illustrations = ids.map { NovelIllustration(0, it, "") })
+        runBlocking { progress.save(account.profileId, record.ref, record.unitId, 750, 1000, false, 0, novelDocument("").revision, account = account) }
+        waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.novel != null && !vm.state.value.busy }
+        val reader = vm.state.value.novel!!
+        assertEquals(imageReadingAnchor(ids[1], 0.5), reader.imageAnchor)
+        assertTrue(reader.document!!.hasContent)
+        profile.value = "another-profile"
+        waitFor { vm.state.value.account?.profileId == "another-profile" && vm.state.value.novel == null }
+        profile.value = "profile"; waitFor { vm.state.value.account == account && vm.state.value.rows.size == 1 }
+        try { runBlocking { reader.images!!.loadPage(1).close() }; fail("Retired novel archive reopened itself") } catch (_: IOException) { }
     }
 
     @Test fun profileSwitchClearsOldRowsAndClosesTheNativeArchive() {

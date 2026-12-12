@@ -113,10 +113,7 @@ internal suspend fun NovelDocument.withBlockUnits(maximum: Int): NovelDocument =
 internal fun novelDocument(text: String, styles: List<NovelInlineStyle> = emptyList(), illustrations: List<NovelIllustration> = emptyList()): NovelDocument {
     require(text.length <= 4 * 1024 * 1024 && Charsets.UTF_8.newEncoder().canEncode(text))
     validateNovelStyles(text, styles)
-    require(illustrations.size <= 2000 && illustrations.zipWithNext().all { (left, right) -> left.offset <= right.offset })
-    require(illustrations.all { it.offset in 0..text.length && (it.offset == text.length || !text[it.offset].isLowSurrogate()) })
-    val ids = illustrations.mapNotNull { it.pageId }
-    require(ids.distinct().size == ids.size)
+    validateNovelIllustrations(text, illustrations)
     val blocks = buildList {
         var offset = 0
         for (image in illustrations) {
@@ -130,10 +127,19 @@ internal fun novelDocument(text: String, styles: List<NovelInlineStyle> = emptyL
         text.any { !it.isWhitespace() } || illustrations.isNotEmpty(), styles)
 }
 
-internal fun novelDocument(chapter: SourceChapterText): NovelDocument {
+internal fun validateNovelIllustrations(text: String, illustrations: List<NovelIllustration>) {
+    require(illustrations.size <= 2000 && illustrations.zipWithNext().all { (left, right) -> left.offset <= right.offset })
+    require(illustrations.all { it.offset in 0..text.length && (it.offset == text.length || !text[it.offset].isLowSurrogate()) })
+    val ids = illustrations.mapNotNull { it.pageId }
+    require(ids.distinct().size == ids.size)
+}
+
+internal fun novelDocument(chapter: SourceChapterText): NovelDocument = novelDocument(chapter.text, chapter.styles, novelIllustrations(chapter))
+
+internal fun novelIllustrations(chapter: SourceChapterText): List<NovelIllustration> {
     val ids = sourcePageIds(chapter.illustrations.mapNotNull { it.image })
     var index = 0
-    return novelDocument(chapter.text, chapter.styles, chapter.illustrations.map {
+    return chapter.illustrations.map {
         NovelIllustration(it.offset, if (it.image != null) ids[index++] else null, it.alt)
-    })
+    }
 }
