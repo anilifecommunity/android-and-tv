@@ -3,6 +3,10 @@ package com.anilili.playback
 import android.content.Context
 import com.anilili.data.AppGraph
 import com.anilili.diagnostics.DiagnosticsLog
+import com.anilili.data.extensions.SourceVideoResource
+import com.anilili.data.extensions.SourceVideoTransport
+import com.anilili.data.extensions.requireSourceUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedOutputStream
@@ -15,12 +19,17 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
+
+private const val IDLE_SHUTDOWN_MS = 6 * 60 * 60 * 1000L
+internal fun streamProxyIsIdle(active: Int, elapsedMillis: Long): Boolean = active == 0 && elapsedMillis >= IDLE_SHUTDOWN_MS
 
 /**
  * A loopback HTTP server that lends this app's request headers to another player.
@@ -44,12 +53,38 @@ import java.util.concurrent.atomic.AtomicLong
 internal object LocalStreamProxy {
 
     /** One upstream URL and the headers to fetch it with. */
-    private data class Entry(val url: String, val headers: Map<String, String>)
+    private data class Entry(val url: String, val headers: Map<String, String>, val source: SourceSession? = null,
+        val resource: SourceVideoResource = SourceVideoResource.MEDIA)
+
+    internal class SourceSession internal constructor(remote: String, resource: SourceVideoResource,
+        internal val upstream: SourceVideoTransport, internal val boundPort: Int) : AutoCloseable {
+        val key = freshToken()
+        @Volatile internal var retired = false
+        internal var references = 0
+        internal var characters = 0L
+        val url = registerReference(remote, resource)
+        fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA): String {
+            val address = try { remote.toHttpUrl().also(::requireSourceUrl).toString() }
+                catch (_: Exception) { throw IOException("Source playback reference unavailable") }
+            return register(address, emptyMap(), boundPort, this, resource)
+        }
+        override fun close() = synchronized(this) {
+            if (!retired) {
+                retired = true
+                entries.entries.filter { it.value.source === this }.forEach { (token, entry) ->
+                    entries.remove(token, entry); tokens.remove(entry, token)
+                }
+                upstream.close()
+            }
+        }
+        override fun toString() = "SourceVideoProxySession"
+    }
 
     private val entries = ConcurrentHashMap<String, Entry>()
     private val tokens = ConcurrentHashMap<Entry, String>()
     private val random = SecureRandom()
     private val lastRequestAt = AtomicLong(0L)
+    private val activeRequests = AtomicInteger()
 
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var port: Int = 0
@@ -101,17 +136,45 @@ internal object LocalStreamProxy {
         return published
     }
 
-    /** Registers one URL and returns its loopback address, reusing an identical entry's token. */
-    private fun register(url: String, headers: Map<String, String>, port: Int): String {
-        val entry = Entry(url, headers)
-        val token = tokens.computeIfAbsent(entry) {
-            val fresh = ByteArray(16).also(random::nextBytes)
-                .joinToString("") { "%02x".format(it) }
-            entries[fresh] = entry
-            fresh
-        }
-        return "http://127.0.0.1:$port/$token"
+    /** Native source playback owns its relay; failure never hands an unguarded original URL to a player. */
+    @Synchronized
+    fun publishSource(url: String, resource: SourceVideoResource, transport: SourceVideoTransport): SourceSession {
+        try {
+            require(resource in setOf(SourceVideoResource.MEDIA, SourceVideoResource.MANIFEST))
+            requireSourceUrl(url.toHttpUrl())
+            return SourceSession(url, resource, transport, ensureRunning())
+        } catch (_: Exception) { transport.close(); throw IOException("Source playback relay unavailable") }
     }
+
+    private fun sourceEntry(key: String, address: String): Entry? {
+        val uri = runCatching { URI(address) }.getOrNull() ?: return null
+        if (uri.scheme != "http" || uri.host != "127.0.0.1" || uri.port != port || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+        val token = uri.rawPath?.removePrefix("/")?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: return null
+        return entries[token]?.takeIf { it.source?.let { source -> source.key == key && !source.retired } == true }
+    }
+
+    internal fun ownsSourceUri(key: String, address: String): Boolean = sourceEntry(key, address) != null
+    internal fun requireSourceUri(key: String, address: String) {
+        val session = sourceEntry(key, address)?.source ?: throw IOException("Source playback resource unavailable")
+        session.upstream.requireCurrent()
+    }
+
+    /** Registers one URL and returns its loopback address, reusing an identical entry's token. */
+    private fun register(url: String, headers: Map<String, String>, port: Int, source: SourceSession? = null,
+        resource: SourceVideoResource = SourceVideoResource.MEDIA): String = synchronized(source ?: tokens) {
+        if (source != null) check(!source.retired && serverSocket?.isClosed == false && source.boundPort == this.port) { "Source playback relay retired" }
+        val entry = Entry(url, headers, source, resource)
+        val token = tokens.computeIfAbsent(entry) {
+            if (source != null) {
+                check(source.references < 10_000 && source.characters + url.length <= 2L * 1024 * 1024) { "Source playback reference budget exceeded" }
+                source.references++; source.characters += url.length
+            }
+            freshToken().also { entries[it] = entry }
+        }
+        "http://127.0.0.1:$port/$token"
+    }
+
+    private fun freshToken() = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
 
     @Synchronized
     private fun ensureRunning(): Int {
@@ -176,14 +239,19 @@ internal object LocalStreamProxy {
                 Thread.currentThread().interrupt()
                 return
             }
-            if (System.currentTimeMillis() - lastRequestAt.get() < IDLE_SHUTDOWN_MS) continue
-            synchronized(this) {
+            if (!streamProxyIsIdle(activeRequests.get(), System.currentTimeMillis() - lastRequestAt.get())) continue
+            val reaped = synchronized(this) {
                 if (serverSocket !== socket) return
-                entries.clear()
-                tokens.clear()
-                serverSocket = null
-                runCatching { socket.close() }
+                if (!streamProxyIsIdle(activeRequests.get(), System.currentTimeMillis() - lastRequestAt.get())) false else {
+                    entries.values.mapNotNull { it.source }.distinct().forEach { it.close() }
+                    entries.clear()
+                    tokens.clear()
+                    serverSocket = null
+                    runCatching { socket.close() }
+                    true
+                }
             }
+            if (!reaped) continue
             appContext?.let { context ->
                 context.stopService(LocalStreamProxyService.intent(context))
             }
@@ -197,8 +265,12 @@ internal object LocalStreamProxy {
         val input = connection.getInputStream().buffered()
         val request = readRequest(input) ?: return respond(output, 400, "Bad Request")
         val entry = entries[request.token] ?: return respond(output, 404, "Not Found")
-        relay(request, entry, output)
-        output.flush()
+        activeRequests.incrementAndGet()
+        try {
+            try { relay(request, entry, output) }
+            catch (error: Exception) { if (entry.source == null) throw error else throw IOException("Source playback relay failed") }
+            output.flush()
+        } finally { activeRequests.decrementAndGet(); lastRequestAt.set(System.currentTimeMillis()) }
     }
 
     private fun relay(request: ProxyRequest, entry: Entry, output: OutputStream) {
@@ -210,7 +282,8 @@ internal object LocalStreamProxy {
         request.forwardable.forEach { (name, value) -> builder.header(name, value) }
         if (request.method == "HEAD") builder.head()
 
-        client.newCall(builder.build()).execute().use { response ->
+        val call = entry.source?.upstream?.newCall(builder.build(), entry.resource) ?: client.newCall(builder.build())
+        call.execute().use { response ->
             val contentType = response.header("Content-Type")
             val passthrough = passthroughHeaders(response.headers)
             if (request.method == "HEAD") {
@@ -232,11 +305,17 @@ internal object LocalStreamProxy {
             } else {
                 prefix
             }
+            if (entry.source != null && hls && !buffered.complete) throw IOException("Source playlist exceeded its limit")
             if (hls && buffered.complete) {
                 val rewritten = rewriteHlsPlaylist(
                     playlist = buffered.bytes.decodeToString(),
                     playlistUrl = response.request.url.toString(),
                     register = { register(it, entry.headers, port) },
+                    strict = entry.source != null,
+                    registerResource = entry.source?.let { source -> { address, role ->
+                        val resource = if (entry.resource == SourceVideoResource.SUBTITLE_MANIFEST && role == SourceVideoResource.MEDIA) SourceVideoResource.SUBTITLES else role
+                        source.registerReference(address, resource)
+                    } },
                 ).encodeToByteArray()
                 // The rewritten playlist is a different size than the one upstream sent, so its own
                 // length is stated and upstream's is dropped.
@@ -254,6 +333,7 @@ internal object LocalStreamProxy {
 
     @Synchronized
     fun shutdown() {
+        entries.values.mapNotNull { it.source }.distinct().forEach { it.close() }
         entries.clear()
         tokens.clear()
         serverSocket?.let { runCatching { it.close() } }
@@ -305,7 +385,6 @@ internal object LocalStreamProxy {
     private const val CRLF = "\r\n"
     private const val SOCKET_TIMEOUT_MS = 30_000
     private const val IDLE_CHECK_MS = 30_000L
-    private const val IDLE_SHUTDOWN_MS = 6 * 60 * 60 * 1000L
     private const val WRITE_STALL_TIMEOUT_MS = 60_000L
 }
 

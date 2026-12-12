@@ -1,0 +1,92 @@
+package com.anilili.playback
+
+import android.app.Application
+import com.anilili.data.extensions.*
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import okhttp3.*
+import okhttp3.mockwebserver.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class SourceVideoProxyTest {
+    private lateinit var server: MockWebServer
+    private val sessions = mutableListOf<LocalStreamProxy.SourceSession>()
+    private val roles = ConcurrentHashMap<String, SourceVideoResource>()
+    private val player = OkHttpClient.Builder().retryOnConnectionFailure(false).readTimeout(3, TimeUnit.SECONDS).build()
+    @Before fun start() { LocalStreamProxy.shutdown(); server = MockWebServer().apply { start() } }
+    @After fun stop() { sessions.forEach { it.close() }; LocalStreamProxy.shutdown(); player.connectionPool.evictAll(); player.dispatcher.executorService.shutdownNow(); server.shutdown() }
+    private fun session(): LocalStreamProxy.SourceSession {
+        val source = SourceVideoSource("https://video.example/master?token=private", null, null, SourceVideoContainer.HLS,
+            Headers.Builder().add("Cookie", "private-cookie").build(), SourceVideoAudio.SUB, "ja", emptyList(), null, null)
+        val fixture = OkHttpClient.Builder().addInterceptor { chain ->
+            val original = chain.request()
+            roles[original.url.encodedPath] = requireNotNull(original.tag(SourceVideoResource::class.java))
+            val local = server.url(original.url.encodedPath).newBuilder().host("127.0.0.1").build()
+            chain.proceed(original.newBuilder().url(local).build()).newBuilder().request(original).build()
+        }.build()
+        val transport = SourceVideoTransport(source, {}, fixture)
+        return LocalStreamProxy.publishSource(source.url, SourceVideoResource.MANIFEST, transport).also(sessions::add)
+    }
+    private fun get(url: String): String = player.newCall(Request.Builder().url(url).build()).execute().use {
+        assertEquals(200, it.code); it.body!!.string()
+    }
+
+    @Test fun actualRelayRewritesOwnedResourcesAndPropagatesSubtitleAndKeyBounds() {
+        val session = session()
+        server.enqueue(MockResponse().setBody("#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,URI=\"subs.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nvideo.m3u8"))
+        val master = get(session.url)
+        assertFalse(master.contains("video.example")); assertFalse(master.contains("private"))
+        val links = Regex("http://127\\.0\\.0\\.1:[0-9]+/[0-9a-f]{32}").findAll(master).map { it.value }.toList()
+        assertEquals(2, links.size); assertTrue(links.all { LocalStreamProxy.ownsSourceUri(session.key, it) })
+        server.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:1,\nsub.vtt"))
+        val subtitlePlaylist = get(links[0]); val subtitle = Regex("http://127[^\\s]+").find(subtitlePlaylist)!!.value
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/vtt").setBody("WEBVTT\n\n00:00.000 --> 00:01.000\nCaption\n"))
+        assertTrue(get(subtitle).contains("Caption"))
+        assertEquals(SourceVideoResource.MANIFEST, roles["/master"])
+        assertEquals(SourceVideoResource.SUBTITLE_MANIFEST, roles["/subs.m3u8"])
+        assertEquals(SourceVideoResource.SUBTITLES, roles["/sub.vtt"])
+        val key = session.registerReference("https://video.example/key", SourceVideoResource.KEY)
+        server.enqueue(MockResponse().setBody("k".repeat(16))); assertEquals(16, get(key).length)
+        server.enqueue(MockResponse().setBody("k".repeat(65)))
+        try { get(key); fail("Oversized source key relayed") } catch (_: IOException) { }
+        assertEquals(SourceVideoResource.KEY, roles["/key"]); assertEquals(5, server.requestCount)
+        assertEquals("private-cookie", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Cookie"))
+    }
+
+    @Test fun sessionUrisAreOpaqueExclusiveAndRevokedOnCloseOrGlobalShutdown() {
+        val first = session(); val second = session()
+        assertFalse(first.url.contains("private")); assertTrue(LocalStreamProxy.ownsSourceUri(first.key, first.url))
+        assertFalse(LocalStreamProxy.ownsSourceUri(second.key, first.url))
+        for (bad in listOf("file:///private", "https://video.example/master", first.url + "?query=private", first.url + "#fragment"))
+            assertFalse(LocalStreamProxy.ownsSourceUri(first.key, bad))
+        first.close(); assertFalse(LocalStreamProxy.ownsSourceUri(first.key, first.url)); assertTrue(LocalStreamProxy.ownsSourceUri(second.key, second.url))
+        player.newCall(Request.Builder().url(first.url).build()).execute().use { assertEquals(404, it.code) }
+        LocalStreamProxy.shutdown(); assertFalse(LocalStreamProxy.ownsSourceUri(second.key, second.url))
+        try { second.registerReference("https://video.example/new"); fail("Retired source registered") } catch (_: IllegalStateException) { }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun malformedPlaylistsCannotEscapeAndReferencesHaveABoundedLifetimeBudget() {
+        val session = session()
+        server.enqueue(MockResponse().setBody("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"file:///private/key\"\nsegment.ts"))
+        try { get(session.url); fail("Private file playlist relayed") } catch (_: IOException) { }
+        assertEquals(1, server.requestCount); assertEquals(1, session.references)
+        val remote = "https://video.example/" + "x".repeat(8000)
+        try { repeat(300) { session.registerReference("$remote/$it") }; fail("Reference memory was unbounded") }
+        catch (error: IllegalStateException) { assertEquals("Source playback reference budget exceeded", error.message) }
+        assertTrue(session.references < 300); session.close(); assertFalse(LocalStreamProxy.ownsSourceUri(session.key, session.url))
+    }
+
+    @Test fun activeProgressiveReadsCannotBeReapedAsIdle() {
+        val limit = TimeUnit.HOURS.toMillis(6)
+        assertFalse(streamProxyIsIdle(1, limit * 2)); assertFalse(streamProxyIsIdle(0, limit - 1))
+        assertFalse(streamProxyIsIdle(0, -1)); assertTrue(streamProxyIsIdle(0, limit))
+    }
+}

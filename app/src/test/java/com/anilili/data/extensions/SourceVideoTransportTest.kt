@@ -107,4 +107,17 @@ class SourceVideoTransportTest {
             catch (error: IOException) { assertEquals("Source video read failed", error.message); assertNull(error.cause) }
         }
     }
+
+    @Test fun nativeResourceRolesBoundKeysAndChildManifestsRegardlessOfTheirMimeType() {
+        val transport = guarded()
+        server.enqueue(MockResponse().setHeader("Content-Type", "video/mp4").setBody("k".repeat(16)))
+        transport.newCall(request("https://second.example/key"), SourceVideoResource.KEY).execute().use { assertEquals(16, it.body!!.bytes().size) }
+        server.enqueue(MockResponse().setHeader("Content-Type", "video/mp4").setBody("k".repeat(65)))
+        try { transport.newCall(request("https://second.example/key"), SourceVideoResource.KEY).execute().close(); fail("Key became unbounded media") }
+        catch (error: IOException) { assertEquals("Source video request failed", error.message) }
+        server.enqueue(MockResponse().setBody("x".repeat(4 * 1024 * 1024 + 1)))
+        try { transport.newCall(request("https://second.example/child"), SourceVideoResource.MANIFEST).execute().close(); fail("Child manifest cap omitted") }
+        catch (error: IOException) { assertEquals("Source video request failed", error.message) }
+        assertEquals(3, server.requestCount)
+    }
 }
