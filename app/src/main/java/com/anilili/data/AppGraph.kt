@@ -55,6 +55,18 @@ object AppGraph {
     internal val mediaDatabase by lazy { MediaDatabase(applicationContext) }
     internal val readingProgress by lazy { ReadingProgressStore(mediaDatabase) }
     internal val videoProgress by lazy { com.anilili.data.storage.VideoProgressStore(mediaDatabase) }
+    internal val sourceVideoPlayback by lazy { com.anilili.playback.SourceVideoPlayback(
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        stamp = { Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value },
+        verify = { video -> withContext(Dispatchers.Default) {
+            sourceSessions.requireCurrent(video.result.authority)
+            requireReadingAccount(video.account)
+            com.anilili.playback.LocalStreamProxy.checkSourceSession(video.media.session.key)
+        } },
+        save = { video, position, duration, privateSession ->
+            requireReadingAccount(video.account)
+            videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession)
+        }, incognito = { com.anilili.data.privacy.IncognitoMode.on }) }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }
     internal val readerPreferences by lazy { com.anilili.data.reading.ReaderPreferencesStore(mediaDatabase) }
