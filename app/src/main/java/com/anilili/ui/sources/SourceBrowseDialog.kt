@@ -32,6 +32,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     } }
     val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}", factory = factory)
     val state by vm.state.collectAsState()
+    val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
     val resultsScroll = rememberLazyListState()
     val detailsScroll = key(state.detail?.item?.ref?.target) { rememberLazyListState() }
@@ -68,7 +69,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                 if (!state.busy && state.message != null) {
                     MidnightQuietAction("Retry", vm::retryVideo)
                     MidnightQuietAction("Back to Sources", vm::back)
-                    val pending = com.anilili.data.AppGraph.sourceVideoPlayback.state.value?.video
+                    val pending = retained?.video
                     if (state.saveFailed && pending != null) MidnightQuietAction("Leave without saving this position", { vm.leaveUnsavedVideo(pending) })
                 }
             }
