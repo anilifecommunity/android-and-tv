@@ -40,26 +40,42 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
+    val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
+    val preferences = settings?.effective
     val images = remember(reader) { SourcePagePrefetch(reader.pageCount, fetch = reader::loadPage, verify = reader::verifyPage) }
     DisposableEffect(reader) { onDispose { reader.archive?.close() } }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
-    LaunchedEffect(images, lifecycle) {
+    LaunchedEffect(images, lifecycle, preferences?.number("preloadCount")) {
         lifecycle?.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
                 snapshotFlow { presentedPage }.collectLatest { shown ->
-                    if (shown >= 0) try { withContext(Dispatchers.IO) { images.prefetch(shown + 1) } }
+                    if (shown >= 0) try { withContext(Dispatchers.IO) {
+                        val count = preferences?.number("preloadCount")?.toInt() ?: 1
+                        for (next in shown + 1..minOf(reader.pageCount - 1, shown + count)) {
+                            reader.verifyPage(next)
+                            reader.loadPage(next).use { reader.verifyPage(next) }
+                        }
+                    } }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { /* Read-ahead is best effort; opening the page retains its normal retry. */ }
                 }
             } finally { images.clear() }
         }
     }
-    val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
-    val preferences = settings?.effective
+    var firstShape by remember(reader) { mutableStateOf<SourceStripShape?>(null) }
+    var firstMeasured by remember(reader) { mutableStateOf(false) }
+    val detect = preferences?.flag("autoWebtoon") == true && settings?.modeOverride == null && preferences.text("readingMode") in setOf("ltr", "rtl")
+    LaunchedEffect(reader, detect, busy, settingsOpen, chaptersOpen) {
+        if (detect && !firstMeasured && !busy && !settingsOpen && !chaptersOpen && reader.pageCount > 0) try {
+            firstShape = reader.stripShape(0, false); firstMeasured = true
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { firstMeasured = true }
+    }
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val mode = preferences?.text("readingMode") ?: "ltr"
+    val mode = settings?.let { readerImageMode(it, firstShape?.width ?: 0, firstShape?.height ?: 0) } ?: "ltr"
+    LaunchedEffect(mode) { if (mode in setOf("vertical", "webtoon")) { presentedPage = -1; images.clear() } }
     val spreads = remember(reader, preferences?.flag("doublePageLandscape"), landscape, mode) {
-        if (preferences?.flag("doublePageLandscape") == true && landscape && mode != "vertical_paged")
+        if (preferences?.flag("doublePageLandscape") == true && landscape && mode in setOf("ltr", "rtl"))
             readerPageSpreads(reader.pageCount, mode == "rtl") else null
     }
     val visiblePages = spreads?.firstOrNull { page in it } ?: listOf(page)
@@ -106,7 +122,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     }
     MidnightPage(onDismiss = onClose) {
         if (preferences != null) ReaderComfort(preferences)
-        if (preferences != null && !busy && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
+        if (preferences != null && mode !in setOf("vertical", "webtoon") && !busy && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
         if (controlsVisible) {
             Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
@@ -122,10 +138,18 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                 MidnightQuietAction("Retry settings", { preferencesAttempt++ })
             } else LinearProgressIndicator(Modifier.fillMaxWidth())
             Spacer(Modifier.weight(1f))
+        } else if (detect && !firstMeasured && reader.pageCount > 0) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Spacer(Modifier.weight(1f))
         } else if (!busy && reader.pageCount == 0) {
             Text("This chapter has no readable pages.")
             MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
             Spacer(Modifier.weight(1f))
+        } else if (reader.pageCount > 0 && mode in setOf("vertical", "webtoon")) {
+            SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || message != null,
+                controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape) { realPage, position ->
+                page = realPage; fraction = position; currentPosition(reader.unit, realPage, position)
+            }
         } else if (reader.pageCount > 0) {
             key(reader, visiblePages, retry) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -176,7 +200,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             }
             if (controlsVisible) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MidnightQuietAction("Previous page", { turn(-1) }, enabled = !busy && !turning && target(-1) != null)
-                Text((if (visiblePages.size == 2) "${visiblePages.minOrNull()!! + 1}–${visiblePages.maxOrNull()!! + 1}" else "${page + 1}") + " / ${reader.pageCount}")
+                if (preferences.flag("showPageNumber")) Text((if (visiblePages.size == 2) "${visiblePages.minOrNull()!! + 1}–${visiblePages.maxOrNull()!! + 1}" else "${page + 1}") + " / ${reader.pageCount}")
                 MidnightQuietAction("Next page", { turn(1) }, enabled = !busy && !turning && target(1) != null)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

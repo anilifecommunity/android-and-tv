@@ -15,6 +15,30 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class ReaderPreferencesTest {
+    @Test fun continuousModesKeepIndependentTitleOverridesAndWidthFittedNativeOptions() = runBlocking<Unit> {
+        store.set("profile1", "readingMode", JsonPrimitive("vertical"))
+        store.set("profile1", "readingMode", JsonPrimitive("webtoon"), ref())
+        store.set("profile1", "cropBorders", JsonPrimitive(true))
+        val state = store.load("profile1", ref())
+        assertEquals("vertical", state.defaults.text("readingMode"))
+        assertEquals("webtoon", state.effective.text("readingMode"))
+        val native = state.effective.widthFitted()
+        assertEquals("width", native.text("fitMode")); assertTrue(native.flag("cropBorders"))
+        assertEquals("contain", state.effective.text("fitMode"))
+        assertEquals("ltr", store.load("profile2").effective.text("readingMode"))
+        assertTrue(ReaderPreferences().flag("autoWebtoon")); assertTrue(ReaderPreferences().flag("showPageNumber"))
+        assertEquals(0.0, ReaderPreferences().number("webtoonPageGap"), 0.0)
+        assertEquals(6.0, ReaderPreferences().number("preloadCount"), 0.0)
+        store.set("profile1", "autoWebtoon", JsonPrimitive(false))
+        store.set("profile1", "showPageNumber", JsonPrimitive(false))
+        store.set("profile1", "webtoonPageGap", JsonPrimitive(12))
+        store.set("profile1", "preloadCount", JsonPrimitive(3))
+        database.close(); database = MediaDatabase(context, "reader-prefs.db"); store = ReaderPreferencesStore(database)
+        val reopened = store.load("profile1").effective
+        assertFalse(reopened.flag("autoWebtoon")); assertFalse(reopened.flag("showPageNumber"))
+        assertEquals(12.0, reopened.number("webtoonPageGap"), 0.0)
+        assertEquals(3.0, reopened.number("preloadCount"), 0.0)
+    }
     @Test fun borderCroppingIsOptInAndSurvivesProfileReopen() = runBlocking<Unit> {
         assertFalse(ReaderPreferences().flag("cropBorders"))
         store.set("profile1", "cropBorders", JsonPrimitive(true))

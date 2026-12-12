@@ -2,8 +2,20 @@ package com.anilili.data.reading
 
 import org.junit.Assert.*
 import org.junit.Test
+import kotlinx.serialization.json.*
 
 class ReaderPagingTest {
+    @Test fun tallDetectionUsesThePinnedThresholdAndHonorsExplicitTitleDirectionAndOptOut() {
+        val defaults = ReaderPreferenceState()
+        assertEquals("ltr", readerImageMode(defaults, 100, 249))
+        assertEquals("webtoon", readerImageMode(defaults, 100, 250))
+        assertEquals("ltr", readerImageMode(defaults))
+        assertEquals("ltr", readerImageMode(defaults.copy(modeOverride = "ltr"), 100, 1000))
+        val disabled = ReaderPreferences(buildJsonObject { put("autoWebtoon", false) })
+        assertEquals("ltr", readerImageMode(ReaderPreferenceState(effective = disabled), 100, 1000))
+        val vertical = ReaderPreferences(buildJsonObject { put("readingMode", "vertical") })
+        assertEquals("vertical", readerImageMode(ReaderPreferenceState(effective = vertical), 100, 1000))
+    }
     @Test fun croppedOriginsAreRealPageEdgesForHorizontalAndVerticalSwipes() {
         val content = SourceContentRect(100, 200, 900, 1800)
         val top = SourceTileViewport(1000, 2000, 400, 400, 1.0, content = content)

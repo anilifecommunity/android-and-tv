@@ -1,5 +1,11 @@
 package com.anilili.data.reading
 
+internal fun readerImageMode(settings: ReaderPreferenceState, firstWidth: Int = 0, firstHeight: Int = 0): String {
+    val mode = settings.effective.text("readingMode")
+    return if (settings.modeOverride == null && settings.effective.flag("autoWebtoon") && mode in setOf("ltr", "rtl") &&
+        firstWidth > 0 && firstHeight.toDouble() / firstWidth >= 2.5) "webtoon" else mode
+}
+
 /** Logical source page order is unchanged; only the gesture that advances it follows direction. */
 internal fun readerHorizontalPageStep(mode: String, forward: Boolean): Int =
     (if (forward) 1 else -1) * (if (mode == "rtl") -1 else 1)

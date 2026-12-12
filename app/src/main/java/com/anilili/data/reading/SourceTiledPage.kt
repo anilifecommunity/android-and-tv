@@ -7,6 +7,7 @@ import com.anilili.data.extensions.MAX_SOURCE_IMAGE_BYTES
 import com.anilili.data.extensions.requireSourceImageDimensions
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 
 internal fun sampledSourceRaster(width: Int, height: Int, maximumBytes: Int): SourceTileBounds {
@@ -31,9 +32,22 @@ internal class SourceTileFrame internal constructor(val tiles: List<Pair<SourceT
 /** Pinned coarse-first page rendering with a native bounded raster fallback and explicit ownership. */
 internal class SourceTiledPage private constructor(val width: Int, val height: Int, val previewSpec: SourceTileBounds,
     private val preview: SourceBitmapLease, private val decoder: SourceTileDecoder?, private val cache: SourceTileCache?,
-    private val detailBytes: Int) {
+    private val detailBytes: Int, private val owner: SourceTiledPage? = null) {
     val pyramid = SourceTilePyramid(width, height, 256)
     private val closed = AtomicBoolean(false)
+    private val references = owner?.references ?: AtomicInteger(1)
+
+    /** The strip may retain live shared resources through an already retired view's handle. */
+    fun retainShared(): SourceTiledPage? {
+        val root = owner ?: this
+        while (true) {
+            val count = root.references.get()
+            if (count == 0) return null
+            check(count < 2000)
+            if (root.references.compareAndSet(count, count + 1))
+                return SourceTiledPage(width, height, previewSpec, preview, decoder, cache, detailBytes, root)
+        }
+    }
 
     suspend fun contentBounds(): SourceContentRect = withContext(Dispatchers.IO) {
         check(!closed.get()) { "Source page is closed" }
@@ -67,7 +81,7 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
     }
 
     suspend fun close() = withContext(NonCancellable + Dispatchers.IO) {
-        if (closed.compareAndSet(false, true)) {
+        if (closed.compareAndSet(false, true) && (owner ?: this@SourceTiledPage).references.decrementAndGet() == 0) {
             try { cache?.close() } finally { try { preview.close() } finally { decoder?.close() } }
         }
     }
