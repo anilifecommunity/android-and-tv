@@ -38,6 +38,11 @@ class NovelDocumentTest {
         assertEquals(250, only.permille(0, false, images[0].pageId, 0.5))
         assertEquals(500, only.permille(0, false, images[0].pageId, 1.0))
         assertEquals(1000, only.permille(0, false, images[1].pageId, 1.0))
+        assertEquals(imageReadingAnchor(images[0].pageId!!, 0.5), only.imageAnchorAt(250))
+        assertEquals(imageReadingAnchor(images[1].pageId!!, 0.0), only.imageAnchorAt(500))
+        assertEquals(imageReadingAnchor(images[1].pageId!!, 0.5), only.imageAnchorAt(750))
+        assertEquals(imageReadingAnchor(images[1].pageId!!, 1.0), only.imageAnchorAt(1000))
+        assertNull(document.imageAnchorAt(500))
     }
 
     @Test fun invalidPlacementsCannotSplitUnicodeReuseAnIdentityOrExceedBounds() {

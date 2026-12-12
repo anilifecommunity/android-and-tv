@@ -228,6 +228,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             val pages = text.illustrations.mapNotNull { it.image }
             val ids = document.illustrations.mapNotNull { it.pageId }
             val imageAnchor = AppGraph.readingProgress.novelImageResume(unit.profileId, unit.media, unit.unitId, document.revision, ids)
+                ?: document.imageAnchorAt(permille)
             AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
             AppGraph.sourceSessions.requireCurrent(requireNotNull(text.authority))
             val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)

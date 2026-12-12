@@ -49,6 +49,15 @@ internal class NovelDocument(val blocks: List<NovelTextBlock>, val length: Int, 
             else offset.coerceIn(0, length).toDouble() + illustrations.count { it.offset <= offset }
         return (position / (length + illustrations.size) * 1000).roundToInt().coerceIn(0, 1000)
     }
+
+    /** Image-only chapters have no text offset to restore from another device. */
+    fun imageAnchorAt(permille: Int): String? {
+        if (length != 0 || illustrations.isEmpty()) return null
+        val position = permille.coerceIn(0, 1000) / 1000.0 * illustrations.size
+        val index = position.toInt().coerceIn(illustrations.indices)
+        val pageId = illustrations[index].pageId ?: return null
+        return imageReadingAnchor(pageId, (position - index).coerceIn(0.0, 1.0))
+    }
 }
 
 private fun novelTextBlocks(text: String, maximum: Int, base: Int = 0): List<NovelTextBlock> {
