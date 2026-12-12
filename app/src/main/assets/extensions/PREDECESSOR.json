@@ -343,6 +343,20 @@
   ],
   "readingTranslationPorts": [
     {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV90cmFuc2xhdGlvbl9sYW5ndWFnZXMuZGFydA==",
+      "upstreamBlob": "4a2ef84b9529e890cb7d2032526fd72e6e9cb373",
+      "originalSha256": "bf78761a1cbc4336769a24b1d364b1953d4b86d86744d0520bf71f0647a3bd53",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingTranslationLanguages.kt",
+      "adaptedSha256": "b17fb27a57a2f15f4cc33ab47e4ae0824725a61b00e91c0442abed54b1acac88"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvbWFuZ2FfdHJhbnNsYXRpb24vbWFuZ2FfdHJhbnNsYXRpb25fbGFuZ3VhZ2VzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "7e8b015aee7be3783f9c06d6026313dbc7854f75",
+      "originalSha256": "0788563eac3ccd2dd7a45edcfa5b07d048fdea19b7d6d513406ac3a54beb88fa",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingTranslationLanguagesTest.kt",
+      "adaptedSha256": "de89be7188e53716cfc50c0513ddd86e51cdd1c74f652c87e88945b23843264a"
+    },
+    {
       "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFuZ2FUcmFuc2xhdGlvbkJyaWRnZS5rdA==",
       "upstreamBlob": "99a26a892668dc7622f5812a2767a339ec2033df",
       "originalSha256": "11068b1cb930a49b29d22f5700ca65c929e8dd4a1e9861b2d523e4c3f54381ae",
