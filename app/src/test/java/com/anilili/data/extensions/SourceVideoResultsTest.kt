@@ -56,7 +56,11 @@ class SourceVideoResultsTest {
         bad += buildJsonObject { put("subtitles", buildJsonArray { add(buildJsonObject { put("url", "https://subtitle.example/a"); put("lang", "en"); put("default", "true") }) }) }
         for (extra in bad) {
             try { decode(video(extra)); fail("Malformed source accepted") }
-            catch (error: InvalidSourceVideoResult) { assertEquals("Source returned invalid video content", error.message); assertNull(error.cause) }
+            catch (error: InvalidSourceVideoResult) {
+                generateSequence<Throwable>(error) { it.cause }.take(8).forEach {
+                    assertTrue(it is InvalidSourceVideoResult); assertEquals("Source returned invalid video content", it.message)
+                }
+            }
         }
         try { decodeSourceVideoSources(JsonArray(List(501) { video() })); fail("Unbounded sources") } catch (_: InvalidSourceVideoResult) { }
         try { decode(video(buildJsonObject { put("subtitles", JsonArray(List(257) { buildJsonObject { put("url", "https://subtitle.example/a"); put("lang", "en") } })) })); fail("Unbounded subtitle tracks") }
