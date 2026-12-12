@@ -274,6 +274,11 @@ internal object LocalStreamProxy {
                 body = rewritten.toResponseBody(type)
                 headers.removeAll("Content-Range").removeAll("Accept-Ranges").set("Content-Length", rewritten.size.toString())
             }
+            if (request.method == "HEAD") {
+                val type = body.contentType()
+                body.close()
+                body = ByteArray(0).toResponseBody(type)
+            }
             source.upstream.requireCurrent()
             leased = sourceBody(source, body, releasePending)
             val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message(reason(code))

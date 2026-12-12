@@ -188,9 +188,14 @@ class SourceVideoProxyTest {
             assertEquals(200, it.code); assertEquals(expected.toByteArray().size.toString(), it.header("Content-Length")); assertEquals("", it.body!!.string())
         }
         assertEquals("GET", server.takeRequest(2, TimeUnit.SECONDS)!!.method)
+        server.enqueue(MockResponse().setBody(original))
+        LocalStreamProxy.sourceCalls(session.key).newCall(Request.Builder().url(caption).head().build()).execute().use {
+            assertEquals(expected.toByteArray().size.toString(), it.header("Content-Length")); assertEquals("", it.body!!.string())
+        }
+        assertEquals("GET", server.takeRequest(2, TimeUnit.SECONDS)!!.method)
         server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 5-9/20").setBody("small"))
         try { get(caption); fail("Partial caption shifted") } catch (_: IOException) { }
-        assertEquals(4, server.requestCount)
+        assertEquals(5, server.requestCount)
     }
 
     @Test fun nativeFactoryNeedsNoLoopbackDnsAndPublishesOnlyOwnedUrisAndSafeHeaders() {
