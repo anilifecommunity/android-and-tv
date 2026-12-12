@@ -62,6 +62,10 @@ object AppGraph {
     private val readingScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     internal val readingDownloads by lazy { ReadingDownloadStore(mediaDatabase) }
     internal val readingChapterFiles by lazy { ReadingChapterFiles(applicationContext, sourceImages, ::requireReadingAccount) }
+    internal val readingNovelExport by lazy { ReadingNovelExport(applicationContext, readingChapterFiles) { account, record ->
+        requireReadingAccount(account)
+        check(readingDownloads.get(account, record.id) == record && !(SettingsStore.hideAdultContent.value && record.isAdult == true))
+    } }
     private val readingDownloadJobs by lazy { ReadingDownloadJobs(applicationContext, ::requireReadingAccount) }
     private val readingDownloadInvalidations by lazy {
         MutableStateFlow(0L).also { revision -> readingScope.launch {

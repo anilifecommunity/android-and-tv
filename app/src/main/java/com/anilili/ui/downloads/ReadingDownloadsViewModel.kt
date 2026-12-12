@@ -9,6 +9,7 @@ import com.anilili.data.profiles.Profiles
 import com.anilili.data.reading.*
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.*
+import com.anilili.playback.PublishedFile
 import com.anilili.ui.sources.SourceImageReaderState
 import com.anilili.ui.sources.SourceNovelReaderState
 import kotlinx.coroutines.*
@@ -23,7 +24,8 @@ internal fun ReadingDownload.offlineUnit(profile: String) = SourceMediaUnit(prof
 internal data class ReadingDownloadsState(val rows: List<ReadingDownload> = emptyList(), val total: Long = 0, val offset: Int = 0,
     val loading: Boolean = true, val busy: Boolean = false, val reader: SourceImageReaderState? = null,
     val message: String? = null, val saveFailed: Boolean = false, val account: AccountScope? = null, val unavailable: Set<String> = emptySet(),
-    val novel: SourceNovelReaderState? = null)
+    val novel: SourceNovelReaderState? = null, val exportChapters: List<ReadingDownload> = emptyList(),
+    val exportProgress: String? = null, val exported: PublishedFile? = null)
 
 internal class ReadingDownloadsViewModel(
     private val database: MediaDatabase = AppGraph.mediaDatabase,
@@ -33,6 +35,9 @@ internal class ReadingDownloadsViewModel(
     private val profile: StateFlow<String?> = Profiles.activeId,
     private val hideAdult: StateFlow<Boolean> = SettingsStore.hideAdultContent,
     private val ready: suspend () -> Unit = { SettingsStore.awaitLoaded() },
+    private val exporter: suspend (AccountScope, List<ReadingDownload>, Boolean, (Int, Int) -> Unit) -> PublishedFile = { account, chapters, numbers, progress ->
+        AppGraph.readingNovelExport.save(account, chapters, numbers, progress)
+    },
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReadingDownloadsState())
     val state = _state.asStateFlow()
@@ -107,7 +112,7 @@ internal class ReadingDownloadsViewModel(
         operation?.cancel(); operation = null
         _state.value.reader?.archive?.close()
         chapterRecords = emptyList(); currentRecord = null
-        _state.update { it.copy(reader = null, novel = null, busy = false, saveFailed = false) }
+        _state.update { it.copy(reader = null, novel = null, busy = false, saveFailed = false, exportChapters = emptyList(), exportProgress = null, exported = null) }
     }
 
     private suspend fun requireOwner(account: AccountScope, mark: Pair<String?, Long>) {
@@ -115,6 +120,51 @@ internal class ReadingDownloadsViewModel(
         database.transaction(account.profileId) { requireAccountScope(account) }
         check(mark == stamp())
     }
+
+    fun prepareExport(record: ReadingDownload) {
+        val account = owner ?: return
+        if (state.value.busy || record.ref.kind != MediaKind.NOVEL || record.status != ReadingDownloadStatus.DONE) return
+        val mark = stamp(); _state.update { it.copy(busy = true, message = null, exported = null) }
+        operation = viewModelScope.launch {
+            try {
+                requireOwner(account, mark)
+                val siblings = downloads.siblings(account, record, hideAdult.value)
+                check(siblings.isNotEmpty())
+                val ordered = withContext(Dispatchers.Default) {
+                    val byUnit = siblings.associateBy { it.unitId }
+                    ascendingReadingChapters(siblings.map { it.offlineUnit(account.profileId) }).map { requireNotNull(byUnit[it.unitId]) }
+                }
+                requireOwner(account, mark)
+                _state.update { it.copy(exportChapters = ordered) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (mark == stamp()) _state.update { it.copy(message = "Downloaded chapters could not be loaded for export.") } }
+            finally { if (mark == stamp()) _state.update { it.copy(busy = false) } }
+        }
+    }
+
+    fun dismissExport() { if (!state.value.busy) _state.update { it.copy(exportChapters = emptyList()) } }
+
+    fun export(ids: Set<String>, includeNumber: Boolean) {
+        val account = owner ?: return
+        if (state.value.busy || ids.isEmpty()) return
+        val chapters = state.value.exportChapters.filter { it.id in ids }
+        if (chapters.size != ids.size) return
+        val mark = stamp(); _state.update { it.copy(busy = true, exportChapters = emptyList(), exportProgress = "Preparing EPUB", message = null) }
+        operation = viewModelScope.launch {
+            try {
+                requireOwner(account, mark)
+                val file = exporter(account, chapters, includeNumber) { done, total ->
+                    if (mark == stamp()) _state.update { it.copy(exportProgress = "Exporting $done of $total chapters") }
+                }
+                requireOwner(account, mark)
+                _state.update { it.copy(exported = file) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (mark == stamp()) _state.update { it.copy(message = "EPUB export failed. Check the selected save location, storage permission and downloaded files, then retry.") } }
+            finally { if (mark == stamp()) _state.update { it.copy(busy = false, exportProgress = null) } }
+        }
+    }
+
+    fun cancelExport() { if (state.value.exportProgress != null) operation?.cancel() }
 
     fun open(record: ReadingDownload) {
         val account = owner ?: return
