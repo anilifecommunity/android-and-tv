@@ -136,7 +136,7 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
                     run {
                         val key = ReadingPageTranslationKey(page.pageId, source, target, engine, provider, page.crop)
                         result = service.translate(key, recognize = {
-                            native.recognize(source, page.crop, load = { page.owner.loadPage(page.page) }, verify = page::verify)
+                            native.recognize(source, page.crop, load = page::load, verify = page::verify)
                         }, translate = { texts ->
                             if (engine == ReadingTranslationEngine.OFFLINE) native.translate(texts, source, target, page::verify)
                             else online.translate(provider, texts, source, target, onlineConsent, page::verify)
@@ -215,6 +215,7 @@ private fun ReaderTranslationLanguagePicker(languages: List<ReadingTranslationLa
 }
 
 internal fun readingTranslationMessage(error: Exception): String = when ((error as? ReadingTranslationException)?.code) {
+    "image_revision_changed" -> "The page bytes changed. Return to chapters and reopen this chapter before translating again."
     "unsupported_android_version" -> "On-device recognition needs Android 6 or newer. Original reading remains available."
     "offline_translation_unavailable" -> "Offline translation is unavailable on this device. Choose online explicitly to send text."
     "missing_google_play_services" -> "Google Play services are unavailable for on-device recognition."

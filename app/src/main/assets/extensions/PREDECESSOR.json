@@ -117,7 +117,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/data/reading/SourceTiledPage.kt",
-      "adaptedSha256": "e8fb635b1ad19fcfc5baf008af6b131dc28225b703a581959061c60f7e10430f"
+      "adaptedSha256": "c4a7354af8348b482a33c7a67aa3e04085dfca901377a4c86344ff7b695820db"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
@@ -138,7 +138,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
-      "adaptedSha256": "900efeb75b6429a3f8f9cae470f85bad202c5f5569c36d29ce9ee213528c2dea"
+      "adaptedSha256": "a943526d07099030e6d99767aa727904c54465a8e30ae613c6289fcee55ac8c0"
     }
   ],
   "readerPreferencePorts": [
@@ -315,7 +315,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
-      "adaptedSha256": "f5532c47b4ea8dc4399cceb2b573ed4601de4731232343feb3bbda16caa95002"
+      "adaptedSha256": "9aadf453979a05e0cd1aa2cca54da40e218e39d644921d2c2e22d346ce973f70"
     }
   ],
   "cropPorts": [
@@ -452,14 +452,14 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/ReaderTranslationDialog.kt",
-      "adaptedSha256": "ab0c2e7e52596a1ea61e52d19da4520d4c329679a6ccbcbfd1ed1a76a771237c"
+      "adaptedSha256": "37b76bd92ea247399c24e5b977337e9d09aa08cb93912e1caf9abe89cb2c5bc8"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/ReaderTranslationPage.kt",
-      "adaptedSha256": "0255fa7bdbd3b0f0d1160dd45c01544f3c9c599f33a64448c1e616c4477aaa65"
+      "adaptedSha256": "ec475c38d1c4d60113448830760034baec6756e3d6368b02f4b1d2c186d96939"
     }
   ],
   "readingTranslationServicePorts": [
@@ -507,7 +507,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceContinuousPages.kt",
-      "adaptedSha256": "758267e741291fb469ce4fb940be484e5508820295582b0d089a19043c781a02"
+      "adaptedSha256": "0d82bef697b925779ba52bf8d4f9005ba16f1d653aa4f616f317fafc45b028dd"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
@@ -668,14 +668,14 @@
       "upstreamBlob": "18fef36c056b8cc61209ad3a1e84d39185667210",
       "originalSha256": "20297d74e24a0815077cd67d894c404a966b22b5b28d68cdc018fa1e7f5492ec",
       "target": "app/src/main/java/com/anilili/data/extensions/SourcePageCache.kt",
-      "adaptedSha256": "efe5182584ce25baa9a0c70c4bbb920aa270e29654da286126638668b3b4937f"
+      "adaptedSha256": "47bb52ada982afcf90abceca44a9df4608f23ebdc13e1e71d10d11bb3719c27e"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9wYWdlX2ZpbGVfY2FjaGUuZGFydA==",
       "upstreamBlob": "18fef36c056b8cc61209ad3a1e84d39185667210",
       "originalSha256": "20297d74e24a0815077cd67d894c404a966b22b5b28d68cdc018fa1e7f5492ec",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceImageRepository.kt",
-      "adaptedSha256": "a99b21974b233c026dc20244d9c5839ac2bcc721cb8104c76eb9ad32d33e87c4"
+      "adaptedSha256": "120c1379ed7e7e221c4925e977d4a949f2006be66279a16f07935353b5ca4cc2"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcGFnZV9maWxlX2NhY2hlX3Rlc3QuZGFydA==",
@@ -689,7 +689,7 @@
       "upstreamBlob": "29047dbf886e1f3a3bf8f8119d4e9d568553638b",
       "originalSha256": "c3a08ff97fffb82789199fa1251416e3f96b97961dc58bbc12784b4282865828",
       "target": "app/src/test/java/com/anilili/data/extensions/SourceImageRepositoryTest.kt",
-      "adaptedSha256": "05075e3732ca8831f04e531db0b8d8ac4fc1a0dcd545c71f18692ec6bb23d682"
+      "adaptedSha256": "9f077f3ea5be06a815d43a741de2768d373c4a44bcc45069967bed1b38beb000"
     }
   ],
   "novelStylePorts": [

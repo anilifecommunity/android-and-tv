@@ -19,6 +19,20 @@ import org.robolectric.shadows.ShadowBitmapFactory
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourceTiledPageTest {
     private val stripKey = "image-sha256-" + "a".repeat(64)
+    @Test fun sharedRenderHandlesRetainTheExactEncodedRevisionAfterRasterFileRelease() = runBlocking<Unit> {
+        val staged = image {}
+        val revision = "c".repeat(64)
+        val image = SourceImageFile(staged.file, staged.width, staged.height, deleteOnClose = false,
+            contentSha256 = revision, release = staged::close)
+        val page = SourceTiledPage.open(image, 1024, openRegion = { null })
+        try {
+            assertEquals(revision, page.contentSha256)
+            val shared = requireNotNull(page.retainShared())
+            page.close()
+            try { assertEquals(revision, shared.contentSha256); shared.frame(emptyList()).close() }
+            finally { shared.close() }
+        } finally { page.close(); staged.close() }
+    }
     @Test fun chapterKeysCannotReuseAnotherChaptersLiveDecoderAtTheSameFlatPosition() = runBlocking<Unit> {
         val opened = mutableListOf<String>()
         val pool = SourceStripPages { key ->
