@@ -12,6 +12,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.sp
+import com.anilili.R
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.*
@@ -41,6 +46,11 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var translationPage by remember(reader) { mutableStateOf<ReaderTranslationPage?>(null) }
     var translationUnavailable by remember(reader) { mutableStateOf(false) }
+    var translated by remember(reader) { mutableStateOf<ReaderPageTranslation?>(null) }
+    var overlay by remember(reader) { mutableStateOf<ReadingTranslationOverlay?>(null) }
+    var showTranslation by remember(reader) { mutableStateOf(true) }
+    var overlayFailed by remember(reader) { mutableStateOf(false) }
+    val overlayFont = with(LocalDensity.current) { 14.sp.toPx() }
     val stripTranslationPage = remember(reader) { arrayOfNulls<() -> ReaderTranslationPage?>(1) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
@@ -102,6 +112,17 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val scope = rememberCoroutineScope()
     val translationService = remember(reader) { ReadingPageTranslationService(scope) }
     DisposableEffect(translationService) { onDispose { translationService.close() } }
+    LaunchedEffect(translated, overlayFont) {
+        overlay = null; overlayFailed = false
+        val value = translated ?: return@LaunchedEffect
+        try {
+            value.page.verify()
+            val size = (overlayFont / value.page.displayScale * ReadingTranslationOverlay.PLANE / value.result.width).toFloat().coerceIn(1f, 4096f)
+            val prepared = withContext(Dispatchers.Default) { ReadingTranslationOverlay.build(value.result, size) }
+            value.page.verify(); overlay = prepared
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { overlayFailed = true }
+    }
     val currentPosition by rememberUpdatedState(onPosition)
     val currentBusy by rememberUpdatedState(busy)
     fun target(step: Int) = if (spreads == null) (page + step).takeIf { it in 0 until reader.pageCount }
@@ -159,6 +180,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         } else if (reader.pageCount > 0 && mode in setOf("vertical", "webtoon")) {
             SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || translationPage != null || message != null,
                 controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape,
+                translation = if (showTranslation) translated else null, overlay = overlay,
                 onTranslationPage = { stripTranslationPage[0] = it }) { chapter, realPage, position ->
                 if (chapter === reader) { page = realPage; fraction = position }
                 currentPosition(chapter.unit, realPage, position)
@@ -198,6 +220,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                     val enabled = !busy && !turning && translationPage == null
                     val resumed = enabled && !it.isEnabled
                     it.isEnabled = enabled; it.configure(preferences, background)
+                    val match = translated?.takeIf { value -> showTranslation && value.page.owner === reader && value.page.page == selectedPage }
+                    it.showTranslation(if (match == null) null else overlay, match?.page?.revision)
                     if (resumed && selectedPage == page) it.requestFocus()
                 },
                     onRelease = { released -> if (views[selectedPage] === released) views.remove(selectedPage); released.dispose() })
@@ -244,16 +268,26 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                     else {
                         val selected = visiblePages.firstOrNull { views[it]?.hasFocus() == true } ?: page
                         val view = views[selected]
-                        view?.translationCrop()?.let { crop -> view.translationRevision()?.let { ReaderTranslationPage(reader, reader, selected, crop, it) } }
+                        view?.translationCrop()?.let { crop -> view.translationRevision()?.let { ReaderTranslationPage(reader, reader, selected, crop, it, view.translationScale() ?: 1.0) } }
                     }
                 translationUnavailable = translationPage == null
             }, enabled = !busy && !turning && reader.pageCount > 0)
+            if (translated != null) {
+                MidnightQuietAction(if (showTranslation) "Show original" else "Show translated page", { showTranslation = !showTranslation })
+                MidnightQuietAction("Read translation text", { translated?.let { translationPage = it.page } })
+            }
         }
         if (translationUnavailable) MidnightInlineNotice("Wait for the visible page to finish loading, then retry translation.")
+        if (overlayFailed) MidnightInlineNotice("The overlay could not be prepared. Full translation text remains available.")
+        if (showTranslation && overlay != null && translated?.google == true)
+            Image(painterResource(R.drawable.google_translate_attribution), "Powered by Google Translate", Modifier.width(264.dp).height(24.dp))
     }
     if (settingsOpen && settings != null) ReaderSettingsDialog(active.unit, settings, onClose = { settingsOpen = false })
     if (chaptersOpen) ReaderChapterPicker(chapters, active.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
-    translationPage?.let { target -> ReaderTranslationDialog(target, translationService) {
+    translationPage?.let { target -> ReaderTranslationDialog(target, translationService,
+        saved = translated?.takeIf { it.page.pageId == target.pageId && it.page.crop == target.crop }, onApply = {
+            translated = it; showTranslation = true; translationPage = null
+        }) {
         translationService.invalidate(); translationPage = null
     } }
 }

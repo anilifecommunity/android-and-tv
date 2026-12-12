@@ -31,6 +31,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private var frame: SourceTileFrame? = null
     private var viewport: SourceTileViewport? = null
     private var contentSha256: String? = null
+    private var translation: ReadingTranslationOverlay? = null
+    private var translationRevision: String? = null
     private var fitMode = initialPreferences.text("fitMode")
     private var cropBorders = initialPreferences.flag("cropBorders")
     private var resumeFraction = initialFraction.coerceIn(0.0, 1.0)
@@ -134,6 +136,11 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         readingTranslationCrop(it.content, it.left, it.top, it.right, it.bottom)
     }
     fun translationRevision(): String? = contentSha256.takeIf { frame != null }
+    fun translationScale(): Double? = viewport?.scale?.takeIf { frame != null }
+    fun showTranslation(overlay: ReadingTranslationOverlay?, revision: String?) {
+        if (translation === overlay && translationRevision == revision) return
+        translation = overlay; translationRevision = revision; invalidate()
+    }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); start() }
     override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
@@ -206,6 +213,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                 fun y(value: Int) = (band.screenTop + (value - band.top) * band.scale).toFloat()
                 canvas.drawBitmap(lease.bitmap, null, RectF(x(spec.left), y(spec.top), x(spec.right), y(spec.bottom)), paint)
             }
+            if (contentSha256 != null && contentSha256 == translationRevision) translation?.draw(canvas, band)
         } finally { canvas.restoreToCount(saved) }
         if (isFocused) {
             canvas.drawRect(2f, 2f, width - 2f, height - 2f, focusPaint)

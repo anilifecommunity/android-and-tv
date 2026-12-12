@@ -60,6 +60,7 @@ private data class StripPosition(val cursor: Int, val fraction: Double, val coun
 internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: ReaderPreferences, paused: Boolean,
     controlsVisible: Boolean, autoScroll: MutableState<Boolean>, onAction: (ReaderTapAction) -> Unit, onMenu: () -> Unit,
     modifier: Modifier, firstShape: SourceStripShape? = null,
+    translation: ReaderPageTranslation? = null, overlay: ReadingTranslationOverlay? = null,
     onTranslationPage: (() -> ReaderTranslationPage?) -> Unit = {}, onPosition: (SourceImageReaderState, Int, Double) -> Unit) {
     val crop = preferences.flag("cropBorders")
     val strip = reader.strip
@@ -175,7 +176,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                 val scale = shape.content.width / (width * zoom)
                 val crop = readingTranslationCrop(shape.content, shape.content.left + horizontal * scale, top,
                     shape.content.left + (horizontal + width) * scale, bottom) ?: return@page null
-                ReaderTranslationPage(reader, source.reader, source.page, crop, revision)
+                ReaderTranslationPage(reader, source.reader, source.page, crop, revision, width * zoom / shape.content.width)
             }) }
             val latestRestored by rememberUpdatedState(restored)
             SideEffect { prepared = restored }
@@ -329,7 +330,11 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                                     position = { painted[band.key] = true }, turn = { false }, failed = { failed[band.key] = true; painted.remove(band.key) },
                                     initialPreferences = fitted, loading = { if (it) painted.remove(band.key) }, contentOverride = band.content
                                 ).also { views[band.key] = it; it.isEnabled = false; it.isFocusable = false; it.contentDescription = "Page ${source.page + 1}" }
-                            }, update = { it.configure(fitted, background) }, onRelease = {
+                            }, update = {
+                                it.configure(fitted, background)
+                                val match = translation?.takeIf { value -> value.page.owner === source.reader && value.page.page == source.page }
+                                it.showTranslation(if (match == null) null else overlay, match?.page?.revision)
+                            }, onRelease = {
                                 if (views[band.key] === it) { views.remove(band.key); painted.remove(band.key) }
                                 it.dispose()
                             })
