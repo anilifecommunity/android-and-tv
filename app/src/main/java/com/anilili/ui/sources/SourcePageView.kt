@@ -127,6 +127,10 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     fun dispose() { disposed = true; stop(); scope.cancel() }
     fun pause() { paused = true; stop() }
 
+    fun translationCrop(): SourceContentRect? = viewport?.takeIf { frame != null }?.let {
+        readingTranslationCrop(it.content, it.left, it.top, it.right, it.bottom)
+    }
+
     override fun onAttachedToWindow() { super.onAttachedToWindow(); start() }
     override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
     override fun onWindowVisibilityChanged(visibility: Int) {

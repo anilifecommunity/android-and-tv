@@ -39,6 +39,9 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var settingsOpen by remember(reader) { mutableStateOf(false) }
     var controlsVisible by remember(reader) { mutableStateOf(true) }
     var chaptersOpen by remember(reader) { mutableStateOf(false) }
+    var translationPage by remember(reader) { mutableStateOf<ReaderTranslationPage?>(null) }
+    var translationUnavailable by remember(reader) { mutableStateOf(false) }
+    val stripTranslationPage = remember(reader) { arrayOfNulls<() -> ReaderTranslationPage?>(1) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
@@ -97,6 +100,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         else -> Color.Black
     }.toArgb()
     val scope = rememberCoroutineScope()
+    val translationService = remember(reader) { ReadingPageTranslationService(scope) }
+    DisposableEffect(translationService) { onDispose { translationService.close() } }
     val currentPosition by rememberUpdatedState(onPosition)
     val currentBusy by rememberUpdatedState(busy)
     fun target(step: Int) = if (spreads == null) (page + step).takeIf { it in 0 until reader.pageCount }
@@ -117,7 +122,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         return true
     }
     fun tapAction(action: ReaderTapAction) {
-        if (currentBusy || turning || settingsOpen || chaptersOpen) return
+        if (currentBusy || turning || settingsOpen || chaptersOpen || translationPage != null) return
         when (action) {
             ReaderTapAction.toggleMenu -> controlsVisible = !controlsVisible
             ReaderTapAction.prevChapter -> active.previous?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
@@ -128,7 +133,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     MidnightPage(onDismiss = onClose) {
         com.anilili.ui.components.IncognitoNotice()
         if (preferences != null) ReaderComfort(preferences)
-        if (preferences != null && mode !in setOf("vertical", "webtoon") && !busy && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
+        if (preferences != null && mode !in setOf("vertical", "webtoon") && !busy && translationPage == null && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
         if (controlsVisible) {
             Text(active.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text((if (reader.preview) "Preview · " else "") + active.chapterLabel, style = MaterialTheme.typography.labelLarge)
@@ -152,8 +157,9 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             MidnightQuietAction("Retry chapter", { onRead(reader.unit, reader.preview) })
             Spacer(Modifier.weight(1f))
         } else if (reader.pageCount > 0 && mode in setOf("vertical", "webtoon")) {
-            SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || message != null,
-                controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape) { chapter, realPage, position ->
+            SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || translationPage != null || message != null,
+                controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape,
+                onTranslationPage = { stripTranslationPage[0] = it }) { chapter, realPage, position ->
                 if (chapter === reader) { page = realPage; fraction = position }
                 currentPosition(chapter.unit, realPage, position)
             }
@@ -189,7 +195,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                         crossPage = { right -> readerSpreadNeighbor(visiblePages, selectedPage, right)?.let { views[it]?.requestFocus() } == true }
                     ).also { views[selectedPage] = it }
                 }, update = {
-                    val enabled = !busy && !turning
+                    val enabled = !busy && !turning && translationPage == null
                     val resumed = enabled && !it.isEnabled
                     it.isEnabled = enabled; it.configure(preferences, background)
                     if (resumed && selectedPage == page) it.requestFocus()
@@ -212,7 +218,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 key(page, retry) {
-                    ReaderAutoScrollControl(preferences, autoScroll, busy || turning || pageLoading || touching || error || message != null || settingsOpen || chaptersOpen,
+                    ReaderAutoScrollControl(preferences, autoScroll, busy || turning || pageLoading || touching || error || message != null || settingsOpen || chaptersOpen || translationPage != null,
                         paged = true, showButton = controlsVisible) {
                         if (currentBusy || turning || pageLoading || touching || error || settingsOpen || chaptersOpen) true else turn(1)
                     }
@@ -232,8 +238,21 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             MidnightQuietAction("Choose chapter", { chaptersOpen = true }, enabled = !busy && chapters.isNotEmpty())
             MidnightQuietAction("Back to chapters", onClose)
             MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = !busy && settings != null)
+            MidnightQuietAction("Translate visible page", {
+                autoScroll.value = false
+                translationPage = if (mode in setOf("vertical", "webtoon")) stripTranslationPage[0]?.invoke()
+                    else {
+                        val selected = visiblePages.firstOrNull { views[it]?.hasFocus() == true } ?: page
+                        views[selected]?.translationCrop()?.let { ReaderTranslationPage(reader, reader, selected, it) }
+                    }
+                translationUnavailable = translationPage == null
+            }, enabled = !busy && !turning && reader.pageCount > 0)
         }
+        if (translationUnavailable) MidnightInlineNotice("Wait for the visible page to finish loading, then retry translation.")
     }
     if (settingsOpen && settings != null) ReaderSettingsDialog(active.unit, settings, onClose = { settingsOpen = false })
     if (chaptersOpen) ReaderChapterPicker(chapters, active.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
+    translationPage?.let { target -> ReaderTranslationDialog(target, translationService) {
+        translationService.invalidate(); translationPage = null
+    } }
 }
