@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
     @Test fun cropRestartWaitsForTheRetiredPageBeforeOpeningAnotherDecoder() = runBlocking<Unit> {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val started = CompletableDeferred<Unit>()
         val closing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -42,9 +42,13 @@ class SourcePageViewTest {
             activity.get().setContentView(view, ViewGroup.LayoutParams(300, 400))
             view.layout(0, 0, 300, 400)
             shadowOf(Looper.getMainLooper()).idle()
-            withTimeout(5000) { started.await() }
+            withTimeout(5000) {
+                while (!started.isCompleted) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+            }
             view.configure(ReaderPreferences(buildJsonObject { put("cropBorders", true) }), android.graphics.Color.BLACK)
-            withTimeout(5000) { closing.await() }
+            withTimeout(5000) {
+                while (!closing.isCompleted) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+            }
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, calls.get())
             release.complete(Unit)
