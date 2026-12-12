@@ -31,6 +31,7 @@ import com.anilili.data.storage.MediaDatabase
 import com.anilili.data.reading.*
 import com.anilili.data.model.ReadingDownload
 import com.anilili.data.model.ReadingDownloadFailure
+import com.anilili.data.model.MediaKind
 import com.anilili.data.storage.AccountScope
 import com.anilili.playback.PlaybackStatus
 import kotlinx.coroutines.*
@@ -76,7 +77,8 @@ object AppGraph {
         ReadingDownloadQueue(readingDownloads, readingDownloadJobs,
             account = { SettingsStore.awaitLoaded(); mediaDatabase.accountScope(Profiles.activeId.value ?: "default") },
             verify = ::requireReadingAccount, paused = paused, invalidations = readingDownloadInvalidations,
-            execute = ::downloadReadingChapter, discard = readingChapterFiles::remove)
+            execute = ::downloadReadingChapter, discard = readingChapterFiles::remove,
+            recover = readingChapterFiles::recoverPublished, committed = readingChapterFiles::cleanupStaging)
     }
     private suspend fun requireReadingAccount(account: AccountScope) {
         SettingsStore.awaitLoaded()
@@ -87,7 +89,20 @@ object AppGraph {
 
     private suspend fun downloadReadingChapter(account: AccountScope, record: ReadingDownload, job: ReadingDownloadJob,
         progress: suspend (ReadingDownload) -> Unit): ReadingDownload {
+        fun requireSpace(additional: Long) {
+            if (com.anilili.playback.DownloadStorage.freeBytes(applicationContext) <= com.anilili.playback.DownloadStorage.HEADROOM_BYTES + additional)
+                throw ReadingDownloadException(ReadingDownloadFailure.STORAGE)
+        }
         val unit = job.unit(account, record)
+        if (record.ref.kind == MediaKind.NOVEL) {
+            requireSpace(2L * MAX_CHAPTER_TEXT_BYTES + 65557)
+            val chapter = sourceCatalog.text(record.sourceOwnerKey, job.route, unit, background = true)
+            val text = readingChapterFiles.saveText(account, record, chapter.text)
+            sourceSessions.requireCurrent(requireNotNull(chapter.authority))
+            progress(record.copy(bytes = text.bytes))
+            requireSpace(text.bytes + 65557)
+            return readingChapterFiles.publish(account, record, emptyList(), text)
+        }
         val pages = sourceCatalog.pages(record.sourceOwnerKey, job.route, unit, background = true)
         check(pages.isNotEmpty())
         val ids = sourcePageIds(pages)
@@ -95,10 +110,6 @@ object AppGraph {
         val next = java.util.concurrent.atomic.AtomicInteger()
         val connections = if (hasConservativeMemoryBudget(applicationContext)) 2 else 4
         val progressLock = Mutex(); var completed = 0; var bytes = 0L
-        fun requireSpace(additional: Long) {
-            if (com.anilili.playback.DownloadStorage.freeBytes(applicationContext) <= com.anilili.playback.DownloadStorage.HEADROOM_BYTES + additional)
-                throw ReadingDownloadException(ReadingDownloadFailure.STORAGE)
-        }
         coroutineScope {
             List(minOf(connections, pages.size)) { launch(Dispatchers.IO) {
                 while (true) {

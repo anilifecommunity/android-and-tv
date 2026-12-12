@@ -21,6 +21,7 @@ import com.anilili.data.storage.AccountScope
 import com.anilili.ui.components.PageTitleBar
 import com.anilili.ui.dialogs.*
 import com.anilili.ui.sources.SourceImageReader
+import com.anilili.ui.sources.SourceNovelReader
 import com.anilili.ui.theme.appCanvas
 import kotlinx.coroutines.*
 
@@ -46,6 +47,11 @@ internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Mo
     }
     state.reader?.takeIf { current }?.let { reader ->
         SourceImageReader(reader, reader.chapters, state.busy, state.message, vm::position, vm::flush, vm::chapter, vm::back,
+            vm::retrySave, if (state.saveFailed) vm::leaveUnsaved else null)
+        return
+    }
+    state.novel?.takeIf { current }?.let { reader ->
+        SourceNovelReader(reader, reader.chapters, state.busy, state.message, vm::novelPosition, vm::chapter, vm::back,
             vm::retrySave, if (state.saveFailed) vm::leaveUnsaved else null)
         return
     }
@@ -88,8 +94,8 @@ internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Mo
                     Text(row.title, style = MaterialTheme.typography.bodyLarge)
                     val status = when (row.status) {
                         ReadingDownloadStatus.QUEUED -> "Queued"
-                        ReadingDownloadStatus.DOWNLOADING -> "Saving ${row.pagesDone} / ${row.pageCount} pages"
-                        ReadingDownloadStatus.DONE -> if (row.id in state.unavailable) "Saved files unavailable" else "Saved · ${row.pageCount} pages"
+                        ReadingDownloadStatus.DOWNLOADING -> if (row.ref.kind == MediaKind.NOVEL) "Saving chapter" else "Saving ${row.pagesDone} / ${row.pageCount} pages"
+                        ReadingDownloadStatus.DONE -> if (row.id in state.unavailable) "Saved files unavailable" else if (row.ref.kind == MediaKind.NOVEL) "Saved chapter" else "Saved · ${row.pageCount} pages"
                         ReadingDownloadStatus.FAILED -> when (row.failure) {
                             ReadingDownloadFailure.STORAGE -> "Not enough storage"
                             ReadingDownloadFailure.BINDING_CHANGED -> "Source information needs to be refreshed"
@@ -98,7 +104,10 @@ internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Mo
                         }
                     }
                     Text("$status · ${Formatter.formatShortFileSize(context, row.bytes)}", style = MaterialTheme.typography.bodyMedium)
-                    if (row.status == ReadingDownloadStatus.DOWNLOADING) LinearProgressIndicator(progress = { row.progress.toFloat() }, modifier = Modifier.fillMaxWidth())
+                    if (row.status == ReadingDownloadStatus.DOWNLOADING) {
+                        if (row.ref.kind == MediaKind.NOVEL) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(progress = { row.progress.toFloat() }, modifier = Modifier.fillMaxWidth())
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (row.status == ReadingDownloadStatus.DONE) {
                             MidnightQuietAction("Read offline", { vm.open(row) }, enabled = !acting && !state.busy && row.id !in state.unavailable)

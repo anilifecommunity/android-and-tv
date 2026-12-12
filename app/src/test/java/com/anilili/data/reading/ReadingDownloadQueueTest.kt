@@ -29,6 +29,7 @@ class ReadingDownloadQueueTest {
     private val invalidations = MutableStateFlow(0)
     private val owner = AccountScope("profile", null)
     private var current = owner
+    @Volatile private var retireAfterCheck = false
     private val sourceOwner = "a".repeat(64)
     private fun units(count: Int): List<SourceMediaUnit> {
         val source = MediaSourceRef("quickjs", "repository", "source", "title", IdentityProvenance("fixture"))
@@ -39,10 +40,13 @@ class ReadingDownloadQueueTest {
     private suspend fun verify(account: AccountScope) {
         check(account == current)
         database.transaction(account.profileId) { requireAccountScope(account) }
+        if (retireAfterCheck) { retireAfterCheck = false; current = AccountScope("another-profile", null); invalidations.value++ }
     }
     private fun queue(discard: suspend (AccountScope, ReadingDownload) -> Unit = { _, _ -> },
+        recover: suspend (AccountScope, ReadingDownload) -> ReadingDownload? = { _, _ -> null },
+        committed: suspend (AccountScope, ReadingDownload) -> Unit = { _, _ -> },
         execute: suspend (AccountScope, ReadingDownload, ReadingDownloadJob, suspend (ReadingDownload) -> Unit) -> ReadingDownload = { _, _, _, _ -> awaitCancellation() }) =
-        ReadingDownloadQueue(store, jobs, { current }, ::verify, paused, invalidations, execute, discard).also(queues::add)
+        ReadingDownloadQueue(store, jobs, { current }, ::verify, paused, invalidations, execute, discard, recover, committed).also(queues::add)
     private suspend fun queued(queue: ReadingDownloadQueue, chapters: List<SourceMediaUnit>) =
         queue.enqueue(owner, sourceOwner, "download", "Series", chapters, false)
     private fun done(record: ReadingDownload) = record.copy(status = ReadingDownloadStatus.DONE, pageCount = 1, pagesDone = 1, bytes = 1, artifactSha256 = "e".repeat(64))
@@ -106,6 +110,53 @@ class ReadingDownloadQueueTest {
         assertNotNull(ReadingProgressStore(database).get(owner.profileId, chapter.media, chapter.unitId))
     }
 
+    @Test fun pausingRetiresTheChapterAndResumingDoesNotRetireItsReplacement() = runBlocking<Unit> {
+        val attempts = AtomicInteger(); val started = CompletableDeferred<Unit>(); val retired = CompletableDeferred<Unit>()
+        val queue = queue { _, record, _, _ ->
+            if (attempts.incrementAndGet() == 1) {
+                started.complete(Unit)
+                try { awaitCancellation() } finally { retired.complete(Unit) }
+            }
+            done(record)
+        }
+        queued(queue, units(1))
+        withTimeout(5000) { paused.subscriptionCount.first { it > 0 } }
+        paused.value = false
+        withTimeout(5000) { started.await() }
+        paused.value = true
+        withTimeout(5000) { retired.await() }
+        waitCount(ReadingDownloadStatus.FAILED, 1)
+        paused.value = false
+        waitCount(ReadingDownloadStatus.DONE, 1)
+        assertEquals(2, attempts.get())
+    }
+
+    @Test fun enqueueDuringRetirementWaitsForTheOldWriterBeforeRecoveringItsRecord() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); val retiring = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val attempts = AtomicInteger()
+        val queue = queue { _, record, _, _ ->
+            if (attempts.incrementAndGet() == 1) {
+                entered.complete(Unit)
+                try { awaitCancellation() }
+                finally { retiring.complete(Unit); withContext(NonCancellable) { release.await() } }
+            }
+            done(record)
+        }
+        try {
+            queued(queue, units(1))
+            withTimeout(5000) { paused.subscriptionCount.first { it > 0 } }
+            paused.value = false; withTimeout(5000) { entered.await() }
+            paused.value = true; withTimeout(5000) { retiring.await() }
+            val before = database.changes.value
+            assertEquals(1, queued(queue, units(2)))
+            assertEquals(before + 1, database.changes.value)
+            assertEquals(1L, store.count(owner, status = ReadingDownloadStatus.DOWNLOADING))
+            release.complete(Unit); waitCount(ReadingDownloadStatus.FAILED, 1)
+            paused.value = false; waitCount(ReadingDownloadStatus.DONE, 2)
+            assertEquals(3, attempts.get())
+        } finally { release.complete(Unit) }
+    }
+
     @Test fun completeQueuedBatchSurvivesRestartAndPermanentFailureNeedsRetry() = runBlocking<Unit> {
         val first = queue(); queued(first, units(2)); first.shutdown()
         val attempts = AtomicInteger()
@@ -131,5 +182,46 @@ class ReadingDownloadQueueTest {
         withTimeout(5000) { retired.await(); queue.active.first { it == null } }
         assertEquals(0L, store.count(current))
         assertEquals(1L, store.count(owner))
+    }
+
+    @Test fun cleanupFailureKeepsCommittedDownloadsAndRollbackNeverCleansInputs() = runBlocking<Unit> {
+        val cleanupCalls = AtomicInteger()
+        val first = queue(committed = { _, _ -> cleanupCalls.incrementAndGet(); throw java.io.IOException("fixture") }) { _, record, _, _ -> done(record) }
+        queued(first, units(1)); paused.value = false
+        waitCount(ReadingDownloadStatus.DONE, 1)
+        withTimeout(5000) { first.message.first { it != null } }
+        assertEquals(1, cleanupCalls.get()); first.shutdown()
+        paused.value = true
+        val row = store.page(owner).single()
+        store.remove(owner, row.id)
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_done BEFORE UPDATE ON reading_downloads WHEN NEW.download_status='done' BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        cleanupCalls.set(0)
+        val second = queue(committed = { _, _ -> cleanupCalls.incrementAndGet() }) { _, record, _, _ -> done(record) }
+        queued(second, units(1)); paused.value = false
+        withTimeout(5000) { database.changes.first { store.page(owner).singleOrNull()?.failure == ReadingDownloadFailure.SOURCE } }
+        assertEquals(0, cleanupCalls.get())
+        assertEquals(ReadingDownloadFailure.SOURCE, store.page(owner).single().failure)
+    }
+
+    @Test fun retirementDuringRecoveryDoesNotConvertTheOldQueueIntoPermanentFailures() = runBlocking<Unit> {
+        val first = queue(); queued(first, units(20)); first.shutdown()
+        val second = queue()
+        retireAfterCheck = true; paused.value = false
+        withTimeout(5000) { invalidations.first { it > 0 } }
+        second.shutdown()
+        assertTrue(store.page(owner).all { it.failure == null })
+        assertEquals(20L, store.count(owner)); assertEquals(0L, store.count(current))
+    }
+
+    @Test fun publishedArtifactsRecoverEvenWhenThePrivateLocatorJobIsGone() = runBlocking<Unit> {
+        val first = queue(); queued(first, units(2)); first.shutdown()
+        val published = store.page(owner).single { it.title == "Chapter 0" }
+        jobs.remove(owner, published)
+        val calls = AtomicInteger()
+        queue(recover = { _, row -> if (row.id == published.id) done(row) else null }) { _, row, _, _ -> calls.incrementAndGet(); done(row) }
+        paused.value = false
+        waitCount(ReadingDownloadStatus.DONE, 2)
+        assertEquals(1, calls.get())
+        assertTrue(store.page(owner).all { it.failure == null })
     }
 }

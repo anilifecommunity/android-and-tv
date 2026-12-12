@@ -25,6 +25,8 @@ internal class ReadingDownloadQueue(
     invalidations: StateFlow<*>,
     private val execute: suspend (AccountScope, ReadingDownload, ReadingDownloadJob, suspend (ReadingDownload) -> Unit) -> ReadingDownload,
     private val discard: suspend (AccountScope, ReadingDownload) -> Unit,
+    private val recover: suspend (AccountScope, ReadingDownload) -> ReadingDownload?,
+    private val committed: suspend (AccountScope, ReadingDownload) -> Unit,
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val operations = Mutex()
@@ -40,11 +42,19 @@ internal class ReadingDownloadQueue(
     val message = _message.asStateFlow()
 
     init {
+        val initialRevision = invalidations.value
         scope.launch {
-            merge(invalidations.drop(1).map { Unit }, paused.drop(1).map { Unit }).collect {
+            var revision = initialRevision
+            combine(invalidations, paused) { _, _ -> Unit }.collect {
                 operations.withLock {
-                    recovery = true
-                    synchronized(activeLock) { running?.job?.cancel(); _active.value = null }
+                    val current = invalidations.value
+                    synchronized(activeLock) {
+                        if (current != revision || paused.value && running?.job?.isActive == true) {
+                            recovery = true
+                            running?.job?.cancel(); _active.value = null
+                        }
+                    }
+                    revision = current
                 }
                 wake.trySend(Unit)
             }
@@ -78,7 +88,7 @@ internal class ReadingDownloadQueue(
         units: List<SourceMediaUnit>, isAdult: Boolean?): Int = withContext(Dispatchers.IO) { operations.withLock {
         verify(owner)
         check(!canceling)
-        if (recovery) { restore(owner); recovery = false }
+        if (recovery && synchronized(activeLock) { running?.job?.isCompleted != false }) { restore(owner); recovery = false }
         require(units.size in 1..20_000 && units.all { it.profileId == owner.profileId && it.unavailable == null })
         val unique = units.associateBy { readingDownloadId(sourceOwnerKey, it) }
         val existing = store.getMany(owner, unique.keys.toList())
@@ -109,33 +119,53 @@ internal class ReadingDownloadQueue(
     } }
 
     private suspend fun restore(owner: AccountScope) {
-        while (store.recoverInterruptedBatch(owner).isNotEmpty()) currentCoroutineContext().ensureActive()
+        while (true) {
+            verify(owner)
+            if (store.recoverInterruptedBatch(owner).isEmpty()) break
+            currentCoroutineContext().ensureActive()
+        }
         var offset = 0
         while (true) {
             val rows = store.page(owner, offset, 500, ReadingDownloadStatus.FAILED)
             if (rows.isEmpty()) break
             val ready = rows.filter { it.failure == null }
             val recovered = ready.map { record ->
-                try { jobs.load(owner, record); record.copy(status = ReadingDownloadStatus.QUEUED) }
+                verify(owner)
+                try { recover(owner, record) ?: run { jobs.load(owner, record); record.copy(status = ReadingDownloadStatus.QUEUED) } }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { record.copy(failure = ReadingDownloadFailure.BINDING_CHANGED) }
+                catch (_: Exception) { verify(owner); record.copy(failure = ReadingDownloadFailure.BINDING_CHANGED) }
             }
+            verify(owner)
             if (recovered.isNotEmpty()) store.putMany(owner, recovered)
-            offset += rows.size - recovered.count { it.status == ReadingDownloadStatus.QUEUED }
+            recovered.filter { it.status == ReadingDownloadStatus.DONE }.forEach { finishCleanup(owner, it) }
+            offset += rows.size - recovered.count { it.status != ReadingDownloadStatus.FAILED }
         }
+        for (record in store.page(owner, limit = 100, status = ReadingDownloadStatus.DONE)) {
+            if (paused.value) break
+            verify(owner)
+            finishCleanup(owner, record)
+        }
+    }
+
+    private suspend fun finishCleanup(owner: AccountScope, record: ReadingDownload) {
+        try { committed(owner, record) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { _message.value = "The chapter is saved, but temporary-file cleanup needs another try. Reopen reading downloads when storage is available." }
     }
 
     private suspend fun download(owner: AccountScope, initial: ReadingDownload) {
         var record = initial.copy(status = ReadingDownloadStatus.DOWNLOADING, pageCount = 0, pagesDone = 0, bytes = 0, failure = null)
         var writtenAt = 0L
         val progressLock = Mutex()
+        var published = false
         try {
             verify(owner)
             store.putMany(owner, listOf(record)); _active.value = ReadingDownloadActivity(owner, record)
-            val job = try { jobs.load(owner, record) }
+            val recovered = recover(owner, record)
+            val job = if (recovered == null) try { jobs.load(owner, record) }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { throw ReadingDownloadException(ReadingDownloadFailure.BINDING_CHANGED) }
-            val finished = execute(owner, record, job) { progress -> progressLock.withLock {
+                catch (_: Exception) { throw ReadingDownloadException(ReadingDownloadFailure.BINDING_CHANGED) } else null
+            val finished = recovered ?: execute(owner, record, requireNotNull(job)) { progress -> progressLock.withLock {
                 currentCoroutineContext().ensureActive(); verify(owner)
                 check(progress.id == initial.id && progress.status == ReadingDownloadStatus.DOWNLOADING)
                 record = progress.copy(pagesDone = maxOf(record.pagesDone, progress.pagesDone), bytes = maxOf(record.bytes, progress.bytes))
@@ -146,9 +176,11 @@ internal class ReadingDownloadQueue(
             verify(owner)
             check(finished.id == initial.id && finished.status == ReadingDownloadStatus.DONE)
             store.putMany(owner, listOf(finished))
+            published = true
+            finishCleanup(owner, finished)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
-                runCatching { store.putMany(owner, listOf(record.copy(status = ReadingDownloadStatus.FAILED, failure = null))) }
+                if (!published) runCatching { store.putMany(owner, listOf(record.copy(status = ReadingDownloadStatus.FAILED, failure = null))) }
                 if (cancelled is SourceWorkCancelled) {
                     operations.withLock { recovery = true }
                     delay(250); wake.trySend(Unit)
@@ -157,7 +189,10 @@ internal class ReadingDownloadQueue(
             throw cancelled
         } catch (failure: Exception) {
             val reason = (failure as? ReadingDownloadException)?.reason ?: ReadingDownloadFailure.SOURCE
-            runCatching { store.putMany(owner, listOf(record.copy(status = ReadingDownloadStatus.FAILED, failure = reason))) }
+            withContext(NonCancellable) {
+                val retired = runCatching { verify(owner) }.isFailure
+                if (!published) runCatching { store.putMany(owner, listOf(record.copy(status = ReadingDownloadStatus.FAILED, failure = if (retired) null else reason))) }
+            }
         } finally { _active.value = null }
     }
 

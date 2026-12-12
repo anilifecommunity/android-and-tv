@@ -99,7 +99,7 @@ internal fun ReadingDownloadDialog(owner: String, chapters: List<SourceMediaUnit
         PageSearch(query, { query = it.take(512) }, "Find a chapter or group", "Clear chapter search")
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
         if (endpoint == null) item { Column {
-            MidnightSettingRow("Scanlator group", value = group?.ifEmpty { "Ungrouped" } ?: "All groups", onClick = { groupPicker = true })
+            MidnightSettingRow("Release group", value = group?.ifEmpty { "Ungrouped" } ?: "All groups", onClick = { groupPicker = true })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MidnightQuietAction("All shown", { selected = selected + shown?.availableIds().orEmpty() }, enabled = shown?.chapters?.isNotEmpty() == true && !submitting)
                 MidnightQuietAction("First 10 shown", { selected = selected + shown?.nextIds(0, 10).orEmpty() }, enabled = shown?.chapters?.isNotEmpty() == true && !submitting)
@@ -143,6 +143,6 @@ internal fun ReadingDownloadDialog(owner: String, chapters: List<SourceMediaUnit
         }
         MidnightQuietAction(if (endpoint != null) "Back" else "Close", { if (endpoint != null) endpoint = null else onClose() })
     }
-    if (groupPicker) MidnightChoicePicker("Reading", "Scanlator group", listOf<String?>(null) + groups, group,
+    if (groupPicker) MidnightChoicePicker("Reading", "Release group", listOf<String?>(null) + groups, group,
         label = { it?.ifEmpty { "Ungrouped" } ?: "All groups" }, onSelect = { group = it; groupPicker = false }, onDismiss = { groupPicker = false })
 }

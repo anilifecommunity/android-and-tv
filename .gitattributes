@@ -67,3 +67,4 @@ app/src/main/java/com/anilili/ui/downloads/ReadingDownloadsViewModel.kt text eol
 app/src/main/java/com/anilili/ui/sources/ReadingDownloadDialog.kt text eol=lf
 app/src/test/java/com/anilili/data/reading/ReadingDownloadSelectionTest.kt text eol=lf
 app/src/test/java/com/anilili/ui/downloads/ReadingDownloadsViewModelTest.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingNovelFilesTest.kt text eol=lf
