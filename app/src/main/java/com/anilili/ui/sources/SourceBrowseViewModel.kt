@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.*
 internal class SourceNovelReaderState(val unit: SourceMediaUnit, val preview: Boolean,
     val document: NovelDocument? = null, val offset: Int = 0, val previous: SourceMediaUnit? = null, val next: SourceMediaUnit? = null,
     val chapterLabel: String = "", val account: AccountScope? = null, val chapters: List<SourceMediaUnit> = emptyList(),
-    val images: SourceImageReaderState? = null, val imageAnchor: String? = null)
+    val images: SourceImageReaderState? = null, val imageAnchor: String? = null, val hasSavedPosition: Boolean = false)
 
 internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Boolean, val pages: List<SourcePageImage> = emptyList(),
     val pageIds: List<String> = emptyList(), val page: Int = 0, val fraction: Double = 0.0, val previous: SourceMediaUnit? = null,
@@ -234,7 +234,8 @@ internal class SourceBrowseViewModel(private val owner: String,
             val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
             if (current(epoch, snapshot)) _state.update { it.copy(reader = SourceNovelReaderState(unit, preview, document, anchor,
                 reader.previous, reader.next, reader.chapterLabel, account, reader.chapters,
-                images = SourceImageReaderState(unit, preview, pages = pages, pageIds = ids, account = account), imageAnchor = imageAnchor)) }
+                images = SourceImageReaderState(unit, preview, pages = pages, pageIds = ids, account = account), imageAnchor = imageAnchor,
+                hasSavedPosition = offset != null || permille > 0)) }
         }
     }
 

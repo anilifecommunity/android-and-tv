@@ -7,7 +7,53 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NovelPaginationTest {
+    private fun image(index: Int, offset: Int) = NovelIllustration(offset, "image-sha256-" + index.toString(16).padStart(64, '0'), "")
     private fun slices(text: String, pages: NovelPagination) = (0 until pages.size).map { text.substring(pages.start(it), pages.end(it)) }
+
+    @Test fun mixedBookPagesKeepSourceOrderAndDistinguishCoverTextAndImageResumes() = runBlocking {
+        val text = "abcdef"
+        val images = listOf(image(1, 0), image(2, 3), image(3, 3), image(4, 6))
+        val document = novelDocument(text, illustrations = images)
+        val pages = paginateNovelDocument(document) { start, end -> end - start <= 2 }
+        assertEquals(listOf("", "ab", "c", "", "", "de", "f", ""), slices(text, pages))
+        assertEquals(text, slices(text, pages).joinToString(""))
+        assertEquals(images, pages.illustrations.values.toList())
+        assertEquals(listOf(0, 3, 4, 7), pages.illustrations.keys.toList())
+        assertEquals(0, pages.restoredPage(0, null, false))
+        assertEquals(1, pages.restoredPage(0, null, true))
+        assertEquals(5, pages.restoredPage(3, null, true))
+        assertEquals(4, pages.restoredPage(3, imageReadingAnchor(images[2].pageId!!, 0.5), true))
+        for (offset in text.indices) {
+            val page = pages.pageAt(offset)
+            assertNull(pages.illustrations[page])
+            assertTrue(offset in pages.start(page) until pages.end(page))
+        }
+    }
+
+    @Test fun imageOnlyAndUnicodeChaptersDoNotCreateEmptyTextPagesOrSplitCharacters() = runBlocking {
+        val images = listOf(image(1, 0), image(2, 0))
+        val only = paginateNovelDocument(novelDocument("", illustrations = images)) { _, _ -> error("Image measured as text") }
+        assertEquals(2, only.size); assertEquals(images, only.illustrations.values.toList())
+        assertEquals(1, only.restoredPage(0, imageReadingAnchor(images[1].pageId!!, 0.7), true))
+        val text = "a📚bc"
+        val pages = paginateNovelDocument(novelDocument(text, illustrations = listOf(image(1, 1), image(2, 3)))) { start, end -> end - start <= 2 }
+        assertEquals(text, slices(text, pages).joinToString(""))
+        assertTrue(slices(text, pages).all { Charsets.UTF_8.newEncoder().canEncode(it) })
+    }
+
+    @Test fun mixedIndexesKeepTheGlobalBoundAndCancelDuringTextMeasurement() = runBlocking {
+        try {
+            paginateNovelDocument(novelDocument("x".repeat(131_072), illustrations = listOf(image(1, 0)))) { start, end -> end - start == 1 }
+            fail("Combined image and text index exceeded its bound")
+        } catch (_: IllegalStateException) { }
+        var calls = 0
+        val job = launch {
+            paginateNovelDocument(novelDocument("text", illustrations = listOf(image(1, 0)))) { _, _ ->
+                calls++; currentCoroutineContext().cancel(); true
+            }
+        }
+        job.join(); assertTrue(job.isCancelled); assertEquals(1, calls)
+    }
 
     @Test fun longChaptersAreContiguousWordBoundedPagesWithoutDroppedCharacters() = runBlocking {
         val text = (0..199).joinToString(" ") { "Sentence $it has quite a few words." }

@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.anilili.data.reading.*
+import com.anilili.data.AppGraph
 import com.anilili.ui.adaptive.focusHighlight
 import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.*
@@ -34,9 +36,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 @Composable
-internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, preferences: ReaderPreferences,
+internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, restoredImageAnchor: String?, hasSavedPosition: Boolean,
+    images: SourceImageReaderState?, preferences: ReaderPreferences,
     autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, controlsVisible: Boolean,
-    onAction: (ReaderTapAction) -> Unit, modifier: Modifier, onPosition: (Int, Int) -> Unit) {
+    onAction: (ReaderTapAction) -> Unit, modifier: Modifier, onPosition: (Int, Int, String?) -> Unit) {
     val background = novelReaderBackground(preferences)
     val style = novelReaderStyle(preferences, background)
     val measuredStyle = remember(style) { style.copy(color = Color.Unspecified) }
@@ -51,11 +54,16 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
     var failed by remember(document) { mutableStateOf(false) }
     var retry by remember(document) { mutableIntStateOf(0) }
     var touching by remember(document) { mutableStateOf(false) }
+    var pagerOwnsFocus by remember(document) { mutableStateOf(true) }
     var restoreAnchor by remember(document) { mutableIntStateOf(restoredOffset) }
+    var restoreImage by remember(document) { mutableStateOf(restoredImageAnchor) }
     val latestAnchor by rememberUpdatedState(restoredOffset)
+    val latestImage by rememberUpdatedState(restoredImageAnchor)
+    val latestKnown by rememberUpdatedState(hasSavedPosition)
     val currentPaused by rememberUpdatedState(paused)
     val currentPosition by rememberUpdatedState(onPosition)
     val painted = remember(document) { mutableStateMapOf<Int, Boolean>() }
+    val imagePositions = remember(document) { mutableStateMapOf<Int, Double>() }
     val pager = rememberPagerState(pageCount = { pages?.size ?: 1 })
     suspend fun turn(step: Int): Boolean {
         val count = pages?.size ?: return false
@@ -71,13 +79,18 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
         var lastPage: Int? = null
         var offset = restoreAnchor
         snapshotFlow { Triple(pager.settledPage, pager.isScrollInProgress,
-            restored && !currentPaused && painted[pager.settledPage] == true) }.collect { (page, moving, ready) ->
+            restored && !currentPaused && painted[pager.settledPage] == true) to imagePositions[pager.settledPage] }.collect { (status, fraction) ->
+            val (page, moving, ready) = status
             if (ready && !moving && page in 0 until pagination.size) {
                 if (lastPage != page) {
                     offset = if (lastPage == null) restoreAnchor.coerceIn(pagination.start(page), pagination.end(page)) else pagination.start(page)
                     lastPage = page
                 }
-                currentPosition(offset, document.permille(offset, page == pagination.size - 1))
+                val image = pagination.illustrations[page]
+                if (image == null) currentPosition(offset, document.permille(offset, page == pagination.size - 1), null)
+                else if (image.pageId != null && fraction != null) currentPosition(image.offset,
+                    document.permille(image.offset, page == pagination.size - 1 && fraction == 1.0, image.pageId, fraction),
+                    imageReadingAnchor(image.pageId, fraction))
             }
         }
     }
@@ -101,13 +114,16 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
             LaunchedEffect(document, measurer, width, height, measuredStyle, gap, letter, word, retry) {
                 pages = null; restored = false; failed = false; painted.clear()
                 val anchor = latestAnchor
+                val imageAnchor = latestImage
+                val known = latestKnown
                 try {
                     val next = withContext(Dispatchers.Default) {
                         measureGate.withLock { layoutNovelPages(document, measurer, measuredStyle, width, height, gap, letter, word) }
                     }
                     restoreAnchor = anchor
+                    restoreImage = imageAnchor
                     pages = next
-                    pager.scrollToPage(next.pageAt(anchor))
+                    pager.scrollToPage(next.restoredPage(anchor, imageAnchor, known))
                     restored = true
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: OutOfMemoryError) { pages = null; failed = true }
@@ -134,7 +150,7 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
                                     touching = false
                                 }
                             } finally { touching = false }
-                        }.onPreviewKeyEvent { event ->
+                        }.onFocusChanged { pagerOwnsFocus = it.isFocused }.onPreviewKeyEvent { event ->
                             if (!paused && event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
                                 onMenu(); return@onPreviewKeyEvent true
                             }
@@ -145,17 +161,42 @@ internal fun NovelBookPages(document: NovelDocument, restoredOffset: Int, prefer
                                 Key.DirectionLeft -> readerHorizontalPageStep(if (direction == LayoutDirection.Rtl) "rtl" else "ltr", false)
                                 else -> 0
                             }
-                            if (!paused && restored && event.type == KeyEventType.KeyDown && step != 0 &&
+                            if (!paused && restored && pagerOwnsFocus && event.type == KeyEventType.KeyDown && step != 0 &&
                                 pager.settledPage + step in 0 until pagination.size) { scope.launch { turn(step) }; true } else false
                         }.focusable()) { page ->
-                    val blocks = remember(document, pagination, page) { document.sliceBlocks(pagination.start(page), pagination.end(page)) }
                     DisposableEffect(pagination, page) { onDispose { painted.remove(page) } }
-                    Column(Modifier.fillMaxWidth()) {
+                    val illustration = pagination.illustrations[page]
+                    if (illustration != null) {
+                        val sourcePage = illustration.pageId?.let { images?.pageIds?.indexOf(it) } ?: -1
+                        if (images == null || sourcePage < 0) Column(Modifier.fillMaxSize()) {
+                            MidnightInlineNotice("Illustration unavailable: unsupported image reference.")
+                            if (illustration.alt.isNotBlank()) Text(illustration.alt, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            val initial = imagePositions[page] ?: parseImageReadingAnchor(restoreImage)
+                                ?.takeIf { it.first == illustration.pageId }?.second ?: 0.0
+                            NovelIllustrationView(images, sourcePage, illustration.alt, initial, preferences,
+                                paused || !restored || pager.isScrollInProgress || pager.settledPage != page, controlsVisible,
+                                AppGraph.isTv && restored && pager.settledPage == page, Modifier.fillMaxSize(),
+                                onPosition = { fraction ->
+                                    painted[page] = fraction != null
+                                    if (fraction != null) imagePositions[page] = fraction
+                                }, onTurn = { step ->
+                                    val target = page + step
+                                    if (paused || !restored || pager.isScrollInProgress || target !in 0 until pagination.size) false
+                                    else { scope.launch { turn(step) }; true }
+                                }, onAction = onAction)
+                        }
+                    } else {
+                      val blocks = remember(document, pagination, page) {
+                          document.sliceBlocks(pagination.start(page), pagination.end(page)).filter { it.illustration == null }
+                      }
+                      Column(Modifier.fillMaxWidth()) {
                         for (block in blocks) {
                             val text = remember(document, block, letter, word) { novelWordSpacing(block.text, letter, word, document.styles, block.start) }
                             Text(text, Modifier.padding(bottom = if (block.paragraphEnd) paragraph else 0.dp), style = style,
                                 onTextLayout = { painted[page] = true })
                         }
+                      }
                     }
                 }
             } else if (failed) {
