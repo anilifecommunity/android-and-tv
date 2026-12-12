@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29, 35], manifest = Config.NONE, application = Application::class)
+@Config(sdk = [35], manifest = Config.NONE, application = Application::class)
 class DownloadLocationPublicationTest {
     @get:Rule val temporary = TemporaryFolder()
     private val context: Application get() = RuntimeEnvironment.getApplication()

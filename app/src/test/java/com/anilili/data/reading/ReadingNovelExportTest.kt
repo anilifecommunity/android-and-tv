@@ -15,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowStatFs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
@@ -38,6 +39,7 @@ class ReadingNovelExportTest {
         root.deleteRecursively()
         files = ReadingChapterFiles(context, SourceImageRepository(context, true, {}, broker = { error("Export must not use HTTP") })) { check(it == current) }
         previous = DownloadLocations.current(context); destination = temporary.newFolder("destination")
+        ShadowStatFs.registerStats(destination.absolutePath, 1_000_000, 1_000_000, 1_000_000)
         DownloadLocations.setLocation(context, DownloadLocation.AppDirectory(destination.path))
     }
     @After fun stop() { DownloadLocations.setLocation(context, previous); root.deleteRecursively() }
@@ -76,5 +78,14 @@ class ReadingNovelExportTest {
         files.open(account, chapter).use { assertEquals("Owned text 1", it.text()) }
         val scratch = DownloadLocations.scratchDirectory(context, DownloadLocations.current(context))
         assertFalse(scratch.listFiles().orEmpty().any { it.name.startsWith("reading-") })
+    }
+
+    @Test fun aFullDestinationRejectsPublicationAndKeepsTheOwnedDownload() = runBlocking<Unit> {
+        val chapter = saved(1)
+        ShadowStatFs.registerStats(destination.absolutePath, 0, 0, 0)
+        try { ReadingNovelExport(context, files) { owner, _ -> check(owner == current) }.save(account, listOf(chapter), false) { _, _ -> }; fail("Full destination accepted") }
+        catch (_: IllegalStateException) { }
+        assertFalse(destination.walkTopDown().any { it.isFile })
+        files.open(account, chapter).use { assertEquals("Owned text 1", it.text()) }
     }
 }
