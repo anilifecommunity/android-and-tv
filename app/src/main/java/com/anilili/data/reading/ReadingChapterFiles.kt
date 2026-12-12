@@ -56,13 +56,17 @@ internal data class ReadingChapterManifest(val id: String, val kind: MediaKind, 
     val archiveBytes: Long, val archiveSha256: String, val version: Int = 1, val text: ReadingChapterTextResource? = null) {
     init {
         require(version == 1 && READING_DOWNLOAD_HASH.matches(id) && kind in READING_DOWNLOAD_KINDS)
-        require(if (kind == MediaKind.NOVEL) text != null else text == null && pages.isNotEmpty())
-        require(pages.size <= 2000 && pages.map { it.pageId }.distinct().size == pages.size)
-        require(pages.map { it.name } == pages.indices.map { pageName(it) })
-        if (text != null && text.illustrations.isNotEmpty()) require(text.illustrations.mapNotNull { it.pageId } == pages.map { it.pageId })
+        validateChapterResources(kind, pages, text)
         require(archiveBytes in 1..archiveLimit(pages, text) && READING_DOWNLOAD_HASH.matches(archiveSha256))
     }
     override fun toString() = "ReadingChapterManifest"
+}
+
+private fun validateChapterResources(kind: MediaKind, pages: List<ReadingChapterPage>, text: ReadingChapterTextResource?) {
+    require(if (kind == MediaKind.NOVEL) text != null else text == null && pages.isNotEmpty())
+    require(pages.size <= 2000 && pages.map { it.pageId }.distinct().size == pages.size)
+    require(pages.map { it.name } == pages.indices.map { pageName(it) })
+    if (text != null && text.illustrations.isNotEmpty()) require(text.illustrations.mapNotNull { it.pageId } == pages.map { it.pageId })
 }
 
 private fun archiveLimit(pages: List<ReadingChapterPage>, text: ReadingChapterTextResource?) =
@@ -204,9 +208,8 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     /** Manifest is published last. Commit the returned record to the index before cleaning loose pages. */
     suspend fun publish(account: AccountScope, record: ReadingDownload, pages: List<ReadingChapterPage>, text: ReadingChapterTextResource? = null): ReadingDownload = guarded(account) {
         writes.withLock {
-            require(record.status != ReadingDownloadStatus.DONE && pages.size <= 2000)
-            require(pages.map { it.name } == pages.indices.map { pageName(it) } && pages.map { it.pageId }.distinct().size == pages.size)
-            require(if (record.ref.kind == MediaKind.NOVEL) text != null else text == null && pages.isNotEmpty())
+            require(record.status != ReadingDownloadStatus.DONE)
+            validateChapterResources(record.ref.kind, pages, text)
             val directory = directory(account, record)
             val archive = child(directory, "chapter.cbz")
             val partial = child(directory, "chapter.cbz.part")

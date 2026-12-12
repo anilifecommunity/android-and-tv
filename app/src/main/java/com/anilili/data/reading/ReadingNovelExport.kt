@@ -28,15 +28,20 @@ internal class ReadingNovelExport(private val context: Context, private val file
         val output = File(directory, "book.epub")
         var published: PublishedFile? = null
         var accepted = false
+        var opened: ReadingArchiveSession? = null
         try {
             NovelEpub.write(output, first.seriesTitle, chapters.map { EpubChapter(it.title, it.sourceOrdinal) }, includeNumber,
                 verify = { currentCoroutineContext().ensureActive(); verify(account, first) },
                 load = { index ->
                     val chapter = chapters[index]; verify(account, chapter)
-                    val session = files.open(account, chapter)
-                    try { EpubText(session.text(), requireNotNull(session.manifest.text).styles).also { verify(account, chapter); progress(index + 1, chapters.size) } }
-                    finally { withContext(NonCancellable) { session.closeAndJoin() } }
+                    opened?.closeAndJoin()
+                    if (index > 0) progress(index, chapters.size)
+                    val session = files.open(account, chapter).also { opened = it }
+                    val descriptor = requireNotNull(session.manifest.text)
+                    EpubText(session.text(), descriptor.styles, descriptor.illustrations, session).also { verify(account, chapter) }
                 })
+            opened?.closeAndJoin(); opened = null
+            progress(chapters.size, chapters.size)
             chapters.forEach { verify(account, it) }
             val free = DownloadLocations.freeBytes(context, location)
             check(free == null || free >= output.length() + 1024 * 1024)
@@ -49,7 +54,10 @@ internal class ReadingNovelExport(private val context: Context, private val file
             requireNotNull(published)
         } finally {
             try {
-                if (!accepted) published?.let { withContext(NonCancellable) { DownloadLocationFiles.delete(context, it.uri) } }
+                withContext(NonCancellable) {
+                    try { opened?.closeAndJoin() }
+                    finally { if (!accepted) published?.let { DownloadLocationFiles.delete(context, it.uri) } }
+                }
             } finally {
                 output.delete(); directory.listFiles().orEmpty().filter { it.name.startsWith("epub-") && it.name.endsWith(".part") }.forEach { it.delete() }
                 directory.delete()

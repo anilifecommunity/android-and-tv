@@ -35,8 +35,12 @@ class ReadingChapterFilesTest {
     }
     private fun pageId(index: Int) = "image-sha256-" + index.toString(16).padStart(64, '0')
     private fun owned(name: String): File = root.walkTopDown().single { it.isFile && it.name == name }
-    private suspend fun save(index: Int, bytes: ByteArray = png): ReadingChapterPage =
-        images.stage(validate = {}) { it.write(bytes) }.use { files.savePage(account, record, index, pageId(index), it) }
+    private suspend fun save(index: Int, bytes: ByteArray = png, target: ReadingDownload = record): ReadingChapterPage =
+        images.stage(validate = {}) { it.write(bytes) }.use { files.savePage(account, target, index, pageId(index), it) }
+    private fun novel(): ReadingDownload {
+        val source = requireNotNull(record.ref.sourceRef)
+        return record.copy(ref = MediaRef(MediaKind.NOVEL, source.mediaKey(MediaKind.NOVEL), emptyList(), sourceRef = source))
+    }
     private suspend fun unavailable(block: suspend () -> Unit) {
         try { block(); fail("Invalid chapter accepted") } catch (failure: IOException) {
             assertFalse(failure.message.orEmpty().contains(root.path))
@@ -50,6 +54,59 @@ class ReadingChapterFilesTest {
         files = ReadingChapterFiles(context, images) { check(it == account) }
     }
     @After fun stop() { root.deleteRecursively(); staging.deleteRecursively() }
+
+    @Test fun illustratedNovelsKeepExactTextStylesAndOwnedImagesAfterCleanup() = runBlocking<Unit> {
+        val record = novel()
+        val body = "ab📚 cd"
+        val styles = listOf(NovelInlineStyle(0, 4, bold = true))
+        val placements = listOf(NovelIllustration(0, pageId(0), "Cover"), NovelIllustration(4, null, "Unavailable"),
+            NovelIllustration(4, pageId(1), "Two & <literal>"))
+        val pages = listOf(save(0, target = record), save(1, png + byteArrayOf(42), record))
+        val text = files.saveText(account, record, body, styles, placements)
+        val done = files.publish(account, record, pages, text)
+        assertEquals(0, done.pageCount); assertEquals(0, done.pagesDone)
+        files.cleanupStaging(account, done)
+        assertEquals(setOf("chapter.cbz", "manifest.json"), root.walkTopDown().filter { it.isFile }.map { it.name }.toSet())
+        files.open(account, done).use { session ->
+            assertEquals(body, session.text())
+            assertEquals(placements, session.manifest.text!!.illustrations)
+            val document = novelDocument(session.text(), session.manifest.text!!.styles, session.manifest.text!!.illustrations)
+            assertEquals(novelDocument(body).revision, document.revision)
+            assertEquals(styles, document.styles)
+            session.page(1).use { assertArrayEquals(png + byteArrayOf(42), it.file.readBytes()) }
+        }
+        assertTrue(files.available(account, done)); assertTrue(staging.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun imageOnlyNovelsPublishARealZeroByteTextEntryAndResumeItWithoutReplacement() = runBlocking<Unit> {
+        val record = novel()
+        val pages = listOf(save(0, target = record), save(1, target = record))
+        val placements = pages.map { NovelIllustration(0, it.pageId, "") }
+        val text = files.saveText(account, record, "", illustrations = placements)
+        assertEquals(0L, text.bytes); assertEquals(0L, text.crc32); assertEquals(extensionSha256(ByteArray(0)), text.sha256)
+        assertEquals(text, files.saveText(account, record, "", illustrations = placements))
+        val done = files.publish(account, record, pages, text)
+        files.cleanupStaging(account, done)
+        files.open(account, done).use { session ->
+            assertEquals("", session.text())
+            val document = novelDocument(session.text(), illustrations = session.manifest.text!!.illustrations)
+            assertTrue(document.hasContent); assertEquals(2, document.illustrations.size)
+            assertEquals(imageReadingAnchor(pages[1].pageId, 0.5), document.imageAnchorAt(750))
+            session.page(0).use { assertArrayEquals(png, it.file.readBytes()) }
+        }
+    }
+
+    @Test fun emptyDanglingAndSplitUnicodeIllustrationsCannotPublishOrDestroyStaging() = runBlocking<Unit> {
+        val record = novel()
+        unavailable { files.saveText(account, record, "") }
+        unavailable { files.saveText(account, record, " \n", illustrations = listOf(NovelIllustration(0, null, ""))) }
+        unavailable { files.saveText(account, record, "ab📚", illustrations = listOf(NovelIllustration(3, pageId(0), ""))) }
+        val page = save(0, target = record)
+        val text = files.saveText(account, record, "text", illustrations = listOf(NovelIllustration(0, pageId(1), "")))
+        unavailable { files.publish(account, record, listOf(page), text) }
+        assertTrue(owned("00000.image").isFile); assertTrue(owned("chapter.txt").isFile)
+        assertFalse(root.walkTopDown().any { it.name == "manifest.json" || it.name == "chapter.cbz" || it.name.endsWith(".part") })
+    }
 
     @Test fun completePagesRoundTripThroughStoredArchiveWithoutLoosePages() = runBlocking<Unit> {
         val second = png + byteArrayOf(42)
