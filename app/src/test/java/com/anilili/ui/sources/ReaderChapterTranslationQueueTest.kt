@@ -11,6 +11,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderChapterTranslationQueueTest {
+    @Test fun closingChapterWorkCannotCancelTheParentReaderScope() {
+        val parent = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val queue = ReaderChapterTranslationQueue(parent, reader(1), { error("No explicit pass") }, {})
+        try { queue.close(); assertTrue(parent.isActive) } finally { queue.close(); parent.cancel() }
+    }
+    @Test fun optionalMemoryFailurePausesWithoutCancellingTheReaderAndNeedsExplicitResume() = runBlocking<Unit> {
+        val parent = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined); val owner = reader(1)
+        var calls = 0
+        val queue = ReaderChapterTranslationQueue(parent, owner, {
+            if (++calls == 1) throw OutOfMemoryError("fixture")
+            translated(owner, it)
+        }, {})
+        try {
+            queue.start(0)
+            val paused = queue.finished()
+            assertEquals(ReaderChapterTranslationIssue.MEMORY_LIMIT, paused.issue); assertEquals(0, paused.completed)
+            assertTrue(parent.isActive); assertEquals(1, calls)
+            assertTrue(queue.start(0)); assertEquals(1, queue.finished().completed); assertEquals(2, calls)
+        } finally { queue.close(); parent.cancel() }
+    }
     private val source = MediaSourceRef("js", "repository", "source", "show", IdentityProvenance("fixture"))
     private val media = MediaRef(MediaKind.MANGA, source.mediaKey(MediaKind.MANGA), emptyList(), sourceRef = source)
     private fun reader(count: Int = 4, chapter: String = "1") = SourceImageReaderState(SourceMediaUnit("profile", "a".repeat(64), media,

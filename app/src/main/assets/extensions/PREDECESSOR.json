@@ -138,7 +138,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
-      "adaptedSha256": "5a95d2106aaa847eda33029289c054bae1b2b2619c7da8e1ce79f20b27aeac68"
+      "adaptedSha256": "e578af0e586a0934f8a7bb3a810e725be34a86343ffbd8506316fb9536a11619"
     }
   ],
   "readerPreferencePorts": [
@@ -315,7 +315,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
-      "adaptedSha256": "84ae42f565703d3f411b9cf3cd7d3e8b353274ce48bd6785661e0c730b786ef4"
+      "adaptedSha256": "03b44b4b8a7882da24271fc2ae0cd6bda5102287ac742f95d0c08c5b31d103a4"
     }
   ],
   "cropPorts": [
@@ -346,8 +346,15 @@
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterPageTranslation.kt",
+      "adaptedSha256": "d917386aa5ad609a1151a0edabf2985da0b0b1da649ef52c78d6d08fef2bc877"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterTranslationQueue.kt",
-      "adaptedSha256": "7f82b1ef0fbe27615b1ccef5b1308e9777ed332f14dc781743aa2868ad8f2079"
+      "adaptedSha256": "5220b7cd60f2f16ce7f5daf3121796826294a28a3917e99358de1eb9314ffef1"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV90cmFuc2xhdGlvbl9sYW5ndWFnZXMuZGFydA==",
@@ -459,14 +466,14 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/ReaderTranslationDialog.kt",
-      "adaptedSha256": "2e8af37eaf3143411fecdf082926ac64be15fe5f4b8dbeab6982351ff07e2900"
+      "adaptedSha256": "a1d9c95e42062d5f90f4e4cea78bc69b8a4212a75b1ceaf01e79ff31d38d9bfa"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/ReaderTranslationPage.kt",
-      "adaptedSha256": "30289ca174180aca394dbd19bea44504ea3f97f422f11fa6f72847079510b9ed"
+      "adaptedSha256": "2480e4fb039b0134a66aae8dfe37051fc3bc671e4c0b8a892fb7dc14c2370c8e"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV9wYWdlX3RyYW5zbGF0aW9uX292ZXJsYXkuZGFydA==",
@@ -542,7 +549,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceContinuousPages.kt",
-      "adaptedSha256": "bcc2cfa603be1505b26b6f4a7e1c0816f0dd8423f5c6064fe6e47514f2b40c30"
+      "adaptedSha256": "6e0f78856389edde9ae050024c5db542e3dd085a1ace4c9a9ab7dd24f4698246"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",

@@ -19,7 +19,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {},
     private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}, private val menu: () -> Unit = {},
     private val action: (ReaderTapAction) -> Unit = { if (it == ReaderTapAction.toggleMenu) menu() },
-    private val crossPage: (Boolean) -> Boolean = { false }, private val contentOverride: SourceContentRect? = null) : View(context) {
+    private val crossPage: (Boolean) -> Boolean = { false }, private val contentOverride: SourceContentRect? = null,
+    private val focused: () -> Unit = {}) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var closing: Job? = null
@@ -143,6 +144,11 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); start() }
+    override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
+        if (initialized && gainFocus) focused()
+        if (initialized) invalidate()
+    }
     override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)

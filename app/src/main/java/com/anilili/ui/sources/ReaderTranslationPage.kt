@@ -23,14 +23,19 @@ internal class ReaderTranslationPage(val root: SourceImageReaderState, val owner
     }
 
     suspend fun verify() {
-        currentCoroutineContext().ensureActive()
-        check(if (root.strip == null) root === owner else root.strip!!.contains(owner)) { "Reading page retired" }
-        AppGraph.requireReadingAccount(requireNotNull(owner.account))
-        owner.verifyPage(page)
-        AppGraph.requireReadingAccount(requireNotNull(owner.account))
-        check(if (root.strip == null) root === owner else root.strip!!.contains(owner)) { "Reading page retired" }
-        currentCoroutineContext().ensureActive()
+        verifyReaderTranslationPage(root, owner, page)
     }
+}
+
+internal suspend fun verifyReaderTranslationPage(root: SourceImageReaderState, owner: SourceImageReaderState, page: Int) {
+    require(page in 0 until owner.pageCount)
+    currentCoroutineContext().ensureActive()
+    check(if (root.strip == null) root === owner else root.strip!!.contains(owner)) { "Reading page retired" }
+    AppGraph.requireReadingAccount(requireNotNull(owner.account))
+    owner.verifyPage(page)
+    AppGraph.requireReadingAccount(requireNotNull(owner.account))
+    check(if (root.strip == null) root === owner else root.strip!!.contains(owner)) { "Reading page retired" }
+    currentCoroutineContext().ensureActive()
 }
 
 internal class ReaderPageTranslation(val page: ReaderTranslationPage, val key: ReadingPageTranslationKey,
