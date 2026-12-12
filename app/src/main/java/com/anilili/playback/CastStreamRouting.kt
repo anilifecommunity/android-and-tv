@@ -56,8 +56,8 @@ internal object CastStreamRouting {
      * Asked so a viewer is told, rather than left waiting out the load watchdog for something that
      * was never going to start; see `PlaybackService.handOverToReceiver`.
      */
-    fun canCastQueue(items: List<MediaItem>, playlistKey: String?): Boolean =
-        items.isNotEmpty() && playlistKey == null && items.all { item ->
+    fun canCastQueue(items: List<MediaItem>, playlistKey: String?, sourceProxyKey: String? = null): Boolean =
+        sourceProxyKey == null && items.isNotEmpty() && playlistKey == null && items.all { item ->
             // There is no local-file relay; a receiver cannot read this device's URI grants.
             item.localConfiguration?.uri?.scheme?.lowercase() in setOf("http", "https")
         }
