@@ -54,6 +54,7 @@ object AppGraph {
     private lateinit var applicationContext: Context
     internal val mediaDatabase by lazy { MediaDatabase(applicationContext) }
     internal val readingProgress by lazy { ReadingProgressStore(mediaDatabase) }
+    internal val videoProgress by lazy { com.anilili.data.storage.VideoProgressStore(mediaDatabase) }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }
     internal val readerPreferences by lazy { com.anilili.data.reading.ReaderPreferencesStore(mediaDatabase) }
