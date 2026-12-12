@@ -694,7 +694,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "95e62a55468bae8eddadb04ec48ce53c1ebb1095865b430975ac4afe78632f99"
+      "adaptedSha256": "b8df840fe29fdb742bdb08945220af9b6a4dc25a615d58fa5bf822f724319e34"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
@@ -877,6 +877,22 @@
       "originalSha256": "ed1426fc3177f28f061e23ce81ebdaef323e821acff1fad2022f7b2d1f99e848",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingChapterNavigationTest.kt",
       "adaptedSha256": "a4bba385fbea19b7e5e82783cf82c02923dc6cef38e1428bc9111e4e3d821509"
+    }
+  ],
+  "subtitleSkewPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcGxheWJhY2svc3VidGl0bGVfZW5jb2RlX3NrZXcuZGFydA==",
+      "upstreamBlob": "0605e9c10dcb0f6e7a8a2444e1477b4d975f8df0",
+      "originalSha256": "2eab8d9a1babcea75d772511ecbc3f9e123b6bb234e6357c7ce73beacbc74bde",
+      "target": "app/src/main/java/com/anilili/playback/SubtitleEncodeSkew.kt",
+      "adaptedSha256": "527bea522111b786e2fde57c044b90fae29dbc44a4bd8260b388eff069f936aa"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL3N1YnRpdGxlX2VuY29kZV9za2V3X3Rlc3QuZGFydA==",
+      "upstreamBlob": "73e6c898e02ba0b3acdc03133a2e04d6fbaff69f",
+      "originalSha256": "6dd29660cc241ab27c937fb9577d6d19bc8d9dedf132f2757a4df5e7d11d0ed1",
+      "target": "app/src/test/java/com/anilili/playback/SubtitleEncodeSkewTest.kt",
+      "adaptedSha256": "1b7d022eea13a78efb2fcfa5a70de73ec0aaa852974f9b4cbe78b29876a1277b"
     }
   ],
   "adaptations": [

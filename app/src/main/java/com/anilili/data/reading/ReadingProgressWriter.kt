@@ -67,4 +67,10 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
         }
         return done
     }
+
+    /** Explicit leave-without-saving after a final flush has failed; committed positions stay intact. */
+    fun discardPending() {
+        check(barrier?.isCompleted != false)
+        pending = null; barrier = null; lastNanos = null
+    }
 }

@@ -283,7 +283,7 @@ class PlaybackService : MediaSessionService() {
         val playbackDataSource = DataSource.Factory {
             val sourceKey = activeSourceProxyKey
             if (sourceKey != null) SourceProxyDataSource(
-                DefaultDataSource.Factory(this, DefaultHttpDataSource.Factory()
+                DefaultDataSource.Factory(this, OkHttpDataSource.Factory(LocalStreamProxy.sourceCalls(sourceKey))
                     .setUserAgent(activeUserAgent)).createDataSource(), sourceKey,
             ) else KwikPlaylistDataSource(
                 UniqueStreamKeyDataSource(
@@ -1018,6 +1018,19 @@ class PlaybackService : MediaSessionService() {
             activePlayer?.run {
                 stop()
                 clearMediaItems()
+            }
+        }
+
+        /** Main-thread snapshot before a source window closes or changes server. */
+        internal fun sourcePosition(key: String): Triple<String, Long, Long>? = activePlayer?.takeIf {
+            activeSourceProxyKey == key
+        }?.let { player -> player.currentMediaItem?.mediaId?.let { Triple(it,
+            player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L)) } }
+
+        internal fun stopSourcePlayback(key: String) {
+            if (activeSourceProxyKey == key) {
+                stopActivePlayback()
+                activeSourceProxyKey = null
             }
         }
 

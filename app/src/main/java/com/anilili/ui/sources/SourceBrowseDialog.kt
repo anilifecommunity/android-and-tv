@@ -46,6 +46,12 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) start()
         onDispose { lifecycle?.removeObserver(observer); stop() }
     }
+    state.video?.let { video ->
+        SourceVideoScreen(video, state.busy, state.message, state.saveFailed,
+            { url, position, duration, final -> vm.videoPosition(video, url, position, duration, final) },
+            { vm.playVideo(video.unit, it) }, vm::back, { vm.leaveUnsavedVideo(video) })
+        return
+    }
     state.reader?.let { reader ->
         SourceNovelReader(reader, reader.chapters, state.busy, state.message, vm::readerPosition, vm::readNovel, vm::back, { vm.retryReadingSave(reader.unit) },
             if (state.saveFailed) ({ vm.leaveUnsavedReader(reader.unit) }) else null)
@@ -97,6 +103,9 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                             if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium)
                             if (unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL)) {
                                 SourceReadingMark(unit, enabled = !state.busy)
+                            }
+                            if (unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null) {
+                                MidnightQuietAction("Play / resume", { vm.playVideo(unit) }, enabled = !state.busy)
                             }
                             if (unit.media.kind == MediaKind.NOVEL && unit.unavailable == null) {
                                 MidnightQuietAction("Read", { vm.readNovel(unit) }, enabled = !state.busy)

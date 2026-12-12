@@ -59,6 +59,8 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     fun newCall(request: Request, resource: SourceVideoResource): Call = client.newCall(request.newBuilder().tag(SourceVideoResource::class.java, resource).build())
     internal fun requireCurrent() = current(true)
     internal fun checkCurrent() = current()
+    internal val subtitleSkewSeconds: Double get() = source.subtitleSkewSeconds ?: 0.0
+    internal val subtitleSkewAfterSeconds: Double get() = source.subtitleSkewAfterSeconds ?: 0.0
 
     private fun guarded(chain: Interceptor.Chain): Response {
         var acquired = false

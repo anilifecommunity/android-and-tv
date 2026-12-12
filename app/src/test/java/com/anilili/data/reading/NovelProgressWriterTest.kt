@@ -7,6 +7,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NovelProgressWriterTest {
+    @Test fun anExplicitlyAbandonedFailedPositionDoesNotBlockTheNextUnit() = runBlocking<Unit> {
+        val workers = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val saved = mutableListOf<Int>()
+            val writer = ReadingProgressWriter<Int>(workers, { true }, {
+                if (it == 1) throw java.io.IOException("Storage full")
+                saved += it
+            }, {})
+            writer.position(1)
+            try { withTimeout(5000) { writer.flush()!!.await() }; fail("Failed flush accepted") }
+            catch (_: java.io.IOException) { }
+            writer.discardPending(); assertNull(writer.flush())
+            writer.position(2); withTimeout(5000) { writer.flush()!!.await() }
+            assertEquals(setOf(2), saved.toSet())
+        } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
+    }
+
     private fun mark(chapter: String, offset: Int): NovelProgressMark {
         val source = MediaSourceRef("js", "repository", "source", "show", IdentityProvenance("fixture"))
         val ref = MediaRef(MediaKind.NOVEL, source.mediaKey(MediaKind.NOVEL), emptyList(), sourceRef = source)
