@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.collectLatest
 internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<SourceMediaUnit>, busy: Boolean, message: String?,
     onPosition: (SourceMediaUnit, Int, Double) -> Unit, flush: suspend () -> Unit,
     onRead: (SourceMediaUnit, Boolean) -> Unit, onClose: () -> Unit, onRetrySave: () -> Unit, onLeaveUnsaved: (() -> Unit)?) {
+    val active = reader.strip?.active?.collectAsState()?.value ?: reader
     var page by remember(reader) { mutableIntStateOf(reader.page) }
     var fraction by remember(reader) { mutableDoubleStateOf(reader.fraction) }
     var retry by remember(reader) { mutableIntStateOf(0) }
@@ -74,6 +75,9 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     }
     val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val mode = settings?.let { readerImageMode(it, firstShape?.width ?: 0, firstShape?.height ?: 0) } ?: "ltr"
+    LaunchedEffect(mode, active) {
+        if (active !== reader && mode !in setOf("vertical", "webtoon") && !busy) onRead(active.unit, reader.preview)
+    }
     LaunchedEffect(mode) { if (mode in setOf("vertical", "webtoon")) { presentedPage = -1; images.clear() } }
     val spreads = remember(reader, preferences?.flag("doublePageLandscape"), landscape, mode) {
         if (preferences?.flag("doublePageLandscape") == true && landscape && mode in setOf("ltr", "rtl"))
@@ -116,8 +120,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         if (currentBusy || turning || settingsOpen || chaptersOpen) return
         when (action) {
             ReaderTapAction.toggleMenu -> controlsVisible = !controlsVisible
-            ReaderTapAction.prevChapter -> reader.previous?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
-            ReaderTapAction.nextChapter -> reader.next?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
+            ReaderTapAction.prevChapter -> active.previous?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
+            ReaderTapAction.nextChapter -> active.next?.takeIf { it.unavailable == null }?.let { onRead(it, reader.preview) }
             else -> Unit
         }
     }
@@ -125,8 +129,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         if (preferences != null) ReaderComfort(preferences)
         if (preferences != null && mode !in setOf("vertical", "webtoon") && !busy && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
         if (controlsVisible) {
-            Text(reader.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text((if (reader.preview) "Preview · " else "") + reader.chapterLabel, style = MaterialTheme.typography.labelLarge)
+            Text(active.unit.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text((if (reader.preview) "Preview · " else "") + active.chapterLabel, style = MaterialTheme.typography.labelLarge)
         } else MidnightQuietAction("Show controls", { controlsVisible = true })
         if (reader.preview) MidnightInlineNotice("Preview: reading progress is not saved.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -148,8 +152,9 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             Spacer(Modifier.weight(1f))
         } else if (reader.pageCount > 0 && mode in setOf("vertical", "webtoon")) {
             SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || message != null,
-                controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape) { realPage, position ->
-                page = realPage; fraction = position; currentPosition(reader.unit, realPage, position)
+                controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape) { chapter, realPage, position ->
+                if (chapter === reader) { page = realPage; fraction = position }
+                currentPosition(chapter.unit, realPage, position)
             }
         } else if (reader.pageCount > 0) {
             key(reader, visiblePages, retry) {
@@ -221,13 +226,13 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             }
         } else Spacer(Modifier.weight(1f))
         if (controlsVisible) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MidnightQuietAction("Previous chapter", { reader.previous?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.previous?.unavailable == null && reader.previous != null)
-            MidnightQuietAction("Next chapter", { reader.next?.let { onRead(it, reader.preview) } }, enabled = !busy && reader.next?.unavailable == null && reader.next != null)
+            MidnightQuietAction("Previous chapter", { active.previous?.let { onRead(it, reader.preview) } }, enabled = !busy && active.previous?.unavailable == null && active.previous != null)
+            MidnightQuietAction("Next chapter", { active.next?.let { onRead(it, reader.preview) } }, enabled = !busy && active.next?.unavailable == null && active.next != null)
             MidnightQuietAction("Choose chapter", { chaptersOpen = true }, enabled = !busy && chapters.isNotEmpty())
             MidnightQuietAction("Back to chapters", onClose)
             MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = !busy && settings != null)
         }
     }
-    if (settingsOpen && settings != null) ReaderSettingsDialog(reader.unit, settings, onClose = { settingsOpen = false })
-    if (chaptersOpen) ReaderChapterPicker(chapters, reader.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
+    if (settingsOpen && settings != null) ReaderSettingsDialog(active.unit, settings, onClose = { settingsOpen = false })
+    if (chaptersOpen) ReaderChapterPicker(chapters, active.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
 }
