@@ -111,6 +111,7 @@ internal class ReadingDownloadsViewModel(
     private fun retireReader() {
         operation?.cancel(); operation = null
         _state.value.reader?.archive?.close()
+        _state.value.novel?.images?.archive?.close()
         chapterRecords = emptyList(); currentRecord = null
         _state.update { it.copy(reader = null, novel = null, busy = false, saveFailed = false, exportChapters = emptyList(), exportProgress = null, exported = null) }
     }
@@ -179,6 +180,7 @@ internal class ReadingDownloadsViewModel(
                 catch (_: Exception) { _state.update { it.copy(saveFailed = true, message = "Save the current position before opening another chapter, or choose Leave without saving.") }; return@launch }
                 requireOwner(account, mark)
                 _state.value.reader?.archive?.closeAndJoin()
+                _state.value.novel?.images?.archive?.closeAndJoin()
                 _state.update { it.copy(reader = null, novel = null) }
                 val current = requireNotNull(downloads.get(account, record.id))
                 check(current.status == ReadingDownloadStatus.DONE && !(hideAdult.value && current.isAdult == true))
@@ -191,13 +193,21 @@ internal class ReadingDownloadsViewModel(
                 val label = "Saved chapter ${index + 1} of ${units.size}"
                 if (current.ref.kind == MediaKind.NOVEL) {
                     val text = session.text()
-                    val document = withContext(Dispatchers.Default) { novelDocument(text, requireNotNull(session.manifest.text).styles) }
+                    val document = withContext(Dispatchers.Default) {
+                        val descriptor = requireNotNull(session.manifest.text)
+                        novelDocument(text, descriptor.styles, descriptor.illustrations)
+                    }
                     val (permille, offset) = progress.novelResume(account.profileId, current.ref, current.unitId, document.revision)
+                    val ids = session.manifest.pages.map { it.pageId }
+                    val imageAnchor = progress.novelImageResume(account.profileId, current.ref, current.unitId, document.revision, ids)
+                        ?: document.imageAnchorAt(permille)
                     val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
-                    requireOwner(account, mark); session.validate(); session.closeAndJoin()
+                    val images = if (ids.isEmpty()) null else SourceImageReaderState(selected, false, pageIds = ids, account = account, archive = session)
+                    requireOwner(account, mark); session.validate()
+                    if (images == null) session.closeAndJoin()
                     chapterRecords = siblings; currentRecord = current
                     _state.update { it.copy(novel = SourceNovelReaderState(selected, false, document, anchor, units.getOrNull(index - 1),
-                        units.getOrNull(index + 1), label, account, units), saveFailed = false) }
+                        units.getOrNull(index + 1), label, account, units, images, imageAnchor), saveFailed = false) }
                 } else {
                     val ids = session.manifest.pages.map { it.pageId }
                     val (page, fraction) = progress.imageResume(account.profileId, current.ref, current.unitId, ids)

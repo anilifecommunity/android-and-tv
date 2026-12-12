@@ -98,22 +98,22 @@ object AppGraph {
                 throw ReadingDownloadException(ReadingDownloadFailure.STORAGE)
         }
         val unit = job.unit(account, record)
-        if (record.ref.kind == MediaKind.NOVEL) {
+        val chapter = if (record.ref.kind == MediaKind.NOVEL) {
             requireSpace(2L * MAX_CHAPTER_TEXT_BYTES + 65557)
-            val chapter = sourceCatalog.text(record.sourceOwnerKey, job.route, unit, background = true)
-            val text = readingChapterFiles.saveText(account, record, chapter.text, chapter.styles)
-            sourceSessions.requireCurrent(requireNotNull(chapter.authority))
-            progress(record.copy(bytes = text.bytes))
-            requireSpace(text.bytes + 65557)
-            return readingChapterFiles.publish(account, record, emptyList(), text)
-        }
-        val pages = sourceCatalog.pages(record.sourceOwnerKey, job.route, unit, background = true)
-        check(pages.isNotEmpty())
-        val ids = sourcePageIds(pages)
+            sourceCatalog.text(record.sourceOwnerKey, job.route, unit, background = true)
+        } else null
+        val pages = chapter?.illustrations?.mapNotNull { it.image }
+            ?: sourceCatalog.pages(record.sourceOwnerKey, job.route, unit, background = true)
+        if (chapter == null) check(pages.isNotEmpty())
+        val illustrations = chapter?.let(::novelIllustrations).orEmpty()
+        val ids = if (chapter != null) illustrations.mapNotNull { it.pageId } else sourcePageIds(pages)
+        val text = chapter?.let { readingChapterFiles.saveText(account, record, it.text, it.styles, illustrations) }
+        if (chapter != null) sourceSessions.requireCurrent(requireNotNull(chapter.authority))
+        if (text != null) progress(record.copy(bytes = text.bytes))
         val saved = arrayOfNulls<ReadingChapterPage>(pages.size)
         val next = java.util.concurrent.atomic.AtomicInteger()
         val connections = if (hasConservativeMemoryBudget(applicationContext)) 2 else 4
-        val progressLock = Mutex(); var completed = 0; var bytes = 0L
+        val progressLock = Mutex(); var completed = 0; var bytes = text?.bytes ?: 0L
         coroutineScope {
             List(minOf(connections, pages.size)) { launch(Dispatchers.IO) {
                 while (true) {
@@ -132,14 +132,16 @@ object AppGraph {
                     saved[index] = requireNotNull(page)
                     progressLock.withLock {
                         completed++; bytes += requireNotNull(page).bytes
-                        progress(record.copy(pageCount = pages.size, pagesDone = completed, bytes = bytes))
+                        progress(record.copy(pageCount = if (chapter == null) pages.size else 0,
+                            pagesDone = if (chapter == null) completed else 0, bytes = bytes))
                     }
                 }
             } }.joinAll()
         }
         val ready = saved.map { requireNotNull(it) }
-        requireSpace(ready.sumOf { it.bytes } + 1024L * pages.size + 65557)
-        return readingChapterFiles.publish(account, record, ready)
+        requireSpace(ready.sumOf { it.bytes } + (text?.bytes ?: 0L) + 1024L * (pages.size + if (text == null) 0 else 1) + 65557)
+        if (chapter != null) sourceSessions.requireCurrent(requireNotNull(chapter.authority))
+        return readingChapterFiles.publish(account, record, ready, text)
     }
     internal val sourceInstaller by lazy {
         SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),

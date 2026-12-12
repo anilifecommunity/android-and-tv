@@ -39,12 +39,15 @@ internal data class ReadingChapterPage(val pageId: String, val name: String, val
 
 @Serializable
 internal data class ReadingChapterTextResource(val bytes: Long, val sha256: String, val crc32: Long, val name: String = "chapter.txt",
-    val styles: List<NovelInlineStyle> = emptyList()) {
+    val styles: List<NovelInlineStyle> = emptyList(), val illustrations: List<NovelIllustration> = emptyList()) {
     init {
-        require(name == "chapter.txt" && bytes in 1..MAX_CHAPTER_TEXT_BYTES.toLong() && READING_DOWNLOAD_HASH.matches(sha256) && crc32 in 0..0xffffffffL)
+        require(name == "chapter.txt" && bytes in 0..MAX_CHAPTER_TEXT_BYTES.toLong() && READING_DOWNLOAD_HASH.matches(sha256) && crc32 in 0..0xffffffffL)
         require(styles.size <= 20_000)
         var previous = 0
         for (style in styles) { require(style.start >= previous && style.end <= bytes); previous = style.end }
+        require(illustrations.size <= 2000 && illustrations.zipWithNext().all { (left, right) -> left.offset <= right.offset })
+        require(illustrations.all { it.offset <= bytes })
+        require(bytes > 0 || illustrations.any { it.pageId != null })
     }
 }
 
@@ -56,6 +59,7 @@ internal data class ReadingChapterManifest(val id: String, val kind: MediaKind, 
         require(if (kind == MediaKind.NOVEL) text != null else text == null && pages.isNotEmpty())
         require(pages.size <= 2000 && pages.map { it.pageId }.distinct().size == pages.size)
         require(pages.map { it.name } == pages.indices.map { pageName(it) })
+        if (text != null && text.illustrations.isNotEmpty()) require(text.illustrations.mapNotNull { it.pageId } == pages.map { it.pageId })
         require(archiveBytes in 1..archiveLimit(pages, text) && READING_DOWNLOAD_HASH.matches(archiveSha256))
     }
     override fun toString() = "ReadingChapterManifest"
@@ -124,7 +128,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     /** A validated transient lease is copied; it is never renamed into durable storage or consumed. */
     suspend fun savePage(account: AccountScope, record: ReadingDownload, index: Int, pageId: String, image: SourceImageFile): ReadingChapterPage =
         guarded(account) { writes.withLock {
-            require(record.ref.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && record.status != ReadingDownloadStatus.DONE)
+            require(record.ref.kind in READING_DOWNLOAD_KINDS && record.status != ReadingDownloadStatus.DONE)
             require(IMAGE_PAGE_ID.matches(pageId))
             val directory = directory(account, record)
             check(!child(directory, "chapter.cbz").exists() && !child(directory, "manifest.json").exists())
@@ -167,10 +171,12 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
             page
         } }
 
-    suspend fun saveText(account: AccountScope, record: ReadingDownload, text: String, styles: List<NovelInlineStyle> = emptyList()): ReadingChapterTextResource = guarded(account) { writes.withLock {
+    suspend fun saveText(account: AccountScope, record: ReadingDownload, text: String, styles: List<NovelInlineStyle> = emptyList(),
+        illustrations: List<NovelIllustration> = emptyList()): ReadingChapterTextResource = guarded(account) { writes.withLock {
         require(record.ref.kind == MediaKind.NOVEL && record.status != ReadingDownloadStatus.DONE)
-        require(text.isNotBlank() && text.length <= MAX_CHAPTER_TEXT_BYTES && Charsets.UTF_8.newEncoder().canEncode(text))
+        require((text.isNotBlank() || illustrations.any { it.pageId != null }) && text.length <= MAX_CHAPTER_TEXT_BYTES && Charsets.UTF_8.newEncoder().canEncode(text))
         validateNovelStyles(text, styles)
+        validateNovelIllustrations(text, illustrations)
         val bytes = text.toByteArray(Charsets.UTF_8)
         require(bytes.size <= MAX_CHAPTER_TEXT_BYTES)
         val directory = directory(account, record)
@@ -178,20 +184,20 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
         val target = child(directory, "chapter.txt"); val partial = child(directory, "chapter.txt.part")
         try {
             val copied = FileOutputStream(partial).use { output ->
-                bytes.inputStream().use { copyChecked(it, output, MAX_CHAPTER_TEXT_BYTES.toLong()) }.also { output.fd.sync() }
+                bytes.inputStream().use { copyChecked(it, output, MAX_CHAPTER_TEXT_BYTES.toLong(), allowEmpty = true) }.also { output.fd.sync() }
             }
             verify(account)
-            val existing = try { if (target.isFile) inspect(target, MAX_CHAPTER_TEXT_BYTES.toLong()) else null }
+            val existing = try { if (target.isFile) inspect(target, MAX_CHAPTER_TEXT_BYTES.toLong(), allowEmpty = true) else null }
                 catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
             if (existing != copied) check(partial.renameTo(target))
-            ReadingChapterTextResource(copied.bytes, copied.sha256, copied.crc32, styles = styles)
+            ReadingChapterTextResource(copied.bytes, copied.sha256, copied.crc32, styles = styles, illustrations = illustrations)
         } finally { partial.delete() }
     } }
 
     private suspend fun entry(account: AccountScope, directory: File, zip: ZipOutputStream, name: String, content: Content) {
         currentCoroutineContext().ensureActive(); verify(account)
         zip.putNextEntry(ZipEntry(name).apply { method = ZipEntry.STORED; size = content.bytes; compressedSize = content.bytes; crc = content.crc32 })
-        child(directory, name).inputStream().use { check(copyChecked(it, zip, content.bytes) == content) }
+        child(directory, name).inputStream().use { check(copyChecked(it, zip, content.bytes, allowEmpty = content.bytes == 0L) == content) }
         zip.closeEntry()
     }
 
@@ -365,11 +371,13 @@ internal class ReadingArchiveSession internal constructor(private val zip: ZipFi
             validate()
             val text = requireNotNull(manifest.text)
             val output = java.io.ByteArrayOutputStream()
-            zip.getInputStream(zip.getEntry(text.name)).use { check(copyChecked(it, output, text.bytes) == text.content()) }
+            zip.getInputStream(zip.getEntry(text.name)).use { check(copyChecked(it, output, text.bytes, allowEmpty = text.bytes == 0L) == text.content()) }
             validate()
             Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                .decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString().also { validateNovelStyles(it, text.styles) }
+                .decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString().also {
+                    validateNovelStyles(it, text.styles); validateNovelIllustrations(it, text.illustrations)
+                }
         } }
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { throw IOException("Downloaded chapter text is unavailable") }
@@ -393,8 +401,8 @@ private fun ReadingDownload.completed(manifest: ReadingChapterManifest, encoded:
     artifactSha256 = extensionSha256(encoded), failure = null)
 private fun ReadingChapterPage.content() = Content(bytes, sha256, crc32)
 private fun ReadingChapterTextResource.content() = Content(bytes, sha256, crc32)
-private suspend fun inspect(file: File, limit: Long): Content = file.inputStream().use { copyChecked(it, null, limit) }
-private suspend fun copyChecked(input: InputStream, output: OutputStream?, limit: Long): Content {
+private suspend fun inspect(file: File, limit: Long, allowEmpty: Boolean = false): Content = file.inputStream().use { copyChecked(it, null, limit, allowEmpty) }
+private suspend fun copyChecked(input: InputStream, output: OutputStream?, limit: Long, allowEmpty: Boolean = false): Content {
     val digest = MessageDigest.getInstance("SHA-256"); val crc = CRC32()
     val buffer = ByteArray(64 * 1024); var bytes = 0L
     while (true) {
@@ -405,7 +413,7 @@ private suspend fun copyChecked(input: InputStream, output: OutputStream?, limit
         bytes += count; digest.update(buffer, 0, count); crc.update(buffer, 0, count)
         output?.write(buffer, 0, count)
     }
-    check(bytes > 0)
+    check(bytes > 0 || allowEmpty)
     return Content(bytes, digest.digest().joinToString("") { "%02x".format(it) }, crc.value)
 }
 
