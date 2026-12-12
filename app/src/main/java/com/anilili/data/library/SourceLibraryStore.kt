@@ -5,15 +5,17 @@ import com.anilili.data.auth.SecureTokenStore
 import com.anilili.data.extensions.*
 import com.anilili.data.model.MediaKind
 import com.anilili.data.model.MediaRef
+import com.anilili.data.privacy.IncognitoMode
 import com.anilili.data.storage.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 internal val SOURCE_LIBRARY_STATUSES = listOf("CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED", "REPEATING")
-internal class SourceLibraryEntry(val ref: MediaRef, val title: String, val status: String?, val isAdult: Boolean?, val saved: Boolean)
+internal class SourceLibraryEntry(val ref: MediaRef, val title: String, val status: String?, val isAdult: Boolean?, val saved: Boolean,
+    val unitId: String?, val watchedAt: Long?)
 internal class SourceLibraryPage(val entries: List<SourceLibraryEntry>, val nextOffset: Int?)
-internal class SavedSourceItem(val ownerKey: String, val item: SourceMediaItem)
+internal class SavedSourceItem(val ownerKey: String, val item: SourceMediaItem, val unitId: String?)
 
 /** Portable library metadata and device-only source authority commit together, including offline guest edits. */
 internal class SourceLibraryStore(context: Context, private val database: MediaDatabase) {
@@ -27,11 +29,12 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
         val ref = row.ref?.takeIf { it.sourceRef?.engine == "quickjs" } ?: return null
         return SourceLibraryEntry(ref, row.value.getValue("title").jsonPrimitive.content,
             row.value["status"]?.jsonPrimitive?.contentOrNull, row.value["isAdult"]?.jsonPrimitive?.booleanOrNull,
-            row.value["savedAt"]?.jsonPrimitive?.longOrNull != null)
+            row.value["savedAt"]?.jsonPrimitive?.longOrNull != null,
+            row.value["currentUnitId"]?.jsonPrimitive?.contentOrNull, row.value["watchedAt"]?.jsonPrimitive?.longOrNull)
     }
 
-    suspend fun save(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem, status: String) = withContext(Dispatchers.IO) {
-        require(status in SOURCE_LIBRARY_STATUSES && item.profileId == account.profileId)
+    private fun binding(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem): LocalEntity {
+        require(item.profileId == account.profileId)
         val ref = item.ref
         val bound = requireNotNull(ref.sourceRef)
         require(EXTENSION_HASH.matches(source.ownerKey))
@@ -44,9 +47,22 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             put("configuration", configuration); put("locator", item.locator)
         }.toString()
         require(payload.toByteArray(Charsets.UTF_8).size <= 65_536)
-        val binding = LocalEntity(LocalCollection.SOURCE_BINDING, buildJsonObject {
+        return LocalEntity(LocalCollection.SOURCE_BINDING, buildJsonObject {
             put("ref", storageJson.encodeToJsonElement(ref)); put("payload", cipher(account, ref).encrypt(payload))
         })
+    }
+
+    suspend fun prepareHistory(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem,
+        unit: SourceMediaUnit, privateSession: Boolean): SourceHistoryWrite? = withContext(Dispatchers.IO) {
+        require(unit.profileId == account.profileId && unit.media.target == item.ref.target && unit.configurationSha256 == item.configurationSha256)
+        if (privateSession || IncognitoMode.on) return@withContext null
+        SourceHistoryWrite(account, item.ref, unit.unitId, item.title, item.isAdult, binding(account, source, item))
+    }
+
+    suspend fun save(account: AccountScope, source: InstalledExtensionSource, item: SourceMediaItem, status: String) = withContext(Dispatchers.IO) {
+        require(status in SOURCE_LIBRARY_STATUSES)
+        val ref = item.ref
+        val binding = binding(account, source, item)
         database.transaction(account.profileId) {
             requireAccountScope(account)
             val previous = entity(LocalCollection.LIBRARY, key(ref))?.value.orEmpty() - "poster"
@@ -67,7 +83,7 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
     }
 
     suspend fun page(account: AccountScope, kind: MediaKind? = null, offset: Int = 0, limit: Int = 100,
-        hideAdult: Boolean = true, query: String = "", status: String? = null): SourceLibraryPage = database.transaction(account.profileId) {
+        hideAdult: Boolean = true, query: String = "", status: String? = null, history: Boolean = false): SourceLibraryPage = database.transaction(account.profileId) {
         requireAccountScope(account)
         require(limit in 1..1000 && offset in 0..Int.MAX_VALUE - limit)
         require(query.length <= 256 && (status == null || status in SOURCE_LIBRARY_STATUSES))
@@ -80,7 +96,7 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
             val rows = entities(LocalCollection.LIBRARY, kind, count, cursor)
             cursor += rows.size
             more = rows.size == count
-            result += rows.mapNotNull(::entry).filter { it.saved && (!hideAdult || it.isAdult == false) &&
+            result += rows.mapNotNull(::entry).filter { (if (history) it.watchedAt != null else it.saved) && (!hideAdult || it.isAdult == false) &&
                 it.title.contains(query.trim(), ignoreCase = true) && (status == null || it.status == status) }
         }
         SourceLibraryPage(result, cursor.takeIf { more && it <= Int.MAX_VALUE - limit })
@@ -104,7 +120,7 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
         require(locator.length in 1..8192 && locator.none { it.code < 32 })
         database.transaction(account.profileId) { requireAccountScope(account) }
         SavedSourceItem(owner, SourceMediaItem(account.profileId, configuration, ref, locator, metadata.title, null,
-            null, null, emptyList(), null, metadata.isAdult, null, null, null, null, null, emptyList()))
+            null, null, emptyList(), null, metadata.isAdult, null, null, null, null, null, emptyList()), metadata.unitId)
     }
 
     suspend fun remove(account: AccountScope, ref: MediaRef) = database.transaction(account.profileId) {
