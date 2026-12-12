@@ -49,7 +49,8 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     state.video?.let { video ->
         SourceVideoScreen(video, state.busy, state.message, state.saveFailed,
             { url, position, duration, final -> vm.videoPosition(video, url, position, duration, final) },
-            { vm.playVideo(video.unit, it) }, vm::back, { vm.leaveUnsavedVideo(video) })
+            { vm.playVideo(video.unit, it) }, vm::back, { vm.leaveUnsavedVideo(video) },
+            { unit, auto -> vm.playVideo(unit, autoAdvanced = auto) }, state.units.orEmpty())
         return
     }
     state.reader?.let { reader ->

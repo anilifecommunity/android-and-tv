@@ -17,7 +17,8 @@ internal class SourceVideoMedia(val session: LocalStreamProxy.SourceSession, val
 
 internal class SourceVideoState(val unit: SourceMediaUnit, val result: SourceVideoResult, val selected: Int,
     val media: SourceVideoMedia, val account: AccountScope, val stamp: Pair<String?, Long>, val startMs: Long,
-    val title: String, val privateSession: Boolean) {
+    val title: String, val privateSession: Boolean, val previous: SourceMediaUnit? = null, val next: SourceMediaUnit? = null,
+    val autoAdvanced: Boolean = false) {
     fun close() { PlaybackService.stopSourcePlayback(media.session.key); media.close() }
     override fun toString() = "SourceVideoState"
 }

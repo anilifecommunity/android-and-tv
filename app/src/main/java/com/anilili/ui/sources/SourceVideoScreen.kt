@@ -20,12 +20,14 @@ import com.anilili.ui.watch.*
 @Composable
 internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: String?, saveFailed: Boolean,
     onPosition: (String, Long, Long, Boolean) -> Unit, onSelect: (Int) -> Unit, onClose: () -> Unit,
-    onLeaveUnsaved: () -> Unit) {
+    onLeaveUnsaved: () -> Unit, onEpisode: (com.anilili.data.extensions.SourceMediaUnit, Boolean) -> Unit,
+    episodes: List<com.anilili.data.extensions.SourceMediaUnit>) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val device = LocalAppDeviceProfile.current
     var failure by remember(video.media) { mutableStateOf<String?>(null) }
     var controls by remember { mutableStateOf(true) }
+    var episodePicker by remember(video.unit.ref) { mutableStateOf(false) }
     DisposableEffect(activity, device.isTv) {
         val orientation = activity?.requestedOrientation
         if (!device.isTv) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -38,12 +40,20 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
         CoverScreenWithDialogWindow()
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             PlayerAccentScope {
+            key(video.unit.ref) {
                 PlayerSurface(stream = video.media.stream, subtitles = video.media.subtitles, skip = null,
                     seriesTitle = video.title, episodeTitle = video.unit.title, artworkUrl = null, animeId = null,
                     provider = "extension", category = if (video.result.sources[video.selected].audio == com.anilili.data.extensions.SourceVideoAudio.DUB) "dub" else "sub",
-                    episode = video.unit.unitId, startPositionMs = video.startMs,
+                    episode = video.unit.ordinal.orEmpty(), startPositionMs = video.startMs,
+                    autoAdvanced = video.autoAdvanced,
                     onEnded = { SleepTimer.consumeEpisodeEnd() }, onError = { error, _, _ -> failure = error.withCode() },
-                    hasNextEpisode = false, hasPreviousEpisode = false, isFullscreen = true,
+                    hasNextEpisode = video.next != null, hasPreviousEpisode = video.previous != null, isFullscreen = true,
+                    onNextEpisode = { video.next?.let { onEpisode(it, false) } },
+                    onAutoAdvance = { if (!episodePicker) video.next?.let { onEpisode(it, true) } },
+                    onPreviousEpisode = video.previous?.let { previous -> { onEpisode(previous, false) } },
+                    nextSeasonLabel = video.next?.season?.takeIf { it != video.unit.season }?.let { "Season $it" },
+                    nextEpisodeIndex = null,
+                    onShowEpisodePicker = if (episodes.size > 1) fun() { episodePicker = true } else null,
                     onToggleFullscreen = leave, modifier = Modifier.fillMaxSize(), allowStallFailover = false,
                     sourceProxyKey = video.media.session.key, onControlsVisibilityChanged = { controls = it },
                     onProgress = { url, position, duration -> onPosition(url, position, duration, false) },
@@ -53,6 +63,7 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                         if (sourceVideoSupported(source)) listOfNotNull(source.quality, source.audioLanguage, source.audio.name.lowercase()).distinct().joinToString(" · ")
                         else "Unsupported video format or subtitle timing",
                         index == video.selected, !busy && sourceVideoSupported(source), { onSelect(index) }) })
+            }
             }
             Column(Modifier.align(Alignment.TopEnd).padding(16.dp).widthIn(max = 360.dp)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -66,4 +77,6 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                 modifier = Modifier.align(Alignment.TopStart).padding(12.dp)) { Text("Back", color = Color.White) }
         }
     }
+    if (episodePicker) ReaderChapterPicker(episodes, video.unit,
+        { unit -> episodePicker = false; if (!busy) onEpisode(unit, false) }, { episodePicker = false }, title = "Episodes")
 }

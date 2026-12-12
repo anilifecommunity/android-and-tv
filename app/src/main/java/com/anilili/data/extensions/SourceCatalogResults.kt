@@ -160,5 +160,5 @@ internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: 
             SourceMediaUnit(unit.profileId, unit.configurationSha256, unit.media, id, unit.locator, unit.title, unit.ordinal,
                 unit.season, unit.scanlator, unit.date, unit.thumbnail, unit.description, unit.filler, unit.unavailable)
         }
-    }.distinctBy { it.unitId }
+    }.distinctBy { it.unitId }.let { if (video) orderedSourceVideoUnits(it) else it }
 }

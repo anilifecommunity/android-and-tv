@@ -262,7 +262,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         if (final) videoProgress.flush()
     }
 
-    fun playVideo(unit: SourceMediaUnit, selected: Int? = null) {
+    fun playVideo(unit: SourceMediaUnit, selected: Int? = null, autoAdvanced: Boolean = false) {
         val before = _state.value
         if (before.busy || unit.media.kind !in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) ||
             unit.unavailable != null || unit !in before.units.orEmpty() || resultStamp != stamp()) return
@@ -289,8 +289,11 @@ internal class SourceBrowseViewModel(private val owner: String,
                 if (!current(epoch, snapshot)) return@launch
                 AppGraph.requireReadingAccount(account)
                 AppGraph.sourceSessions.requireCurrent(result.authority)
+                val neighbours = withContext(Dispatchers.Default) { sourceVideoNeighbours(before.units.orEmpty(), unit) }
+                if (!current(epoch, snapshot)) return@launch
                 val video = SourceVideoState(unit, result, choice, media, account, snapshot, start,
-                    before.detail?.item?.title ?: unit.title, prior?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on)
+                    before.detail?.item?.title ?: unit.title, prior?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on,
+                    neighbours.first, neighbours.second, autoAdvanced)
                 before.video?.close()
                 _state.update { it.copy(video = video, reader = null, imageReader = null) }
                 prepared = null
