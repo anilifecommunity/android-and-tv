@@ -343,6 +343,20 @@
   ],
   "readingTranslationPorts": [
     {
+      "sourcePathB64": "bGliL2NvcmUvcGxheWJhY2svc3VidGl0bGVfdHJhbnNsYXRlX3NlcnZpY2UuZGFydA==",
+      "upstreamBlob": "8c7d757f57d5be0c82005fb929d1dd8a2d771ddd",
+      "originalSha256": "059a9a352d49d3189d7de1f6e78c9d441458bd0b22989b70737fde69ab09cf40",
+      "target": "app/src/main/java/com/anilili/playback/SubtitleTrackMerge.kt",
+      "adaptedSha256": "8e5e61935514cc1bc4e448a8bd51b41afd147fe29f7d07ae439421d262a95aae"
+    },
+    {
+      "sourcePathB64": "dGVzdC9zdWJ0aXRsZV90cmFuc2xhdGVfdGVzdC5kYXJ0",
+      "upstreamBlob": "a0daec03f012863a46bf794205cc0fa9e2210269",
+      "originalSha256": "0c53edc7fb8fdddda187c1f2e87b28a358960ab1ac210ed9109e00e8895b712f",
+      "target": "app/src/test/java/com/anilili/playback/SubtitleTranslationTest.kt",
+      "adaptedSha256": "d0e0d9a7377fd732c293b9b86e9565615fb8198f1d41563c8922a4b04e858f83"
+    },
+    {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
@@ -466,7 +480,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/ReaderTranslationDialog.kt",
-      "adaptedSha256": "a1d9c95e42062d5f90f4e4cea78bc69b8a4212a75b1ceaf01e79ff31d38d9bfa"
+      "adaptedSha256": "6f92407dd14b8497fa916d03bfa7fb6abcf594ae69e34b25d6b446322c754395"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",

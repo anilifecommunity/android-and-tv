@@ -14,6 +14,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -344,6 +346,7 @@ fun PlayerSurface(
     }
     var selectedAttachedSubtitleUrl by remember(animeId, episode) { mutableStateOf<String?>(null) }
     var openSubtitlesVisible by remember(animeId, episode) { mutableStateOf(false) }
+    var translatingSubtitles by remember(animeId, episode) { mutableStateOf(false) }
     var sourcesPanelExpanded by remember(animeId, episode) { mutableStateOf(false) }
     val allSubtitles = remember(subtitles, attachedSubtitles) {
         (subtitles + attachedSubtitles).distinctBy(SubtitleItem::url)
@@ -2658,6 +2661,12 @@ fun PlayerSurface(
                 },
                 onSearchOpenSubtitles = {
                     captionsExpanded = false
+                    translatingSubtitles = false
+                    openSubtitlesVisible = true
+                },
+                onTranslateSubtitles = {
+                    captionsExpanded = false
+                    translatingSubtitles = true
                     openSubtitlesVisible = true
                 },
             )
@@ -2792,7 +2801,15 @@ fun PlayerSurface(
 
         // Composed last so nothing in the player's own chrome is drawn over it, or reached before
         // it by the focus search.
-        if (openSubtitlesVisible) {
+        if (!openSubtitlesVisible && !settingsExpanded && !captionsExpanded && !captionAppearanceVisible && !episodeDrawerExpanded && !inPictureInPicture && remember(controller, tracksRevision) {
+                controller?.selectedTextLabel()?.contains("Google Translate · ") == true
+            }) Image(painterResource(com.anilili.R.drawable.google_translate_attribution), "Powered by Google Translate",
+                Modifier.align(Alignment.TopStart).padding(12.dp).width(264.dp).height(24.dp))
+        if (openSubtitlesVisible && translatingSubtitles) {
+            SubtitleTranslationDialog(allSubtitles, onAttach = attachSubtitle, onClose = {
+                openSubtitlesVisible = false; restoreTvControlsFocus()
+            })
+        } else if (openSubtitlesVisible) {
             OpenSubtitlesPanel(
                 initialQuery = seriesTitle,
                 initialEpisode = episode,
