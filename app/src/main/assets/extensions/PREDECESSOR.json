@@ -879,6 +879,22 @@
       "adaptedSha256": "a4bba385fbea19b7e5e82783cf82c02923dc6cef38e1428bc9111e4e3d821509"
     }
   ],
+  "subtitleSkewPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcGxheWJhY2svc3VidGl0bGVfZW5jb2RlX3NrZXcuZGFydA==",
+      "upstreamBlob": "0605e9c10dcb0f6e7a8a2444e1477b4d975f8df0",
+      "originalSha256": "2eab8d9a1babcea75d772511ecbc3f9e123b6bb234e6357c7ce73beacbc74bde",
+      "target": "app/src/main/java/com/anilili/playback/SubtitleEncodeSkew.kt",
+      "adaptedSha256": "527bea522111b786e2fde57c044b90fae29dbc44a4bd8260b388eff069f936aa"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL3N1YnRpdGxlX2VuY29kZV9za2V3X3Rlc3QuZGFydA==",
+      "upstreamBlob": "73e6c898e02ba0b3acdc03133a2e04d6fbaff69f",
+      "originalSha256": "6dd29660cc241ab27c937fb9577d6d19bc8d9dedf132f2757a4df5e7d11d0ed1",
+      "target": "app/src/test/java/com/anilili/playback/SubtitleEncodeSkewTest.kt",
+      "adaptedSha256": "1b7d022eea13a78efb2fcfa5a70de73ec0aaa852974f9b4cbe78b29876a1277b"
+    }
+  ],
   "adaptations": [
     "Extend the same verified chapter artifact and process queue to bounded plain UTF-8 novel text, retaining zero image counters and the exact existing text revision/offset. Reuse stored ZIP publication, integrity checks, source/account ownership and the existing native novel reader; schema1 image manifests without the optional text descriptor stay readable. Recover a completed publication before requiring private source locators, and remove duplicate staging only after the complete archive validates and DONE commits. Cleanup failure or retirement cannot downgrade a saved chapter, and profile changes during recovery do not turn old queued jobs into permanent source failures. Rich markup/inline resources and export remain separate required capabilities.",
     "Connect individual and selected image chapter downloads, scanlator filters, searchable exact range endpoints, inclusive ranges and available-next selection to native Anilife controls. Stable bound download IDs skip aliases and already active/completed rows without merging fractional releases or editions. Global reading downloads use account-scoped indexed metadata pages, actual owned-file availability, the existing native tiled reader and guarded transactional progress; an offline open never invokes the source. Opaque configuration/group evidence gates sibling navigation, while older rows reopen individually. Bound archive handles and retire them before chapter-only deletion; preserve the video screen's saved state and all reading progress. Rich novel resources, destination export and complete offline parity still have their own acceptance work.",

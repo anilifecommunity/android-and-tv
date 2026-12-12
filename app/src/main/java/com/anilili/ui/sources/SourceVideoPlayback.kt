@@ -23,9 +23,10 @@ internal class SourceVideoState(val unit: SourceMediaUnit, val result: SourceVid
 }
 
 internal fun sourceVideoSupported(source: SourceVideoSource): Boolean =
-    // shortcut: reject conditional subtitle skew until its native cue-adjustment owner is connected.
     source.container in setOf(SourceVideoContainer.HLS, SourceVideoContainer.MP4) &&
-        (source.subtitleSkewSeconds == null || source.subtitleSkewSeconds == 0.0) && source.subtitles.all { sourceSubtitleMime(it) != null }
+        source.subtitles.all { subtitle -> sourceSubtitleMime(subtitle)?.let { mime ->
+            kotlin.math.abs(source.subtitleSkewSeconds ?: 0.0) < .05 || mime in setOf("text/vtt", "application/x-subrip")
+        } == true }
 
 private fun sourceVideoHeight(source: SourceVideoSource): Int? = declaredVideoHeight(source.quality)
     ?: source.quality?.trim()?.toIntOrNull()?.takeIf { it in 144..4320 }
@@ -56,7 +57,8 @@ internal fun sourceVideoMedia(source: SourceVideoSource, transport: SourceVideoT
         val relay = LocalStreamProxy.publishSource(source.url, role, transport).also { session = it }
         val tracks = source.subtitles.sortedByDescending { it.isDefault }.map { subtitle ->
             val mime = requireNotNull(sourceSubtitleMime(subtitle))
-            SubtitleItem(relay.registerReference(subtitle.url, SourceVideoResource.SUBTITLES), subtitle.displayLabel,
+            SubtitleItem(relay.registerReference(subtitle.url, SourceVideoResource.SUBTITLES,
+                adjustSubtitleTiming = kotlin.math.abs(source.subtitleSkewSeconds ?: 0.0) >= .05), subtitle.displayLabel,
                 subtitle.language, mimeType = mime)
         }
         return SourceVideoMedia(relay, StreamItem(relay.url, type, source.quality,

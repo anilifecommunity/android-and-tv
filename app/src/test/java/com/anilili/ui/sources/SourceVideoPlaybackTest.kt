@@ -23,7 +23,8 @@ class SourceVideoPlaybackTest {
 
     @Test fun explicitQualityAndAudioChooseTheClosestSupportedVariant() {
         val variants = listOf(source("720p"), source("1080"), source("480p"), source("1080p", SourceVideoAudio.DUB),
-            source("2160p", container = SourceVideoContainer.UNKNOWN), source("2160p", skew = 1.0))
+            source("2160p", container = SourceVideoContainer.UNKNOWN), source("2160p", skew = 1.0,
+                subtitles = listOf(SourceVideoSubtitle("https://subtitles.example/a.ass", "en", null, null, "ass", true))))
         assertEquals(1, initialSourceVideo(variants, DefaultQuality.P1080, false))
         assertEquals(0, initialSourceVideo(variants, DefaultQuality.P720, false))
         assertEquals(2, initialSourceVideo(variants, DefaultQuality.P360, false))
@@ -54,7 +55,10 @@ class SourceVideoPlaybackTest {
 
     @Test fun unsupportedAndRetiredSourcesNeverPublishUnguardedFallbacks() {
         val badCaption = SourceVideoSubtitle("https://subtitles.example/caption", "en", null, null, "unsupported", true)
-        for (original in listOf(source(container = SourceVideoContainer.TORRENT), source(skew = 2.0), source(subtitles = listOf(badCaption)))) {
+        val ass = SourceVideoSubtitle("https://subtitles.example/a.ass", "en", null, null, "ass", true)
+        assertTrue(sourceVideoSupported(source(skew = 2.0)))
+        assertTrue(sourceVideoSupported(source(skew = 2.0, subtitles = listOf(SourceVideoSubtitle("https://subtitles.example/a.vtt", "en", null, null, "vtt", true)))))
+        for (original in listOf(source(container = SourceVideoContainer.TORRENT), source(skew = 2.0, subtitles = listOf(ass)), source(subtitles = listOf(badCaption)))) {
             assertFalse(sourceVideoSupported(original))
             val transport = SourceVideoTransport(original, {})
             try { sourceVideoMedia(original, transport); fail("Unsupported source published") }

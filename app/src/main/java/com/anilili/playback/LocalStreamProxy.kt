@@ -54,7 +54,7 @@ internal object LocalStreamProxy {
 
     /** One upstream URL and the headers to fetch it with. */
     private data class Entry(val url: String, val headers: Map<String, String>, val source: SourceSession? = null,
-        val resource: SourceVideoResource = SourceVideoResource.MEDIA)
+        val resource: SourceVideoResource = SourceVideoResource.MEDIA, val adjustSubtitleTiming: Boolean = false)
 
     internal class SourceSession internal constructor(remote: String, resource: SourceVideoResource,
         internal val upstream: SourceVideoTransport, internal val boundPort: Int) : AutoCloseable {
@@ -64,10 +64,10 @@ internal object LocalStreamProxy {
         internal var characters = 0L
         internal val subtitles = mutableSetOf<String>()
         val url = registerReference(remote, resource)
-        fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA): String {
+        fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA, adjustSubtitleTiming: Boolean = false): String {
             val address = try { remote.toHttpUrl().also(::requireSourceUrl).toString() }
                 catch (_: Exception) { throw IOException("Source playback reference unavailable") }
-            return register(address, emptyMap(), boundPort, this, resource)
+            return register(address, emptyMap(), boundPort, this, resource, adjustSubtitleTiming)
         }
         override fun close() = synchronized(this) {
             if (!retired) {
@@ -190,9 +190,10 @@ internal object LocalStreamProxy {
 
     /** Registers one URL and returns its loopback address, reusing an identical entry's token. */
     private fun register(url: String, headers: Map<String, String>, port: Int, source: SourceSession? = null,
-        resource: SourceVideoResource = SourceVideoResource.MEDIA): String = synchronized(source ?: tokens) {
+        resource: SourceVideoResource = SourceVideoResource.MEDIA, adjustSubtitleTiming: Boolean = false): String = synchronized(source ?: tokens) {
+        require(!adjustSubtitleTiming || source != null && resource == SourceVideoResource.SUBTITLES)
         if (source != null) check(!source.retired && serverSocket?.isClosed == false && source.boundPort == this.port) { "Source playback relay retired" }
-        val entry = Entry(url, headers, source, resource)
+        val entry = Entry(url, headers, source, resource, adjustSubtitleTiming)
         val token = tokens.computeIfAbsent(entry) {
             if (source != null) {
                 check(source.references < 10_000 && source.characters + url.length <= 2L * 1024 * 1024) { "Source playback reference budget exceeded" }
@@ -308,13 +309,31 @@ internal object LocalStreamProxy {
         // The client's own conditional and range headers are the only ones forwarded. Everything
         // else is this app's to state: a Referer echoed back from the other player would overwrite
         // the one that makes the request work.
-        request.forwardable.forEach { (name, value) -> builder.header(name, value) }
-        if (request.method == "HEAD") builder.head()
+        if (entry.adjustSubtitleTiming) builder.header("Range", "bytes=0-")
+        else request.forwardable.forEach { (name, value) -> builder.header(name, value) }
+        if (request.method == "HEAD" && !entry.adjustSubtitleTiming) builder.head()
 
         val call = entry.source?.upstream?.newCall(builder.build(), entry.resource) ?: client.newCall(builder.build())
         call.execute().use { response ->
             val contentType = response.header("Content-Type")
             val passthrough = passthroughHeaders(response.headers)
+            if (entry.adjustSubtitleTiming) {
+                val source = requireNotNull(entry.source)
+                require(response.code == 200 || response.code == 206)
+                val bytes = requireNotNull(response.body).bytes()
+                if (response.code == 206) {
+                    val range = requireNotNull(response.header("Content-Range"))
+                    require(bytes.isNotEmpty() && range == "bytes 0-${bytes.size - 1}/${bytes.size}")
+                }
+                val text = materializeSubtitleSkew(bytes.decodeToString(throwOnInvalidSequence = true),
+                    source.upstream.subtitleSkewSeconds, source.upstream.subtitleSkewAfterSeconds).encodeToByteArray()
+                require(text.size.toLong() <= SourceVideoResource.SUBTITLES.limit)
+                source.upstream.requireCurrent()
+                // A full 200 lets Media3 skip its requested byte offset in the rewritten representation.
+                respondHeaders(output, 200, contentType, text.size.toLong(), emptyList())
+                if (request.method != "HEAD") output.write(text)
+                return
+            }
             if (request.method == "HEAD") {
                 respondHeaders(output, response.code, contentType, null, passthrough)
                 return

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
 import java.io.File
 import com.anilili.data.extensions.*
@@ -29,9 +30,9 @@ class SourceVideoProxyTest {
     private val player = OkHttpClient.Builder().retryOnConnectionFailure(false).readTimeout(3, TimeUnit.SECONDS).build()
     @Before fun start() { LocalStreamProxy.shutdown(); server = MockWebServer().apply { start() } }
     @After fun stop() { sessions.forEach { it.close() }; LocalStreamProxy.shutdown(); player.connectionPool.evictAll(); player.dispatcher.executorService.shutdownNow(); server.shutdown() }
-    private fun session(verify: suspend () -> Unit = {}): LocalStreamProxy.SourceSession {
+    private fun session(skew: Double? = null, after: Double? = null, verify: suspend () -> Unit = {}): LocalStreamProxy.SourceSession {
         val source = SourceVideoSource("https://video.example/master?token=private", null, null, SourceVideoContainer.HLS,
-            Headers.Builder().add("Cookie", "private-cookie").build(), SourceVideoAudio.SUB, "ja", emptyList(), null, null)
+            Headers.Builder().add("Cookie", "private-cookie").build(), SourceVideoAudio.SUB, "ja", emptyList(), skew, after)
         val fixture = OkHttpClient.Builder().addInterceptor { chain ->
             val original = chain.request()
             roles[original.url.encodedPath] = requireNotNull(original.tag(SourceVideoResource::class.java))
@@ -160,5 +161,34 @@ class SourceVideoProxyTest {
         delegate.afterRead = { source.close() }
         blocked { guard.read(ByteArray(1), 0, 1) }; assertEquals(1, delegate.reads)
         guard.close()
+    }
+
+    @Test fun nativeCaptionTimingIsLazyConditionalAndSupportsMedia3OffsetsAndHeadLengths() {
+        val session = session(skew = 1.5, after = 5.0)
+        val caption = session.registerReference("https://video.example/caption", SourceVideoResource.SUBTITLES, adjustSubtitleTiming = true)
+        val original = "1\n00:00:01,000 --> 00:00:02,000\n<i>Before</i>\n\n2\n00:00:06,000 --> 00:00:08,000\nAfter\n"
+        val expected = original.replace("00:00:06,000 --> 00:00:08,000", "00:00:07,500 --> 00:00:09,500")
+        assertEquals(0, server.requestCount)
+        server.enqueue(MockResponse().setHeader("Content-Type", "application/x-subrip").setBody(original))
+        assertEquals(expected, get(caption))
+        assertEquals("bytes=0-", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Range"))
+        val app = RuntimeEnvironment.getApplication()
+        val guard = SourceProxyDataSource(DefaultDataSource.Factory(app, DefaultHttpDataSource.Factory()).createDataSource(), session.key)
+        server.enqueue(MockResponse().setBody(original))
+        try {
+            assertEquals(12L, guard.open(DataSpec.Builder().setUri(caption).setPosition(10).setLength(12).build()))
+            val buffer = ByteArray(12); var read = 0
+            while (read < buffer.size) { val count = guard.read(buffer, read, buffer.size - read); assertTrue(count > 0); read += count }
+            assertEquals(expected.substring(10, 22), String(buffer, Charsets.UTF_8))
+        } finally { guard.close() }
+        assertEquals("bytes=0-", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Range"))
+        server.enqueue(MockResponse().setBody(original))
+        player.newCall(Request.Builder().url(caption).head().build()).execute().use {
+            assertEquals(200, it.code); assertEquals(expected.toByteArray().size.toString(), it.header("Content-Length")); assertEquals("", it.body!!.string())
+        }
+        assertEquals("GET", server.takeRequest(2, TimeUnit.SECONDS)!!.method)
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 5-9/20").setBody("small"))
+        try { get(caption); fail("Partial caption shifted") } catch (_: IOException) { }
+        assertEquals(4, server.requestCount)
     }
 }
