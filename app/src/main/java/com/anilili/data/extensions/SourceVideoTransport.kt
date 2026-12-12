@@ -58,6 +58,7 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     override fun newCall(request: Request): Call = client.newCall(request)
     fun newCall(request: Request, resource: SourceVideoResource): Call = client.newCall(request.newBuilder().tag(SourceVideoResource::class.java, resource).build())
     internal fun requireCurrent() = current(true)
+    internal fun checkCurrent() = current()
 
     private fun guarded(chain: Interceptor.Chain): Response {
         var acquired = false

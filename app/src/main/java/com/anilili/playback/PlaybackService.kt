@@ -281,7 +281,11 @@ class PlaybackService : MediaSessionService() {
         // it, and it only rewrites one that is unmistakably Kwik's — see its own notes for why an
         // implicit IV is wrong there and how quietly it fails.
         val playbackDataSource = DataSource.Factory {
-            KwikPlaylistDataSource(
+            val sourceKey = activeSourceProxyKey
+            if (sourceKey != null) SourceProxyDataSource(
+                DefaultDataSource.Factory(this, DefaultHttpDataSource.Factory()
+                    .setUserAgent(activeUserAgent)).createDataSource(), sourceKey,
+            ) else KwikPlaylistDataSource(
                 UniqueStreamKeyDataSource(
                     FlixcloudPlaylistDataSource(localAwareDataSource.createDataSource()) {
                         activePlaylistKey
@@ -964,6 +968,9 @@ class PlaybackService : MediaSessionService() {
         @Volatile
         private var activeAvoidCronet: Boolean = false
 
+        @Volatile
+        private var activeSourceProxyKey: String? = null
+
         /**
          * Whether the current source is one long file rather than a list of segments.
          *
@@ -1069,7 +1076,9 @@ class PlaybackService : MediaSessionService() {
             extraHeaders: Map<String, String> = emptyMap(),
             avoidCronet: Boolean = false,
             progressive: Boolean = false,
+            sourceProxyKey: String? = null,
         ) {
+            activeSourceProxyKey = sourceProxyKey
             activePlaylistKey = playlistKey
             activeAvoidCronet = avoidCronet
             activeProgressive = progressive
