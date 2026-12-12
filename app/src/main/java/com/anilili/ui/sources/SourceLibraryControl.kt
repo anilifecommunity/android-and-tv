@@ -7,7 +7,6 @@ import com.anilili.data.extensions.*
 import com.anilili.data.library.SOURCE_LIBRARY_STATUSES
 import com.anilili.data.library.SourceLibraryEntry
 import com.anilili.data.model.MediaKind
-import com.anilili.data.privacy.IncognitoMode
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.AccountScope
@@ -57,13 +56,12 @@ internal fun SourceLibraryControl(source: InstalledExtensionSource, item: Source
     fun write(status: String?) {
         val captured = account ?: return
         if (!enabled || saving || loadedRevision != revision || (profile ?: "default") != item.profileId) return
-        if (IncognitoMode.on) { message = "Turn off incognito to change saved source titles."; return }
         saving = true; message = null
         scope.launch {
             try {
                 AppGraph.requireReadingAccount(captured)
                 check(expectedAccount == null || expectedAccount == captured)
-                val recorded = if (status == null) AppGraph.sourceLibrary.remove(captured, item.ref)
+                if (status == null) AppGraph.sourceLibrary.remove(captured, item.ref)
                 else {
                     check(AppGraph.sourceRegistry.installedSources().any { it == source })
                     AppGraph.sourceSessions.requireCurrent(SourceResourceAuthority(source, item.profileId,
@@ -71,8 +69,7 @@ internal fun SourceLibraryControl(source: InstalledExtensionSource, item: Source
                     AppGraph.sourceLibrary.save(captured, source, item, status)
                 }
                 AppGraph.requireReadingAccount(captured)
-                if (recorded) choosing = false
-                else message = "The change was not saved because incognito was enabled."
+                choosing = false
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { message = "The library change could not be saved. Check storage and source settings, then retry." }
             finally { saving = false }

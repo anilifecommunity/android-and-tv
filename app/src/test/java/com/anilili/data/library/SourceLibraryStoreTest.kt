@@ -74,10 +74,13 @@ class SourceLibraryStoreTest {
         }
     }
 
-    @Test fun privacyAgeFiltersAndBookmarkRemovalPreserveIndependentProgress() = runBlocking<Unit> {
+    @Test fun explicitPrivateEditsAgeFiltersAndBookmarkRemovalPreserveIndependentProgress() = runBlocking<Unit> {
         val account = database.accountScope("profile")
-        assertFalse(store.save(account, source, item(), "PLANNING", privateSession = true))
-        IncognitoMode.set(true); store.save(account, source, item(), "CURRENT"); IncognitoMode.set(false)
+        IncognitoMode.set(true)
+        store.save(account, source, item(), "CURRENT")
+        assertEquals("CURRENT", store.page(account).entries.single().status)
+        store.remove(account, item().ref)
+        IncognitoMode.set(false)
         assertTrue(store.page(account).entries.isEmpty())
         store.save(account, source, item(adult = null), "CURRENT")
         assertTrue(store.page(account).entries.isEmpty())
@@ -137,7 +140,7 @@ class SourceLibraryStoreTest {
         val account = database.accountScope("profile")
         repeat(20) { store.save(account, source, item(id = "$it", title = "Other $it"), "CURRENT") }
         val target = item(id = "old", title = "CAFÉ CODE")
-        assertTrue(store.save(account, source, target, "PAUSED"))
+        store.save(account, source, target, "PAUSED")
         database.writableDatabase.execSQL("UPDATE library_items SET updated_at=0 WHERE media_key=?", arrayOf(target.ref.mediaKey))
         assertEquals(target.ref, store.page(account, limit = 1, query = "café", status = "PAUSED").entries.single().ref)
         assertTrue(store.page(account, limit = 1, query = "café", status = "CURRENT").entries.isEmpty())
