@@ -9,10 +9,13 @@ import com.anilili.data.reading.*
 import com.anilili.data.storage.*
 import com.anilili.playback.PublishedFile
 import com.anilili.ui.sources.stripShape
+import com.anilili.ui.sources.SourceImageStrip
+import com.anilili.ui.sources.SourceStripPage
 import java.io.File
 import java.io.IOException
 import java.util.Base64
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.*
 import org.junit.Assert.*
@@ -28,6 +31,98 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ReadingDownloadsViewModelTest {
+    private fun append(strip: SourceImageStrip, count: Int) {
+        strip.prepare(strip.snapshot.value.pages.last())
+        waitFor { strip.snapshot.value.chapters.size == count && !strip.preparing.value }
+    }
+    private fun follow(strip: SourceImageStrip, page: SourceStripPage): Result<Boolean> {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val result = scope.async { runCatching { strip.follow(page, page) } }
+            waitFor { result.isCompleted }
+            return runBlocking { result.await() }
+        } finally { scope.cancel() }
+    }
+
+    @Test fun adjacentSavedChaptersKeepTheirOwnProgressAndFlushBeforeAcceptingTheNextOwner() {
+        val first = saved(1); val second = saved(2)
+        waitFor { vm.state.value.rows.size == 2 }
+        vm.open(first); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val reader = vm.state.value.reader!!; val strip = reader.strip!!
+        append(strip, 2)
+        assertSame(reader, vm.state.value.reader)
+        val next = strip.snapshot.value.pages.last()
+        vm.position(reader.unit, 0, 0.4)
+        assertTrue(follow(strip, next).getOrThrow())
+        assertSame(next.reader, strip.active.value)
+        val old = runBlocking { progress.get(account.profileId, first.ref, first.unitId)!! }
+        assertEquals(1, old.total); assertEquals(0.4, old.pageFraction!!, 0.0)
+        assertFalse(runBlocking { progress.isRead(account.profileId, first.ref, first.unitId) })
+        vm.position(next.reader.unit, next.page, 0.7); vm.back()
+        waitFor { vm.state.value.reader == null && !vm.state.value.busy }
+        assertEquals(0.7, runBlocking { progress.get(account.profileId, second.ref, second.unitId)!!.pageFraction!! }, 0.0)
+        assertEquals(0.4, runBlocking { progress.get(account.profileId, first.ref, first.unitId)!!.pageFraction!! }, 0.0)
+    }
+
+    @Test fun failedBoundarySaveDoesNotAdvanceChapterAndExplicitRetryPreservesThePreviousMark() {
+        val first = saved(1); val second = saved(2)
+        waitFor { vm.state.value.rows.size == 2 }
+        vm.open(first); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val reader = vm.state.value.reader!!; val strip = reader.strip!!
+        append(strip, 2)
+        val next = strip.snapshot.value.pages.last()
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_reader_position BEFORE INSERT ON reading_positions BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        vm.position(reader.unit, 0, 0.6)
+        assertTrue(follow(strip, next).isFailure)
+        waitFor { vm.state.value.saveFailed }
+        assertSame(reader, strip.active.value)
+        assertNull(runBlocking { progress.get(account.profileId, second.ref, second.unitId) })
+        database.writableDatabase.execSQL("DROP TRIGGER reject_reader_position")
+        vm.retrySave(); waitFor { !vm.state.value.saveFailed && !vm.state.value.busy }
+        assertTrue(follow(strip, next).getOrThrow())
+        assertEquals(0.6, runBlocking { progress.get(account.profileId, first.ref, first.unitId)!!.pageFraction!! }, 0.0)
+    }
+
+    @Test fun threeSavedChapterOwnersLeaveArchiveSlotsFreeAndDeletionOfAnyLoadedChapterRetiresThem() {
+        val first = saved(1); val second = saved(2); saved(3)
+        waitFor { vm.state.value.rows.size == 3 }
+        vm.open(first); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val strip = vm.state.value.reader!!.strip!!
+        append(strip, 2); append(strip, 3)
+        val loaded = strip.snapshot.value.chapters
+        runBlocking { withTimeout(5000) {
+            files.open(account, first).use { files.open(account, second).use {
+                for (chapter in loaded) assertEquals(1, chapter.stripShape(0, false).width)
+            } }
+        } }
+        runBlocking { downloads.remove(account, second.id) }
+        waitFor { vm.state.value.reader == null }
+        for (chapter in loaded) {
+            try { runBlocking { chapter.loadPage(0).close() }; fail("Deleted chapter window retained resources") } catch (_: IOException) { }
+        }
+    }
+
+    @Test fun evictedOfflineOwnerClosesWithoutRetiringSurvivingChaptersOrTheirOriginalKeys() {
+        val first = saved(1); saved(2); saved(3); saved(4)
+        waitFor { vm.state.value.rows.size == 4 }
+        vm.open(first); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val rootReader = vm.state.value.reader!!; val strip = rootReader.strip!!
+        append(strip, 2); append(strip, 3)
+        val before = strip.snapshot.value
+        strip.visible(before.pages[1]); assertTrue(follow(strip, before.pages[1]).getOrThrow())
+        strip.prepare(before.pages.last())
+        waitFor { strip.snapshot.value.chapters.last().unit.unitId.startsWith("unit-4-") && !strip.preparing.value }
+        assertEquals(before.pages.drop(1).map { it.key }, strip.snapshot.value.pages.take(2).map { it.key })
+        try { runBlocking { rootReader.loadPage(0).close() }; fail("Evicted chapter retained its source") } catch (_: IOException) { }
+        runBlocking { downloads.remove(account, first.id) }
+        waitFor { vm.state.value.rows.size == 3 && !vm.state.value.loading }
+        assertSame(rootReader, vm.state.value.reader)
+        runBlocking { strip.snapshot.value.chapters.first().loadPage(0).use { assertArrayEquals(png, it.file.readBytes()) } }
+        profile.value = "other"
+        waitFor { vm.state.value.reader == null }
+        assertFalse(strip.contains(strip.snapshot.value.chapters.first()))
+    }
+
     @Test fun verifiedPageGeometryDoesNotNeedAThirdArchiveHandleOrAResourceCopy() {
         val record = saved(1)
         waitFor { vm.state.value.rows.size == 1 }

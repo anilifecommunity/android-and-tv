@@ -6,6 +6,15 @@ import org.junit.Test
 class SourceStripLayoutTest {
     private fun ids(count: Int) = (0 until count).map { "image-sha256-" + it.toString(16).padStart(64, '0') }
 
+    @Test fun aBoundedThreeChapterWindowKeepsBandIdentitiesWhenItsFirstChapterIsEvicted() {
+        val keys = ids(6000)
+        val before = SourceStripLayout(keys, mapOf(2000 to SourceStripShape(100, 700)), 100, 200)
+        val after = SourceStripLayout(keys.drop(2000), mapOf(0 to SourceStripShape(100, 700)), 100, 200)
+        assertEquals(before.band(2000).key, after.band(0).key)
+        assertEquals(before.itemFor(2000, 0.6).second, after.itemFor(0, 0.6).second)
+        try { SourceStripLayout(ids(6001), emptyMap(), 100, 200); fail("Unbounded chapter window") } catch (_: IllegalArgumentException) { }
+    }
+
     @Test fun longAndShortPagesHaveContiguousSourceRowsWithoutInflatedPageHeights() {
         val shapes = mapOf(0 to SourceStripShape(100, 1050), 1 to SourceStripShape(200, 10))
         val strip = SourceStripLayout(ids(2), shapes, 200, 400)

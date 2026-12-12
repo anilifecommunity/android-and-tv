@@ -315,7 +315,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
-      "adaptedSha256": "1cde7e5bcccd71c8759ba178ab9b95837b84e0530410ccb464c01b7a4d69a462"
+      "adaptedSha256": "60b454b33907be83fb0557d737f893bd0a07e86d7c549692e7621682d40422c1"
     }
   ],
   "cropPorts": [
@@ -346,15 +346,22 @@
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceImageStrip.kt",
+      "adaptedSha256": "bc42e2917308c46027b0997e02165ca0595f2a63ad8ed04ccba73bc19fc93572"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/data/reading/SourceStripLayout.kt",
-      "adaptedSha256": "c5b078d6f299e18068e261c9d85e676b4ffac283882fcae5d0c5023be5603b78"
+      "adaptedSha256": "cdb38e86cef5cf8fcc33642a7fb97539fbc110a89c7318c75872773b149e5746"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceContinuousPages.kt",
-      "adaptedSha256": "17d2167c8bc15742f9829faa9025ea825745f8ac5aab66cedf82e7b97748e21b"
+      "adaptedSha256": "043677af885c169035d2542be7f34032c3e6ad75eff96093b769edb6fb0971b5"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",

@@ -22,7 +22,7 @@ internal class SourceStripLayout(private val pageIds: List<String>, private val 
     private val rows = IntArray(pageIds.size)
     val size get() = starts.last()
     init {
-        require(pageIds.size in 1..2000 && pageIds.distinct().size == pageIds.size && pageIds.all(IMAGE_PAGE_ID::matches))
+        require(pageIds.size in 1..6000 && pageIds.distinct().size == pageIds.size && pageIds.all(IMAGE_PAGE_ID::matches))
         require(width in 1..60_000 && height in 1..60_000 && zoom.isFinite() && zoom in 1.0..4.0 && shapes.keys.all { it in pageIds.indices })
         for (page in pageIds.indices) {
             val shape = shapes[page]

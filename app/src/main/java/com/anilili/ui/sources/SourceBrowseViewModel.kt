@@ -22,6 +22,8 @@ internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Bo
     val next: SourceMediaUnit? = null, val chapterLabel: String = "", val account: AccountScope? = null,
     val chapters: List<SourceMediaUnit> = emptyList(), val archive: ReadingArchiveSession? = null,
     val chapterSource: ReadingChapterSource? = null) {
+    var strip: SourceImageStrip? = null
+        internal set
     val pageCount: Int get() = pageIds.size
     suspend fun loadPage(index: Int) = chapterSource?.page(index) ?: archive?.page(index) ?: AppGraph.sourceImages.load(pages[index])
     suspend fun verifyPage(index: Int) {
@@ -29,8 +31,10 @@ internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Bo
         else if (archive != null) archive.validate()
         else AppGraph.sourceSessions.requireCurrent(requireNotNull(pages[index].authority))
     }
-    fun close() { chapterSource?.close(); archive?.close() }
-    suspend fun closeAndJoin() { chapterSource?.closeAndJoin(); archive?.closeAndJoin() }
+    internal fun closeResources() { chapterSource?.close(); archive?.close() }
+    internal suspend fun closeResourcesAndJoin() { chapterSource?.closeAndJoin(); archive?.closeAndJoin() }
+    fun close() { if (strip != null) strip?.close() else closeResources() }
+    suspend fun closeAndJoin() { if (strip != null) strip?.closeAndJoin() else closeResourcesAndJoin() }
 }
 
 internal data class SourceBrowseState(
@@ -108,6 +112,8 @@ internal class SourceBrowseViewModel(private val owner: String,
     fun show() { visible.value = true }
     fun stop() {
         flushProgress()
+        _state.value.imageReader?.close()
+        _state.value.reader?.images?.close()
         visible.value = false; generation++; work?.cancel(); work = null; resultStamp = null
         _state.value = SourceBrowseState()
     }
@@ -138,6 +144,8 @@ internal class SourceBrowseViewModel(private val owner: String,
         val number = if (page > 1 && resultStamp != stamp()) 1 else page
         if (number == 1) {
             flushProgress()
+            _state.value.imageReader?.close()
+            _state.value.reader?.images?.close()
             _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
                 reader = null, imageReader = null, submittedQuery = query) }
         }
@@ -187,7 +195,10 @@ internal class SourceBrowseViewModel(private val owner: String,
     fun back() {
         if (_state.value.reader != null || _state.value.imageReader != null) {
             launch("The current position could not be saved. Check available storage and try again.") { epoch, snapshot ->
-                if (saveBeforeNavigation(epoch, snapshot)) _state.update { it.copy(reader = null, imageReader = null, message = null) }
+                if (saveBeforeNavigation(epoch, snapshot)) {
+                    _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
+                    _state.update { it.copy(reader = null, imageReader = null, message = null) }
+                }
             }
             return
         }
@@ -199,6 +210,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         val before = _state.value
         if (before.busy || !before.saveFailed || (before.reader?.unit !== unit && before.imageReader?.unit !== unit) || resultStamp != stamp()) return
         generation++; work?.cancel(); work = null
+        before.imageReader?.close(); before.reader?.images?.close()
         _state.update { it.copy(reader = null, imageReader = null, busy = false, message = null, saveFailed = false) }
     }
 
@@ -215,6 +227,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         val chapters = _state.value.units.orEmpty()
         launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
             if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
             _state.update { it.copy(reader = SourceNovelReaderState(unit, preview), imageReader = null) }
             val text = catalogue.text(owner, route, unit)
             val account = AppGraph.mediaDatabase.accountScope(unit.profileId)
@@ -258,24 +271,41 @@ internal class SourceBrowseViewModel(private val owner: String,
         val chapters = _state.value.units.orEmpty()
         launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
             if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
             _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview), reader = null) }
-            val pages = catalogue.pages(owner, route, unit)
             val account = AppGraph.mediaDatabase.accountScope(unit.profileId)
-            val (ids, ordered) = withContext(Dispatchers.Default) { sourcePageIds(pages) to ascendingReadingChapters(chapters) }
-            val (page, fraction) = if (pages.isEmpty()) 0 to 0.0 else
-                AppGraph.readingProgress.imageResume(unit.profileId, unit.media, unit.unitId, ids)
-            val index = ordered.indexOf(unit)
-            AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
-            pages.firstOrNull()?.authority?.let { AppGraph.sourceSessions.requireCurrent(it) }
-            if (current(epoch, snapshot)) _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview, pages, ids, page, fraction,
-                adjacentReadingChapter(ordered, index, -1)?.let(ordered::get), adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
-                "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", account, ordered)) }
+            val ordered = withContext(Dispatchers.Default) { ascendingReadingChapters(chapters) }
+            val reader = imageChapter(unit, preview, ordered, account, true)
+            if (current(epoch, snapshot)) {
+                if (reader.pageCount > 0) reader.strip = SourceImageStrip(reader, viewModelScope,
+                    load = { next -> imageChapter(next, preview, ordered, account, false) }, flush = ::flushImagePosition,
+                    verify = {
+                        check(current(epoch, snapshot) && _state.value.imageReader === reader)
+                        AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
+                    })
+                _state.update { it.copy(imageReader = reader) }
+            }
         }
     }
 
+    private suspend fun imageChapter(unit: SourceMediaUnit, preview: Boolean, ordered: List<SourceMediaUnit>, account: AccountScope,
+        resume: Boolean): SourceImageReaderState {
+        val pages = catalogue.pages(owner, route, unit)
+        val ids = withContext(Dispatchers.Default) { sourcePageIds(pages) }
+        val (page, fraction) = if (resume && pages.isNotEmpty()) AppGraph.readingProgress.imageResume(unit.profileId, unit.media, unit.unitId, ids) else 0 to 0.0
+        val index = ordered.indexOf(unit)
+        check(index >= 0)
+        AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
+        pages.firstOrNull()?.authority?.let { AppGraph.sourceSessions.requireCurrent(it) }
+        return SourceImageReaderState(unit, preview, pages, ids, page, fraction,
+            adjacentReadingChapter(ordered, index, -1)?.let(ordered::get), adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
+            "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", account, ordered)
+    }
+
     fun imagePosition(unit: SourceMediaUnit, page: Int, fraction: Double) {
-        val reader = _state.value.imageReader ?: return
-        if (_state.value.busy || reader.unit !== unit || reader.preview || !visible.value || resultStamp != stamp() || page !in reader.pages.indices ||
+        val root = _state.value.imageReader ?: return
+        val reader = if (root.unit === unit) root else root.strip?.snapshot?.value?.chapters?.singleOrNull { it.unit === unit } ?: return
+        if (_state.value.busy || root.strip?.contains(reader) == false || reader.preview || !visible.value || resultStamp != stamp() || page !in reader.pages.indices ||
             !fraction.isFinite() || fraction !in 0.0..1.0) return
         val account = reader.account ?: return
         imageProgress.position(ImageProgressMark(unit.profileId, unit.media, unit.unitId, page, reader.pages.size,
@@ -283,4 +313,6 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
 
     suspend fun flushImagePosition() { imageProgress.flush()?.await() }
+
+    override fun onCleared() { _state.value.imageReader?.close(); _state.value.reader?.images?.close() }
 }
