@@ -19,7 +19,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     initialPreferences: ReaderPreferences = ReaderPreferences(), private val loading: (Boolean) -> Unit = {},
     private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}, private val menu: () -> Unit = {},
     private val action: (ReaderTapAction) -> Unit = { if (it == ReaderTapAction.toggleMenu) menu() },
-    private val crossPage: (Boolean) -> Boolean = { false }) : View(context) {
+    private val crossPage: (Boolean) -> Boolean = { false }, private val contentOverride: SourceContentRect? = null) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var closing: Job? = null
@@ -76,7 +76,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                 currentCoroutineContext().ensureActive()
                 withContext(Dispatchers.IO) {
                     val opened = open(windowWidth, windowHeight).also { page = it }
-                    val content = if (crop) opened.contentBounds() else SourceContentRect(0, 0, opened.width, opened.height)
+                    val content = contentOverride ?: if (crop) opened.contentBounds() else SourceContentRect(0, 0, opened.width, opened.height)
                     verify()
                     withContext(Dispatchers.Main.immediate) {
                         if (number != epoch) throw CancellationException()

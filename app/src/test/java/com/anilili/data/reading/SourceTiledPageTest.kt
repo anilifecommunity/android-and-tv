@@ -18,6 +18,47 @@ import org.robolectric.shadows.ShadowBitmapFactory
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourceTiledPageTest {
+    @Test fun stripBandsShareOnePageUntilTheLastViewClosesAndNeverResurrectRetiredResources() = runBlocking<Unit> {
+        var opens = 0; var releases = 0
+        val pool = SourceStripPages {
+            opens++
+            SourceTiledPage.open(image { releases++ }, 1024, openRegion = { null })
+        }
+        val first = pool.acquire(0)
+        val second = pool.acquire(0)
+        assertEquals(1, opens)
+        first.close()
+        val third = pool.acquire(0)
+        val bitmap = second.frame(emptyList()).use { it.tiles.single().second.bitmap }
+        assertEquals(1, opens); assertFalse(bitmap.isRecycled)
+        second.close(); assertFalse(bitmap.isRecycled)
+        third.close(); assertTrue(bitmap.isRecycled)
+        assertNull(first.retainShared())
+        val fresh = pool.acquire(0)
+        assertEquals(2, opens)
+        pool.close()
+        try { pool.acquire(0); fail("Closed strip acquired a page") } catch (_: IllegalStateException) { }
+        fresh.close(); fresh.close()
+        assertEquals(2, releases)
+    }
+
+    @Test fun retiringTheStripWhileItsPageIsOpeningClosesTheUnclaimedSharedPage() = runBlocking<Unit> {
+        val started = CompletableDeferred<Unit>(); val gate = CompletableDeferred<Unit>()
+        var bitmap: android.graphics.Bitmap? = null
+        val pool = SourceStripPages {
+            val page = SourceTiledPage.open(image {}, 1024, openRegion = { null })
+            page.frame(emptyList()).use { bitmap = it.tiles.single().second.bitmap }
+            withContext(NonCancellable) { started.complete(Unit); gate.await() }
+            page
+        }
+        val opening = async {
+            try { pool.acquire(0); fail("Retired strip published its page") } catch (_: IllegalStateException) { }
+        }
+        withTimeout(5000) { started.await() }
+        pool.close(); gate.complete(Unit)
+        withTimeout(5000) { opening.join() }
+        assertTrue(requireNotNull(bitmap).isRecycled)
+    }
     private val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
     @Before fun strictImages() { ShadowBitmapFactory.setAllowInvalidImageData(false) }
     private fun image(bytes: ByteArray = png, released: () -> Unit): SourceImageFile {

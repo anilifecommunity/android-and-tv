@@ -17,6 +17,8 @@ internal class ReaderPreferences(private val values: JsonObject = JsonObject(emp
     fun number(key: String) = value(key).double
     fun text(key: String) = value(key).content
     fun flag(key: String) = value(key).boolean
+    fun widthFitted() = ReaderPreferences(JsonObject(values + ("fitMode" to JsonPrimitive("width"))))
+    fun preloadCount(conservative: Boolean) = if (conservative) 1 else number("preloadCount").toInt()
     override fun equals(other: Any?) = other is ReaderPreferences && values == other.values
     override fun hashCode() = values.hashCode()
     override fun toString() = "ReaderPreferences"
@@ -37,7 +39,7 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "paragraphSpacing" to number(8.0, 0.0..64.0), "letterSpacing" to number(0.0, -2.0..12.0),
     "wordSpacing" to number(0.0, 0.0..24.0), "novelBgOpacity" to number(1.0, 0.0..1.0),
     "fitMode" to choice("contain", "contain", "width", "height", "original", "smart"),
-    "readingMode" to choice("ltr", "ltr", "rtl", "vertical_paged"),
+    "readingMode" to choice("ltr", "ltr", "rtl", "vertical_paged", "vertical", "webtoon"),
     "mangaBackground" to choice("black", "black", "white", "gray", "system"),
     "colorFilter" to choice("none", "none", "grayscale", "invert", "sepia"),
     "keepScreenOn" to flag(true), "fullscreen" to flag(true), "brightness" to number(-1.0, -1.0..1.0),
@@ -47,6 +49,8 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "tapZonesPaged" to tapZones(), "tapZonesScroll" to tapZones(),
     "doublePageLandscape" to flag(false),
     "cropBorders" to flag(false),
+    "autoWebtoon" to flag(true), "showPageNumber" to flag(true), "webtoonPageGap" to number(0.0, 0.0..64.0),
+    "preloadCount" to number(6.0, 1.0..8.0),
     "orientation" to choice("system", "system", "portrait", "landscape"),
 )
 

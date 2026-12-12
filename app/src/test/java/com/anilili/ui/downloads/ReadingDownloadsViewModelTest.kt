@@ -8,6 +8,7 @@ import com.anilili.data.model.*
 import com.anilili.data.reading.*
 import com.anilili.data.storage.*
 import com.anilili.playback.PublishedFile
+import com.anilili.ui.sources.stripShape
 import java.io.File
 import java.io.IOException
 import java.util.Base64
@@ -27,6 +28,22 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ReadingDownloadsViewModelTest {
+    @Test fun continuousGeometryProbesUseOnlyTheOwnedArchiveAndRetireWithTheirProfile() {
+        val record = saved(1)
+        waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val reader = vm.state.value.reader!!
+        for (crop in listOf(false, true)) {
+            val shape = runBlocking { reader.stripShape(0, crop) }
+            assertEquals(1, shape.width); assertEquals(1, shape.height)
+            assertEquals(SourceContentRect(0, 0, 1, 1), shape.content)
+        }
+        assertTrue(File(context.cacheDir, "source-page-staging").listFiles().orEmpty().isEmpty())
+        profile.value = "other"
+        waitFor { vm.state.value.reader == null && !vm.state.value.loading }
+        try { runBlocking { reader.stripShape(0, false) }; fail("Retired strip probed a private archive") }
+        catch (_: IllegalStateException) { }
+    }
     private val context: Application get() = RuntimeEnvironment.getApplication()
     private lateinit var database: MediaDatabase
     private lateinit var downloads: ReadingDownloadStore

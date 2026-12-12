@@ -21,6 +21,7 @@ private val readerLabels = linkedMapOf("fontSize" to "Text size", "lineHeight" t
     "theme" to "Page theme", "fontFamily" to "Font", "textAlignJustify" to "Justify text", "paragraphSpacing" to "Paragraph spacing",
     "letterSpacing" to "Letter spacing", "wordSpacing" to "Word spacing", "novelBgOpacity" to "Background tone",
     "fitMode" to "Default page fit", "readingMode" to "Page direction", "mangaBackground" to "Page background", "colorFilter" to "Colour filter", "cropBorders" to "Crop flat image borders",
+    "autoWebtoon" to "Detect long-strip chapters", "showPageNumber" to "Show page counter", "webtoonPageGap" to "Gap between strip pages", "preloadCount" to "Pages to read ahead",
     "keepScreenOn" to "Keep screen awake", "fullscreen" to "Hide system bars", "brightness" to "Brightness", "orientation" to "Orientation",
     "volumeKeys" to "Use volume keys to read", "invertVolumeKeys" to "Reverse volume reading keys",
     "autoScrollSpeed" to "Auto-scroll speed", "autoScrollButton" to "Show auto-scroll control",
@@ -35,10 +36,12 @@ private val readerChoices = mapOf(
     "novelBgOpacity" to (0..10).map { JsonPrimitive(it / 10.0) },
     "brightness" to listOf(JsonPrimitive(-1)) + (0..10).map { JsonPrimitive(it / 10.0) },
     "autoScrollSpeed" to (1..10).map { JsonPrimitive(it) },
+    "webtoonPageGap" to listOf(0, 2, 4, 8, 12, 16, 24, 32, 48, 64).map(::JsonPrimitive),
+    "preloadCount" to (1..8).map(::JsonPrimitive),
     "theme" to listOf("dark", "black", "sepia").map(::JsonPrimitive),
     "fontFamily" to listOf("inter", "serif", "system").map(::JsonPrimitive),
     "fitMode" to listOf("contain", "width", "height", "original", "smart").map(::JsonPrimitive),
-    "readingMode" to listOf("ltr", "rtl", "vertical_paged").map(::JsonPrimitive),
+    "readingMode" to listOf("ltr", "rtl", "vertical_paged", "vertical", "webtoon").map(::JsonPrimitive),
     "novelTextDirection" to listOf("auto", "ltr", "rtl").map(::JsonPrimitive),
     "mangaBackground" to listOf("black", "white", "gray", "system").map(::JsonPrimitive),
     "colorFilter" to listOf("none", "grayscale", "invert", "sepia").map(::JsonPrimitive),
@@ -52,6 +55,8 @@ private fun label(value: JsonPrimitive, field: String) = when {
     value.content == "ltr" -> "Left to right"
     value.content == "rtl" -> "Right to left"
     value.content == "vertical_paged" -> "Vertical pages"
+    value.content == "vertical" -> "Continuous vertical"
+    value.content == "webtoon" -> "Webtoon strip"
     else -> value.content.replaceFirstChar { it.uppercaseChar() }
 }
 
@@ -63,8 +68,8 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val novel = unit.media.kind == MediaKind.NOVEL
-    val fields = (if (novel) readerLabels.keys.filter { it !in setOf("fitMode", "readingMode", "mangaBackground", "colorFilter", "doublePageLandscape") }
-        else listOf("fitMode", "readingMode", "doublePageLandscape", "cropBorders", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation", "volumeKeys", "invertVolumeKeys", "autoScrollSpeed", "autoScrollButton"))
+    val fields = (if (novel) readerLabels.keys.filter { it !in setOf("fitMode", "readingMode", "mangaBackground", "colorFilter", "doublePageLandscape", "autoWebtoon", "showPageNumber", "webtoonPageGap", "preloadCount") }
+        else listOf("fitMode", "readingMode", "autoWebtoon", "doublePageLandscape", "cropBorders", "webtoonPageGap", "showPageNumber", "preloadCount", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation", "volumeKeys", "invertVolumeKeys", "autoScrollSpeed", "autoScrollButton"))
         .filter { it !in setOf("orientation", "volumeKeys", "invertVolumeKeys") || !AppGraph.isTv }
     fun save(field: String, value: JsonPrimitive) {
         if ((Profiles.activeId.value ?: "default") != unit.profileId || saving) return
@@ -95,6 +100,7 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
             }
             items(fields, key = { it }) { field ->
                 MidnightSettingRow(readerLabels.getValue(field), value = label(state.defaults.value(field), field), enabled = !saving,
+                    description = if (field == "preloadCount") "Low-memory devices use one page of read-ahead." else null,
                     onClick = { selected = field })
             }
             if (failed) item { MidnightInlineNotice("Reader settings could not be saved. Check available storage and retry.") }

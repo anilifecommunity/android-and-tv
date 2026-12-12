@@ -95,7 +95,7 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
             } else {
                 require(value.getValue("value").jsonPrimitive.isString)
                 if (READER_FIT_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.content in setOf("contain", "width", "height", "original", "smart"))
-                if (READER_MODE_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.content in setOf("ltr", "rtl", "vertical_paged"))
+                if (READER_MODE_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.content in setOf("ltr", "rtl", "vertical_paged", "vertical", "webtoon"))
             }
         }
     }
