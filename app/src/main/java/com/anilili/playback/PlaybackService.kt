@@ -385,7 +385,7 @@ class PlaybackService : MediaSessionService() {
                 ): com.google.common.util.concurrent.ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
                     val remote = castRoute?.player
                     if (remote != null && activePlayer === remote && mediaItems.isNotEmpty() &&
-                        !CastStreamRouting.canCastQueue(mediaItems, activePlaylistKey)
+                        !CastStreamRouting.canCastQueue(mediaItems, activePlaylistKey, activeSourceProxyKey)
                     ) {
                         // An already connected receiver must not see a newly opened local URI.
                         remote.stop()
@@ -618,7 +618,7 @@ class PlaybackService : MediaSessionService() {
      */
     private fun handOverToReceiver(from: Player, to: Player, sessionPlayer: Player) {
         val outgoing = List(from.mediaItemCount) { from.getMediaItemAt(it) }
-        if (!CastStreamRouting.canCastQueue(outgoing, activePlaylistKey)) {
+        if (!CastStreamRouting.canCastQueue(outgoing, activePlaylistKey, activeSourceProxyKey)) {
             declineCast("items=${outgoing.size} keyedPlaylist=${activePlaylistKey != null}")
             return
         }
@@ -704,6 +704,11 @@ class PlaybackService : MediaSessionService() {
         if (activePlayer === to) return
         val outgoing = List(from.mediaItemCount) { from.getMediaItemAt(it) }
         val toRemote = to === castRoute?.player
+        // A delayed Cast probe must not transfer a source session opened while that probe was running.
+        if (toRemote && activeSourceProxyKey != null) {
+            declineCast("source-owned playback")
+            return
+        }
         // A receiver fetches these URLs itself and carries none of our headers, so the queue it is
         // handed is not the queue this device plays; see [CastStreamRouting].
         val mediaItems = if (toRemote) {

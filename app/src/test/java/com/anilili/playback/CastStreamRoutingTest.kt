@@ -25,6 +25,14 @@ class CastStreamRoutingTest {
         assertTrue(CastStreamRouting.canCastQueue(listOf(network), playlistKey = null))
     }
 
+    @Test fun `source owned playback cannot leave its native resource guard`() {
+        val relay = MediaItem.fromUri("http://127.0.0.1:32123/" + "a".repeat(32))
+        for (item in listOf(network, relay)) {
+            assertFalse(CastStreamRouting.canCastQueue(listOf(item), playlistKey = null, sourceProxyKey = "session"))
+        }
+        assertTrue(CastStreamRouting.canCastQueue(listOf(network), playlistKey = null, sourceProxyKey = null))
+    }
+
     /**
      * ReAnime. Its playlists arrive XOR'd and are decoded by [FlixcloudPlaylistDataSource] on this
      * device; a receiver fetching the same address gets bytes it cannot read. Measured from the

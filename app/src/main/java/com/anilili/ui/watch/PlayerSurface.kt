@@ -2316,7 +2316,7 @@ fun PlayerSurface(
                         phoneControlsInteraction++
                     },
                 )
-                CastButton(Modifier.size(48.dp))
+                if (sourceProxyKey == null) CastButton(Modifier.size(48.dp))
                 PlayerActionPill(
                     label = if (isFullscreen) "Exit" else "Fullscreen",
                     icon = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
@@ -2434,7 +2434,7 @@ fun PlayerSurface(
                 skipTimingStatus = skipTimingStatus,
                 skipReport = skipReport,
                 onReportSkipTiming = onReportSkipTiming,
-                onOpenInExternalPlayer = {
+                onOpenInExternalPlayer = if (sourceProxyKey != null) null else {
                     settingsExpanded = false
                     // The other player fetches the stream itself, so this one must let go of it
                     // first: two readers on the same short-lived CDN token is how a source that
