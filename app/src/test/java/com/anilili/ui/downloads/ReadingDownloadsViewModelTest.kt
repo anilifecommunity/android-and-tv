@@ -17,6 +17,7 @@ import java.util.Base64
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -31,6 +32,42 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ReadingDownloadsViewModelTest {
+    @Test fun offlineReadingAddsHistoryFromOwnedMetadataWithoutAParentNetworkLocator() {
+        for (kind in listOf(MediaKind.MANGA, MediaKind.NOVEL)) {
+            val record = saved(if (kind == MediaKind.MANGA) 1 else 2, kind = kind)
+            waitFor { vm.state.value.rows.any { it.id == record.id } }
+            vm.open(record); waitFor { !vm.state.value.busy && (vm.state.value.reader != null || vm.state.value.novel != null) }
+            if (kind == MediaKind.MANGA) vm.position(vm.state.value.reader!!.unit, 0, 0.7)
+            else vm.novelPosition(vm.state.value.novel!!.unit, 5, 700)
+            vm.back(); waitFor { !vm.state.value.busy && vm.state.value.reader == null && vm.state.value.novel == null }
+            runBlocking { database.transaction(account.profileId) {
+                val history = entities(LocalCollection.LIBRARY, kind).single()
+                assertEquals("Series", history.value.getValue("title").jsonPrimitive.content)
+                assertEquals(record.unitId, history.value.getValue("currentUnitId").jsonPrimitive.content)
+                assertNotNull(history.value["watchedAt"]); assertNull(history.value["savedAt"])
+                assertTrue(entities(LocalCollection.SOURCE_BINDING).isEmpty())
+            } }
+        }
+    }
+
+    @Test fun aReaderOpenedPrivatelyStaysPrivateAfterTheSettingChanges() {
+        val privacy = com.anilili.data.privacy.IncognitoMode
+        privacy.init(context)
+        try {
+            for (kind in listOf(MediaKind.MANGA, MediaKind.NOVEL)) {
+                val record = saved(if (kind == MediaKind.MANGA) 1 else 2, kind = kind)
+                waitFor { vm.state.value.rows.any { it.id == record.id } }
+                assertTrue(runBlocking { privacy.set(true) })
+                vm.open(record); waitFor { !vm.state.value.busy && (vm.state.value.reader != null || vm.state.value.novel != null) }
+                assertTrue(runBlocking { privacy.set(false) })
+                if (kind == MediaKind.MANGA) vm.position(vm.state.value.reader!!.unit, 0, 0.7)
+                else vm.novelPosition(vm.state.value.novel!!.unit, 5, 700)
+                vm.back(); waitFor { !vm.state.value.busy && vm.state.value.reader == null && vm.state.value.novel == null }
+                assertNull(runBlocking { progress.get(account.profileId, record.ref, record.unitId) })
+                runBlocking { database.transaction(account.profileId) { assertTrue(entities(LocalCollection.LIBRARY).isEmpty()) } }
+            }
+        } finally { runBlocking { privacy.set(false) } }
+    }
     @Test fun privateImageAndNovelMarksCannotBeFlushedAfterIncognitoIsDisabled() {
         val privacy = com.anilili.data.privacy.IncognitoMode
         privacy.init(context)
@@ -215,6 +252,8 @@ class ReadingDownloadsViewModelTest {
         done.also { downloads.putMany(account, listOf(it)) }
     }
     @Before fun start() {
+        com.anilili.data.privacy.IncognitoMode.init(context)
+        runBlocking { com.anilili.data.privacy.IncognitoMode.set(false) }
         context.deleteDatabase("offline-reader.db"); root().deleteRecursively()
         ShadowBitmapFactory.setAllowInvalidImageData(false)
         database = MediaDatabase(context, "offline-reader.db"); downloads = ReadingDownloadStore(database); progress = ReadingProgressStore(database)

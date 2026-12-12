@@ -648,14 +648,14 @@
       "upstreamBlob": "1cb76a9d483c449f456d804e2cdcb8ce39fb7fe3",
       "originalSha256": "74264b0786e99220cbf579151cb6d4a24dd16ed879206df0b71f4edfc13431a7",
       "target": "app/src/main/java/com/anilili/data/reading/ReadingDownloadStore.kt",
-      "adaptedSha256": "19f63d0bebc89db2cb15730a2670b00ac01fbefac65ea492753b87ebaff2537b"
+      "adaptedSha256": "6c3f299797039dc44771c8cb5db779ce05963a14754266123d2275791c4c3aac"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkX3Rlc3QuZGFydA==",
       "upstreamBlob": "eb537e971743ae8bd31931ccdfeccafc49c710e0",
       "originalSha256": "c84ff23ae3e15eb32f7eb58ebe1cc037c2525048ad99740c3630335af0f1e9ea",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt",
-      "adaptedSha256": "d5f313d755b7f0e1a25f45e6f5946d2c9c36837b588904158b4947d12d712187"
+      "adaptedSha256": "8fbb82cce0c8557d8ead28b4467d5d492ad63494acffdb73c89c69527cd22155"
     }
   ],
   "archivePorts": [

@@ -2,6 +2,8 @@ package com.anilili.data.storage
 
 import com.anilili.data.model.MediaRef
 import com.anilili.data.model.MediaUnitRef
+import com.anilili.data.model.ReadingDownload
+import com.anilili.data.model.ReadingDownloadStatus
 import com.anilili.data.privacy.IncognitoMode
 import kotlinx.serialization.json.*
 
@@ -9,6 +11,15 @@ import kotlinx.serialization.json.*
 internal class SourceHistoryWrite internal constructor(val account: AccountScope, val ref: MediaRef, val unitId: String,
     private val title: String, private val isAdult: Boolean?, private val binding: LocalEntity?) {
     init { MediaUnitRef(ref.target, unitId) }
+
+    companion object {
+        fun offline(account: AccountScope, record: ReadingDownload, privateSession: Boolean): SourceHistoryWrite? {
+            require(record.status == ReadingDownloadStatus.DONE)
+            if (privateSession || IncognitoMode.on) return null
+            // Owned chapter metadata cannot recreate a parent's private network locator.
+            return SourceHistoryWrite(account, record.ref, record.unitId, record.seriesTitle, record.isAdult, null)
+        }
+    }
 
     fun requireMatches(profileId: String, target: MediaRef, unit: String) {
         require(account.profileId == profileId && ref.target == target.target && unitId == unit)

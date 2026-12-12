@@ -13,6 +13,8 @@ import com.anilili.data.AppGraph
 import com.anilili.data.extensions.InstalledExtensionSource
 import com.anilili.data.library.*
 import com.anilili.data.model.MediaKind
+import com.anilili.data.model.ReadingDownload
+import com.anilili.data.model.READING_DOWNLOAD_KINDS
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.AccountScope
@@ -28,6 +30,7 @@ private data class LibraryRequest(val profile: String, val revision: Long, val k
 private class LibraryLoad(val request: LibraryRequest, val account: AccountScope?,
     val page: SourceLibraryPage?, val error: String? = null)
 private class LibrarySelection(val source: InstalledExtensionSource, val saved: SavedSourceItem, val account: AccountScope, val resume: Boolean)
+private class OfflineSelection(val account: AccountScope, val record: ReadingDownload? = null)
 
 @Composable
 internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit) {
@@ -46,7 +49,14 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     var opening by remember(profile) { mutableStateOf(false) }
     var message by remember(profile) { mutableStateOf<String?>(null) }
     var selected by remember(profile) { mutableStateOf<LibrarySelection?>(null) }
+    var offline by remember(profile) { mutableStateOf<OfflineSelection?>(null) }
     var statusPicker by remember { mutableStateOf(false) }
+    offline?.let { selection ->
+        key(selection.account, selection.record?.id) {
+            com.anilili.ui.downloads.ReadingDownloadsScreen({ offline = null }, initialDownload = selection.record, initialAccount = selection.account)
+        }
+        return
+    }
     selected?.let { selection ->
         key(selection.source.ownerKey, selection.source.lifecycle, selection.saved.item.ref.target, selection.account, selection.resume) {
             SourceBrowseDialog(selection.source, { selected = null }, onVideoReady = onVideoReady, initialItem = selection.saved.item,
@@ -81,6 +91,12 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         scope.launch {
             try {
                 AppGraph.requireReadingAccount(account)
+                if (resume && row.ref.kind in READING_DOWNLOAD_KINDS && row.unitId != null) {
+                    val copies = AppGraph.readingDownloads.forUnit(account, row.ref, row.unitId, hideAdult)
+                    AppGraph.requireReadingAccount(account)
+                    if (copies.size == 1) { offline = OfflineSelection(account, copies.single()); return@launch }
+                    if (copies.size > 1) { message = "More than one saved copy matches this chapter. Open Reading downloads to choose a copy."; return@launch }
+                }
                 val saved = AppGraph.sourceLibrary.open(account, row.ref)
                 if (saved == null) message = "Reconnect this title from its original source on this device."
                 else {
@@ -97,6 +113,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     val dismiss = { if (!opening) onDismiss() }
     MidnightPage(onDismiss = dismiss) {
         Text("Source library", style = MaterialTheme.typography.headlineSmall)
+        MidnightQuietAction("Reading downloads", { current?.account?.let { offline = OfflineSelection(it) } }, enabled = current?.account != null && !opening)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!history, { history = false }, { Text("My List") }, modifier = Modifier.focusHighlight())
             FilterChip(history, { history = true }, { Text("History") }, modifier = Modifier.focusHighlight())

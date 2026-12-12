@@ -120,6 +120,28 @@ class SourceLibraryStoreTest {
         catch (_: IllegalArgumentException) { }
     }
 
+    @Test fun offlineHistoryKeepsAnExistingParentBindingAndRollsBackWithItsPosition() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val title = item(MediaKind.MANGA); val unit = unit(title)
+        store.save(account, source, title, "PAUSED")
+        val binding = database.transaction("profile") { entities(LocalCollection.SOURCE_BINDING).single() }
+        val record = ReadingDownload("d".repeat(64), title.ref, unit.unitId, source.ownerKey, title.title, unit.title,
+            ReadingDownloadStatus.DONE, "e".repeat(32), 1L, pageCount = 2, pagesDone = 2, bytes = 42, artifactSha256 = "f".repeat(64), isAdult = false)
+        val history = SourceHistoryWrite.offline(account, record, false)!!
+        val progress = ReadingProgressStore(database)
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_offline_history BEFORE INSERT ON library_items BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        try { progress.save("profile", title.ref, unit.unitId, 1, 2, false, account = account, history = history); fail("Partial offline history") }
+        catch (_: android.database.sqlite.SQLiteException) { }
+        assertNull(progress.get("profile", title.ref, unit.unitId))
+        assertNull(store.get(account, title.ref)!!.watchedAt)
+        database.writableDatabase.execSQL("DROP TRIGGER reject_offline_history")
+        progress.save("profile", title.ref, unit.unitId, 1, 2, false, account = account, history = history)
+        assertEquals("PAUSED", store.get(account, title.ref)!!.status)
+        assertTrue(store.get(account, title.ref)!!.saved)
+        assertEquals(title.locator, store.open(account, title.ref)!!.item.locator)
+        database.transaction("profile") { assertEquals(binding, entities(LocalCollection.SOURCE_BINDING).single()) }
+    }
+
     @Test fun metadataSyncAndPrivateSourceBindingStaySeparateAcrossKindsAndRestart() = runBlocking<Unit> {
         database.transaction("profile") { activateBinding(CloudBinding("account", "remote")) }
         val account = database.accountScope("profile")

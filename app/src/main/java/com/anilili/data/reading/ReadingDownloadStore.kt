@@ -46,6 +46,13 @@ internal class ReadingDownloadStore(private val database: MediaDatabase) {
         }
     }
 
+    /** At most two exact copies: callers must offer a choice instead of guessing an edition. */
+    suspend fun forUnit(account: AccountScope, ref: MediaRef, unitId: String, hideAdult: Boolean): List<ReadingDownload> =
+        database.transaction(account.profileId) {
+            requireAccountScope(account)
+            readingDownloadsForUnit(ref, unitId, hideAdult).map { it.download() }
+        }
+
     suspend fun nextQueued(account: AccountScope): ReadingDownload? = database.transaction(account.profileId) {
         requireAccountScope(account)
         readingDownloads(1, status = ReadingDownloadStatus.QUEUED, oldestFirst = true).firstOrNull()?.download()

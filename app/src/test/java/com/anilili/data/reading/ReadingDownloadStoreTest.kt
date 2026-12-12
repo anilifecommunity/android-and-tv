@@ -32,6 +32,30 @@ class ReadingDownloadStoreTest {
     @Before fun start() { context.deleteDatabase("reading-downloads.db"); database = MediaDatabase(context, "reading-downloads.db"); store = ReadingDownloadStore(database) }
     @After fun stop() { database.close() }
 
+    @Test fun resumeLookupKeepsExactUnitsKindsSourcesAccountsAndAmbiguousCopiesSeparate() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val first = record(1, ReadingDownloadStatus.DONE).copy(isAdult = false)
+        val anotherUnit = record(2, ReadingDownloadStatus.DONE)
+        val anotherKind = record(3, ReadingDownloadStatus.DONE, MediaKind.COMIC).copy(unitId = first.unitId)
+        val anotherSource = record(4, ReadingDownloadStatus.DONE).copy(ref = ref(source = "other"), unitId = first.unitId)
+        val unfinished = record(5).copy(unitId = first.unitId)
+        store.putMany(account, listOf(first, anotherUnit, anotherKind, anotherSource, unfinished))
+        assertEquals(listOf(first), store.forUnit(account, first.ref, first.unitId, true))
+        assertTrue(store.forUnit(account, first.ref, "1.5", false).isEmpty())
+        assertTrue(store.forUnit(database.accountScope("other-profile"), first.ref, first.unitId, false).isEmpty())
+        val matureCopy = record(6, ReadingDownloadStatus.DONE).copy(unitId = first.unitId, isAdult = true)
+        store.putMany(account, listOf(matureCopy))
+        assertEquals(listOf(first), store.forUnit(account, first.ref, first.unitId, true))
+        assertEquals(2, store.forUnit(account, first.ref, first.unitId, false).size)
+        store.putMany(account, listOf(record(7, ReadingDownloadStatus.DONE).copy(unitId = first.unitId)))
+        assertEquals(2, store.forUnit(account, first.ref, first.unitId, false).size)
+        database.close(); database = MediaDatabase(context, "reading-downloads.db"); store = ReadingDownloadStore(database)
+        assertEquals(2, store.forUnit(account, first.ref, first.unitId, false).size)
+        database.transaction("profile") { activateBinding(CloudBinding("new-account", "remote")) }
+        try { store.forUnit(account, first.ref, first.unitId, false); fail("Stale account read a chapter") } catch (_: StaleAccountScopeException) { }
+        assertTrue(store.forUnit(database.accountScope("profile"), first.ref, first.unitId, false).isEmpty())
+    }
+
     @Test fun batchedLookupAndOfflineSiblingsKeepMediaGroupAccountAndMaturitySeparate() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         val rows = List(1201) { index -> record(index + 1, ReadingDownloadStatus.DONE).copy(
