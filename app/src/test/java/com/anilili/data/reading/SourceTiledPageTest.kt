@@ -23,7 +23,7 @@ class SourceTiledPageTest {
     private fun image(bytes: ByteArray = png, released: () -> Unit): SourceImageFile {
         val file = File.createTempFile("tile-", ".image", RuntimeEnvironment.getApplication().cacheDir)
         file.writeBytes(bytes)
-        return SourceImageFile(file, 1, 1, released)
+        return SourceImageFile(file, 1, 1, release = released)
     }
 
     @Test fun previewDoesNotNeedDuplicateDetailAndFramesSurvivePageClosure() = runBlocking<Unit> {

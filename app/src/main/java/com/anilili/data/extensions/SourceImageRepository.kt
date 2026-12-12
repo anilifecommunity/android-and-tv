@@ -3,6 +3,9 @@ package com.anilili.data.extensions
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import coil.annotation.ExperimentalCoilApi
+import coil.disk.DiskCache
+import com.anilili.data.reading.sourcePageIds
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -12,6 +15,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.*
 
 internal const val MAX_SOURCE_IMAGE_BYTES = 16 * 1024 * 1024
 internal const val MAX_SOURCE_STAGING_BYTES = 48L * 1024 * 1024
@@ -22,14 +26,16 @@ internal fun requireSourceImageDimensions(width: Int, height: Int) {
     }
 }
 
-/** A private staging file stays alive only while its native image consumer holds this lease. */
-internal class SourceImageFile(val file: File, val width: Int, val height: Int, private val release: () -> Unit) : Closeable {
+/** Keep a transient file or cache snapshot alive through native decoder disposal. */
+internal class SourceImageFile(val file: File, val width: Int, val height: Int, private val deleteOnClose: Boolean = true,
+    private val release: () -> Unit) : Closeable {
     private val closed = AtomicBoolean(false)
-    override fun close() { if (closed.compareAndSet(false, true)) try { file.delete() } finally { release() } }
+    override fun close() { if (closed.compareAndSet(false, true)) try { if (deleteOnClose) file.delete() } finally { release() } }
     override fun toString(): String = "SourceImageFile"
 }
 
 /** No URL enters the account image loader; consumers receive only verified private image bytes. */
+@OptIn(ExperimentalCoilApi::class)
 internal class SourceImageRepository(context: Context, conservativeMemory: Boolean,
     private val verify: suspend (SourceResourceAuthority) -> Unit,
     private val broker: () -> SourceHttpBroker = { SourceHttpBroker() }) {
@@ -39,6 +45,10 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
     private var initialized = false
     private val quotaLock = Any()
     private var stagingBytes = 0L
+    private val pageCache by lazy { SourcePageCache(File(context.cacheDir, SOURCE_PAGE_CACHE_DIRECTORY),
+        (if (conservativeMemory) 32L else 64L) * 1024 * 1024) }
+
+    fun clearCache() = pageCache.clear()
 
     private fun release(file: File?, charged: Long) {
         // Keep an undeletable file charged until startup cleanup can remove it.
@@ -46,9 +56,86 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
         permits.release()
     }
 
+    private fun initializeStagingLocked() {
+        if (initialized) return
+        check(directory.isDirectory || directory.mkdirs())
+        require(directory.canonicalFile == File(requireNotNull(directory.parentFile).canonicalFile, directory.name))
+        directory.listFiles()?.filter { it.isFile && it.name.startsWith("page-") && it.name.endsWith(".image") }?.forEach { it.delete() }
+        synchronized(quotaLock) {
+            stagingBytes = directory.listFiles().orEmpty().fold(0L) { sum, entry ->
+                minOf(MAX_SOURCE_STAGING_BYTES + 1, sum + minOf(entry.length(), MAX_SOURCE_STAGING_BYTES + 1))
+            }
+        }
+        initialized = true
+    }
+
     suspend fun load(image: SourcePageImage): SourceImageFile {
-        val authority = image.authority ?: throw IOException("Source image needs a current authority")
-        return stage(validate = { verify(authority) }) { output -> broker().use { it.copyImage(image, output) } }
+        var handedOff: SourceImageFile? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                val authority = image.authority ?: throw IOException("Source image needs a current authority")
+                verify(authority)
+                val key = sourcePageCacheKey(image, authority)
+                val cache = runCatching { pageCache }.getOrNull()
+                val hit = cache?.let { cached(it, key, authority) }
+                if (hit != null) { handedOff = hit; return@withContext hit }
+                val fresh = stage(validate = { verify(authority) }) { output -> broker().use { it.copyImage(image, output) } }
+                var snapshot: DiskCache.Snapshot? = null
+                var transferred = false
+                try {
+                    snapshot = try { cache?.write(key, fresh.file) { verify(authority) } }
+                        catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+                    verify(authority); currentCoroutineContext().ensureActive()
+                    val pinned = snapshot
+                    val result = if (pinned == null) fresh else SourceImageFile(pinned.data.toFile(), fresh.width, fresh.height, deleteOnClose = false) {
+                        try { runCatching { pinned.close() } } finally { fresh.close() }
+                    }
+                    handedOff = result; transferred = true; result
+                } finally { if (!transferred) { runCatching { snapshot?.close() }; fresh.close() } }
+            }.also { currentCoroutineContext().ensureActive() }
+        } catch (cancelled: CancellationException) { handedOff?.close(); throw cancelled }
+        catch (_: OutOfMemoryError) { handedOff?.close(); throw IOException("Source image could not be loaded") }
+        catch (_: Exception) { handedOff?.close(); throw IOException("Source image could not be loaded") }
+    }
+
+    private suspend fun cached(cache: SourcePageCache, key: String, authority: SourceResourceAuthority): SourceImageFile? {
+        permits.acquire()
+        var snapshot: DiskCache.Snapshot? = null
+        var charged = 0L
+        var transferred = false
+        try {
+            verify(authority)
+            snapshot = cache.read(key) ?: return null
+            val target = snapshot.data.toFile()
+            val dimensions = try { probe(target) }
+                catch (_: Exception) { snapshot.close(); snapshot = null; runCatching { cache.remove(key) }; return null }
+            val bytes = target.length()
+            setup.withLock { initializeStagingLocked() }
+            synchronized(quotaLock) {
+                check(bytes in 1..MAX_SOURCE_IMAGE_BYTES.toLong() && stagingBytes + bytes <= MAX_SOURCE_STAGING_BYTES)
+                stagingBytes += bytes; charged = bytes
+            }
+            verify(authority); currentCoroutineContext().ensureActive()
+            val pinned = requireNotNull(snapshot)
+            val result = SourceImageFile(target, dimensions.first, dimensions.second, deleteOnClose = false) {
+                try { runCatching { pinned.close() } } finally { release(null, bytes) }
+            }
+            transferred = true
+            return result
+        } finally { if (!transferred) { runCatching { snapshot?.close() }; release(null, charged) } }
+    }
+
+    private fun probe(target: File): Pair<Int, Int> {
+        val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(target.path, dimensions)
+        requireSourceImageDimensions(dimensions.outWidth, dimensions.outHeight)
+        var sample = 1
+        while (dimensions.outWidth / sample > 256 || dimensions.outHeight / sample > 256) sample *= 2
+        val probe = BitmapFactory.decodeFile(target.path, BitmapFactory.Options().apply {
+            inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565
+        }) ?: throw IOException("Unsupported source image bytes")
+        probe.recycle()
+        return dimensions.outWidth to dimensions.outHeight
     }
 
     /** Trusted native byte producers share validation and staging; source results never grant file access. */
@@ -62,18 +149,7 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
             val result = withContext(Dispatchers.IO) {
                 validate()
                 setup.withLock {
-                    if (!initialized) {
-                        check(directory.isDirectory || directory.mkdirs())
-                        require(directory.canonicalFile == File(requireNotNull(directory.parentFile).canonicalFile, directory.name))
-                        directory.listFiles()?.filter { it.isFile && it.name.startsWith("page-") && it.name.endsWith(".image") }
-                            ?.forEach { it.delete() }
-                        synchronized(quotaLock) {
-                            stagingBytes = directory.listFiles().orEmpty().fold(0L) { sum, entry ->
-                                minOf(MAX_SOURCE_STAGING_BYTES + 1, sum + minOf(entry.length(), MAX_SOURCE_STAGING_BYTES + 1))
-                            }
-                        }
-                        initialized = true
-                    }
+                    initializeStagingLocked()
                     val existing = directory.listFiles().orEmpty()
                     check(existing.size < 4 && existing.sumOf { it.length() } <= MAX_SOURCE_STAGING_BYTES) { "Source image cache is full" }
                     file = File.createTempFile("page-", ".image", directory)
@@ -97,17 +173,9 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                         }
                     })
                 }
-                val dimensions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(target.path, dimensions)
-                requireSourceImageDimensions(dimensions.outWidth, dimensions.outHeight)
-                var sample = 1
-                while (dimensions.outWidth / sample > 256 || dimensions.outHeight / sample > 256) sample *= 2
-                val probe = BitmapFactory.decodeFile(target.path, BitmapFactory.Options().apply {
-                    inSampleSize = sample; inPreferredConfig = Bitmap.Config.RGB_565
-                }) ?: throw IOException("Unsupported source image bytes")
-                probe.recycle()
+                val dimensions = probe(target)
                 validate()
-                SourceImageFile(target, dimensions.outWidth, dimensions.outHeight) { release(target, charged) }
+                SourceImageFile(target, dimensions.first, dimensions.second) { release(target, charged) }
             }
             currentCoroutineContext().ensureActive()
             return result
@@ -120,3 +188,8 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
         }
     }
 }
+
+internal fun sourcePageCacheKey(image: SourcePageImage, authority: SourceResourceAuthority): String = extensionSha256(buildJsonArray {
+    add(authority.profileId); add(authority.installation.ownerKey); add(authority.installation.entrySha256); add(authority.installation.lifecycle)
+    add(authority.authoritySha256); add(authority.configurationSha256); add(sourcePageIds(listOf(image)).single())
+}.toString().toByteArray(Charsets.UTF_8))
