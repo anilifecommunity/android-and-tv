@@ -8,9 +8,6 @@ import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.moduleinstall.ModuleInstall
 import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.mlkit.common.MlKit
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.common.model.RemoteModelManager
-import com.google.mlkit.nl.translate.*
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
@@ -19,9 +16,7 @@ import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 
@@ -29,8 +24,9 @@ import kotlinx.coroutines.sync.Semaphore
 internal class NativeReadingTranslation(context: Context) {
     private val app = context.applicationContext
 
-    private fun initialize() {
+    private fun initialize(engine: ReadingTranslationEngine = ReadingTranslationEngine.ONLINE) {
         if (Build.VERSION.SDK_INT < 23) throw ReadingTranslationException("unsupported_android_version")
+        if (engine == ReadingTranslationEngine.OFFLINE) text.requireAvailable()
         MlKit.initialize(app)
     }
     private fun requirePlayServices() {
@@ -44,31 +40,27 @@ internal class NativeReadingTranslation(context: Context) {
         ReadingOcrScript.JAPANESE -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
         ReadingOcrScript.KOREAN -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
     }
-    private fun language(tag: String): String = TranslateLanguage.fromLanguageTag(
-        Locale.forLanguageTag(tag.trim().replace('_', '-')).language.lowercase(Locale.ROOT))
-        ?: throw ReadingTranslationException("unsupported_offline_language")
-
-    fun offlineLanguages(): List<String> { initialize(); return TranslateLanguage.getAllLanguages().sorted() }
-
-    suspend fun installedLanguages(): List<String> = withContext(Dispatchers.IO) { initialize(); downloaded().sorted() }
-
-    private suspend fun downloaded(): Set<String> = awaitReadingTranslationTask(
-        RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel::class.java))
-        .mapNotNull { TranslateLanguage.fromLanguageTag(it.language)?.lowercase(Locale.ROOT) }.toSet()
+    private val text = NativeReadingTextTranslation(app)
+    fun offlineLanguages(): List<String> = text.offlineLanguages()
+    suspend fun installedLanguages(): List<String> = text.installedLanguages()
+    suspend fun downloadTextModels(source: String, target: String) = text.downloadTextModels(source, target)
+    suspend fun deleteModel(tag: String) = text.deleteModel(tag)
+    suspend fun translate(texts: List<String>, source: String, target: String, verify: suspend () -> Unit): List<String> =
+        text.translate(texts, source, target, verify)
 
     suspend fun modelStatus(source: String, target: String, engine: ReadingTranslationEngine): ReadingTranslationModelStatus = withContext(Dispatchers.IO) {
-        initialize(); requirePlayServices()
+        initialize(engine); requirePlayServices()
         val client = recognizer(source)
         val ocr = try { awaitReadingTranslationTask(ModuleInstall.getClient(app).areModulesAvailable(client)).areModulesAvailable() }
             finally { client.close() }
         if (engine == ReadingTranslationEngine.ONLINE) return@withContext ReadingTranslationModelStatus(ocr, true, true)
-        val from = language(source); val to = language(target); val models = downloaded()
-        ReadingTranslationModelStatus(ocr, from == to || from in models, from == to || to in models)
+        val models = text.modelStatus(source, target)
+        ReadingTranslationModelStatus(ocr, models.first, models.second)
     }
 
     /** Only the confirmed setup action calls this; a translation request never downloads a model. */
     suspend fun downloadModels(source: String, target: String, engine: ReadingTranslationEngine): Unit = withContext(Dispatchers.IO) {
-        initialize(); requirePlayServices()
+        initialize(engine); requirePlayServices()
         val client = recognizer(source)
         try {
             val installer = ModuleInstall.getClient(app)
@@ -79,25 +71,6 @@ internal class NativeReadingTranslation(context: Context) {
             }
         } finally { client.close() }
         if (engine == ReadingTranslationEngine.OFFLINE) downloadTextModels(source, target)
-    }
-
-    /** Plain novel/subtitle translation has no OCR or Google Play services dependency. */
-    suspend fun downloadTextModels(source: String, target: String): Unit = withContext(Dispatchers.IO) {
-        initialize()
-        val from = language(source); val to = language(target)
-        if (from != to) awaitReadingTranslationModels(15 * 60_000L) {
-            val models = downloaded()
-            for (code in listOf(from, to).distinct().filterNot(models::contains)) {
-                awaitReadingTranslationTask(RemoteModelManager.getInstance().download(TranslateRemoteModel.Builder(code).build(),
-                    DownloadConditions.Builder().requireWifi().build()))
-            }
-        }
-    }
-
-    suspend fun deleteModel(tag: String) = withContext(Dispatchers.IO) {
-        initialize()
-        awaitReadingTranslationTask(RemoteModelManager.getInstance().deleteDownloadedModel(TranslateRemoteModel.Builder(language(tag)).build()))
-        Unit
     }
 
     suspend fun recognize(source: String, crop: SourceContentRect? = null, load: suspend () -> SourceImageFile,
@@ -140,41 +113,7 @@ internal class NativeReadingTranslation(context: Context) {
         } finally { if (!transferred) release() }
     }
 
-    suspend fun translate(texts: List<String>, source: String, target: String, verify: suspend () -> Unit): List<String> = withContext(Dispatchers.IO) {
-        require(texts.size <= 512 && texts.sumOf { it.length.toLong() } <= 100_000 && texts.all { it.length <= 16_384 && Charsets.UTF_8.newEncoder().canEncode(it) })
-        initialize(); verify()
-        val from = language(source); val to = language(target)
-        if (texts.isEmpty() || from == to) return@withContext texts.toList()
-        val models = downloaded()
-        if (from !in models || to !in models) throw ReadingTranslationException("translation_model_missing")
-        work.acquire()
-        var translator: Translator? = null
-        val references = AtomicInteger(1)
-        fun release() {
-            if (references.decrementAndGet() == 0) try { translator?.close() } finally { work.release() }
-        }
-        try {
-            val client = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build())
-            translator = client
-            val result = ArrayList<String>(texts.size)
-            var characters = 0
-            withTimeout(60_000) {
-                for (text in texts) {
-                    verify(); currentCoroutineContext().ensureActive()
-                    references.incrementAndGet()
-                    val task = try { client.translate(text) } catch (error: Throwable) { release(); throw error }
-                    val translated = awaitReadingTranslationTask(task, ::release)
-                    require(translated.length <= 32_768 && Charsets.UTF_8.newEncoder().canEncode(translated))
-                    require(translated.length <= 200_000 - characters)
-                    characters += translated.length
-                    result += translated
-                }
-            }
-            verify(); result
-        } finally { release() }
-    }
-
-    private companion object {
+    companion object {
         // One native operation, including a cancelled task's retained input, across reader sessions.
         val work = Semaphore(1)
     }

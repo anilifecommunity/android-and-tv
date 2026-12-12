@@ -1,6 +1,7 @@
 package com.anilili.data.reading
 
 import android.app.Application
+import com.anilili.BuildConfig
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -12,6 +13,31 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22], manifest = Config.NONE, application = Application::class)
 class NativeReadingTranslationTest {
+    @Test @Config(sdk = [35], qualifiers = "television")
+    fun tvCannotStartOfflineTranslationOrModelSetupEvenWithTheMobileApk() = runBlocking<Unit> {
+        val context = RuntimeEnvironment.getApplication<Application>()
+        val translation = NativeReadingTranslation(context)
+        var verified = false
+        val actions: List<suspend () -> Unit> = listOf(
+            { translation.translate(listOf("text"), "en", "ja") { verified = true }; Unit },
+            { translation.downloadTextModels("en", "ja") },
+            { translation.downloadModels("en", "ja", ReadingTranslationEngine.OFFLINE) },
+            { translation.modelStatus("en", "ja", ReadingTranslationEngine.OFFLINE); Unit },
+            { translation.deleteModel("ja") },
+        )
+        for (action in actions) {
+            try { action(); fail("TV offline SDK was allowed") }
+            catch (error: ReadingTranslationException) { assertEquals("offline_translation_unavailable", error.code) }
+        }
+        assertFalse(verified)
+        if (BuildConfig.FLAVOR == "tv") {
+            assertTrue(translation.offlineLanguages().isEmpty())
+            assertTrue(translation.installedLanguages().isEmpty())
+            try { Class.forName("com.google.mlkit.nl.translate.Translation", false, javaClass.classLoader); fail("Phone translator packaged in TV") }
+            catch (_: ClassNotFoundException) { }
+        }
+    }
+
     @Test fun api22KeepsReadingAndRefusesOptionalSdkWorkBeforeLoadingAnyImageOrModels() = runBlocking<Unit> {
         val translation = NativeReadingTranslation(RuntimeEnvironment.getApplication())
         var loads = 0; var verified = 0

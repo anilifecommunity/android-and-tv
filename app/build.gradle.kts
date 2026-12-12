@@ -387,7 +387,7 @@ dependencies {
     implementation(libs.mlkit.ocr.devanagari)
     implementation(libs.mlkit.ocr.japanese)
     implementation(libs.mlkit.ocr.korean)
-    implementation(libs.mlkit.translate)
+    "mobileImplementation"(libs.mlkit.translate)
     implementation(libs.androidx.appcompat)
     // Pinned, and not by accident. It arrived held back from GeckoView's own requirement when the
     // pipe ran on that engine: 147 asked for lifecycle 2.10 / core 1.17, and that uplift changes
