@@ -22,12 +22,12 @@ class VideoProgressStoreTest {
         val bound = MediaSourceRef("js", "repository", source, id, IdentityProvenance("fixture"))
         return MediaRef(kind, bound.mediaKey(kind), emptyList(), sourceRef = bound)
     }
-    @Before fun open() {
+    @Before fun open() = runBlocking<Unit> {
         context.getDatabasePath("video-progress.db").parentFile!!.mkdirs()
         database = MediaDatabase(context, "video-progress.db"); store = VideoProgressStore(database)
         IncognitoMode.init(context); IncognitoMode.set(false)
     }
-    @After fun close() { IncognitoMode.set(false); database.close(); context.deleteDatabase("video-progress.db") }
+    @After fun close() = runBlocking<Unit> { IncognitoMode.set(false); database.close(); context.deleteDatabase("video-progress.db") }
 
     @Test fun restartRetainsExactTypedPositionWithoutCrossingAnyIdentityBoundary() = runBlocking<Unit> {
         val account = database.accountScope("profile")
