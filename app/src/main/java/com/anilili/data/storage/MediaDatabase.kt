@@ -49,7 +49,7 @@ internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 6,
+    context, name, null, 7,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -76,16 +76,17 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..5 && newVersion == 6) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..6 && newVersion == 7) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
         if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
         if (oldVersion < 5) createCollection(db, LocalCollection.READING_DOWNLOAD)
-        else {
+        else if (oldVersion < 6) {
             db.execSQL("ALTER TABLE reading_downloads ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 1")
             db.execSQL("ALTER TABLE reading_downloads ADD COLUMN cleanup_attempted_at INTEGER NOT NULL DEFAULT 0")
             createCleanupIndex(db)
         }
+        if (oldVersion < 7) createCollection(db, LocalCollection.SOURCE_BINDING)
     }
 
     private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {
