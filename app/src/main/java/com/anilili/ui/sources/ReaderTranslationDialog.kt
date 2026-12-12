@@ -21,19 +21,21 @@ import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.serialization.json.JsonPrimitive
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: ReadingPageTranslationService,
-    saved: ReaderPageTranslation? = null, onApply: (ReaderPageTranslation) -> Unit, onClose: () -> Unit) {
+    preferences: ReaderPreferences, saved: ReaderPageTranslation? = null, onApply: (ReaderPageTranslation) -> Unit, onClose: () -> Unit) {
     val native = AppGraph.readingTranslation
     val online = AppGraph.readingOnlineTranslation
     val offline = remember(page) { native.supportsOfflineTranslation() }
     val scope = rememberCoroutineScope()
-    var engine by remember(page) { mutableStateOf(saved?.key?.engine ?: if (offline) ReadingTranslationEngine.OFFLINE else ReadingTranslationEngine.ONLINE) }
-    var provider by remember(page) { mutableStateOf(saved?.key?.provider ?: ReadingOnlineTranslationProvider.GOOGLE) }
-    var source by remember(page) { mutableStateOf(saved?.key?.source ?: "ja") }
-    var target by remember(page) { mutableStateOf(saved?.key?.target ?: "en") }
+    var engine by remember(page) { mutableStateOf(saved?.key?.engine ?: ReadingTranslationEngine.valueOf(preferences.text("translationEngine").uppercase(Locale.ROOT))) }
+    var provider by remember(page) { mutableStateOf(saved?.key?.provider ?: ReadingOnlineTranslationProvider.valueOf(preferences.text("translationProvider").uppercase(Locale.ROOT))) }
+    var source by remember(page) { mutableStateOf(saved?.key?.source ?: preferences.text("translationSourceLanguage")) }
+    var target by remember(page) { mutableStateOf(saved?.key?.target ?: preferences.text("translationTargetLanguage")) }
     var nativeConsent by remember(page) { mutableStateOf(false) }
     var onlineConsent by remember(page) { mutableStateOf(false) }
     var choose by remember { mutableStateOf<String?>(null) }
@@ -48,8 +50,21 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
     var busy by remember { mutableStateOf(false) }
     var operation by remember { mutableIntStateOf(0) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var selectionSave by remember { mutableStateOf<Job?>(null) }
+    var appearanceOpen by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
     fun clear() { service.invalidate(); result = null; status = null; message = null; onlineConsent = false }
+    fun saveSelection() {
+        selectionSave?.cancel()
+        val fields = mapOf("translationSourceLanguage" to JsonPrimitive(source), "translationTargetLanguage" to JsonPrimitive(target),
+            "translationEngine" to JsonPrimitive(engine.name.lowercase(Locale.ROOT)), "translationProvider" to JsonPrimitive(provider.name.lowercase(Locale.ROOT)))
+        selectionSave = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try { page.verify(); AppGraph.readerPreferences.setDefaults(page.owner.unit.profileId, fields) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { message = "These choices could not be saved. Your current selection still works for this session." }
+        }
+    }
+    fun close() { scope.launch { selectionSave?.join(); onClose() } }
     fun run(block: suspend () -> Unit) {
         if (busy) return
         busy = true; message = null; val current = ++operation
@@ -72,7 +87,7 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
     LaunchedEffect(provider) {
         key = ""; configured = withContext(Dispatchers.IO) { online.credentials.isConfigured(provider) }
     }
-    MidnightPage(onDismiss = onClose) {
+    MidnightPage(onDismiss = ::close) {
         Text("Translate visible page", style = MaterialTheme.typography.titleLarge)
         Text("${page.owner.unit.title} · Page ${page.page + 1}", style = MaterialTheme.typography.labelLarge)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -88,16 +103,17 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
             }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MidnightQuietAction("Offline", { engine = ReadingTranslationEngine.OFFLINE; clear() }, enabled = !busy && offline)
-                    MidnightQuietAction("Online", { engine = ReadingTranslationEngine.ONLINE; clear() }, enabled = !busy)
+                    MidnightQuietAction("Offline", { engine = ReadingTranslationEngine.OFFLINE; clear(); saveSelection() }, enabled = !busy && offline)
+                    MidnightQuietAction("Online", { engine = ReadingTranslationEngine.ONLINE; clear(); saveSelection() }, enabled = !busy)
                 }
                 Text("Engine: ${engine.name.lowercase().replaceFirstChar { it.uppercaseChar() }}")
+                Text("Language and provider choices are remembered for this profile.", style = MaterialTheme.typography.bodySmall)
                 MidnightQuietAction("Source: ${languageName(source)}", { choose = "source" }, enabled = !busy)
                 MidnightQuietAction("Target: ${languageName(target)}", { choose = "target" }, enabled = !busy)
                 if (engine == ReadingTranslationEngine.ONLINE) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ReadingOnlineTranslationProvider.entries.forEach { option ->
-                            MidnightQuietAction(providerName(option), { provider = option; clear() }, enabled = !busy)
+                            MidnightQuietAction(providerName(option), { provider = option; clear(); saveSelection() }, enabled = !busy)
                         }
                     }
                     Text("Provider: ${providerName(provider)}")
@@ -145,12 +161,14 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
                         }, verify = page::verify)
                         if (result?.regions?.isEmpty() == true) message = "No text was recognized in this region. Originals remain available."
                     }
-                }, enabled = !busy && nativeConsent && (engine == ReadingTranslationEngine.OFFLINE || onlineConsent))
+                }, enabled = !busy && nativeConsent && (engine == ReadingTranslationEngine.OFFLINE && offline || engine == ReadingTranslationEngine.ONLINE && onlineConsent))
+                MidnightQuietAction("Translation appearance", { appearanceOpen = true }, enabled = !busy)
             }
             result?.let { translated ->
                 item {
                     MidnightQuietAction("Show translation on page", { run {
                         page.verify()
+                        selectionSave?.join()
                         onApply(ReaderPageTranslation(page, ReadingPageTranslationKey(page.pageId, source, target, engine, provider, page.crop), translated))
                     } }, enabled = !busy && translated.regions.isNotEmpty())
                 }
@@ -170,7 +188,7 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
                 }
             }
         }
-        MidnightQuietAction("Return to original page", onClose)
+        MidnightQuietAction("Return to original page", ::close)
     }
     choose?.let { which ->
         val choices = if (engine == ReadingTranslationEngine.OFFLINE) ReadingTranslationLanguages.offlineIntersection(supported)
@@ -178,9 +196,10 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
         val available = if (which == "source") choices.filter { runCatching { ReadingOcrLanguages.script(it.code) }.isSuccess } else choices
         ReaderTranslationLanguagePicker(available, if (which == "source") source else target, { code ->
             if (which == "source") source = code else target = code
-            choose = null; clear()
+            choose = null; clear(); saveSelection()
         }, { choose = null })
     }
+    if (appearanceOpen) ReaderTranslationAppearanceDialog(page, onClose = { appearanceOpen = false })
     confirm?.let { action -> MidnightConfirmDialog(kicker = "Translation", title = "Confirm translation setup", body = when (action) {
         "models" -> "Download the selected OCR module and missing translation models? Text models require Wi-Fi. SDK downloads may continue after you stop waiting."
         "key" -> "Remove this provider's saved key from this device?"

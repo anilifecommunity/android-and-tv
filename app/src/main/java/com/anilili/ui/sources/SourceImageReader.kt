@@ -27,6 +27,7 @@ import com.anilili.data.reading.*
 import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -50,12 +51,15 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var overlay by remember(reader) { mutableStateOf<ReadingTranslationOverlay?>(null) }
     var showTranslation by remember(reader) { mutableStateOf(true) }
     var overlayFailed by remember(reader) { mutableStateOf(false) }
-    val overlayFont = with(LocalDensity.current) { 14.sp.toPx() }
     val stripTranslationPage = remember(reader) { arrayOfNulls<() -> ReaderTranslationPage?>(1) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
     val preferences = settings?.effective
+    val overlayFont = with(LocalDensity.current) { (preferences?.number("translationFontSize") ?: 14.0).toFloat().sp.toPx() }
+    val overlayTextColor = (preferences?.text("translationTextColor") ?: "#FFFFFFFF").removePrefix("#").toLong(16).toInt()
+    val overlayBackgroundColor = ((preferences?.text("translationBackgroundColor") ?: "#FF000000").removePrefix("#").toLong(16).toInt() and 0x00ffffff) or
+        (((preferences?.number("translationBackgroundOpacity") ?: 1.0) * 255).roundToInt() shl 24)
     val images = remember(reader) { SourcePagePrefetch(reader.pageCount, fetch = reader::loadPage, verify = reader::verifyPage) }
     DisposableEffect(reader) { onDispose { reader.close() } }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
@@ -112,13 +116,13 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val scope = rememberCoroutineScope()
     val translationService = remember(reader) { ReadingPageTranslationService(scope) }
     DisposableEffect(translationService) { onDispose { translationService.close() } }
-    LaunchedEffect(translated, overlayFont) {
+    LaunchedEffect(translated, overlayFont, overlayTextColor, overlayBackgroundColor) {
         overlay = null; overlayFailed = false
         val value = translated ?: return@LaunchedEffect
         try {
             value.page.verify()
             val size = (overlayFont / value.page.displayScale * ReadingTranslationOverlay.PLANE / value.result.width).toFloat().coerceIn(1f, 4096f)
-            val prepared = withContext(Dispatchers.Default) { ReadingTranslationOverlay.build(value.result, size) }
+            val prepared = withContext(Dispatchers.Default) { ReadingTranslationOverlay.build(value.result, size, overlayTextColor, overlayBackgroundColor) }
             value.page.verify(); overlay = prepared
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { overlayFailed = true }
@@ -285,6 +289,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     if (settingsOpen && settings != null) ReaderSettingsDialog(active.unit, settings, onClose = { settingsOpen = false })
     if (chaptersOpen) ReaderChapterPicker(chapters, active.unit, { chaptersOpen = false; onRead(it, reader.preview) }, { chaptersOpen = false })
     translationPage?.let { target -> ReaderTranslationDialog(target, translationService,
+        preferences = preferences ?: ReaderPreferences(),
         saved = translated?.takeIf { it.page.pageId == target.pageId && it.page.crop == target.crop }, onApply = {
             translated = it; showTranslation = true; translationPage = null
         }) {
