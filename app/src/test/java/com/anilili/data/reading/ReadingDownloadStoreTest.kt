@@ -154,6 +154,7 @@ class ReadingDownloadStoreTest {
         ReadingProgressStore(database).save("profile", ref(), "chapter", 5, 40, privateSession = false, account = account)
         // Schema4 differs only by the absence of this new collection and its indexes.
         database.writableDatabase.execSQL("DROP TABLE reading_downloads")
+        database.writableDatabase.execSQL("DROP TABLE source_bindings")
         database.writableDatabase.version = 4
         database.close(); database = MediaDatabase(context, "reading-downloads.db"); store = ReadingDownloadStore(database)
         assertEquals(account, database.accountScope("profile"))

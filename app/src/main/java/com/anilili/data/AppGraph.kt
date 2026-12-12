@@ -55,6 +55,7 @@ object AppGraph {
     internal val mediaDatabase by lazy { MediaDatabase(applicationContext) }
     internal val readingProgress by lazy { ReadingProgressStore(mediaDatabase) }
     internal val videoProgress by lazy { com.anilili.data.storage.VideoProgressStore(mediaDatabase) }
+    internal val sourceLibrary by lazy { com.anilili.data.library.SourceLibraryStore(applicationContext, mediaDatabase) }
     internal val sourceVideoPlayback by lazy { com.anilili.playback.SourceVideoPlayback(
         CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
         stamp = { Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value },

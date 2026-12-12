@@ -11,6 +11,7 @@ import kotlinx.serialization.json.*
 
 internal enum class LocalCollection(val table: String, val fields: Set<String>, val portable: Boolean = true) {
     LIBRARY("library_items", setOf("ref", "title", "poster", "isAdult", "savedAt", "watchedAt", "status", "score", "currentUnitId", "updatedAt", "legacyWatchedBefore")),
+    SOURCE_BINDING("source_bindings", setOf("ref", "payload"), false),
     PROGRESS("unit_progress", setOf("ref", "unitId", "displayOrdinal", "sourceOrdinal", "sourceSeason", "absoluteOrdinal", "positionMs", "durationMs", "completed", "readingPage", "readingFraction", "textOffset", "sectionId", "updatedAt")),
     READING_POSITION("reading_positions", setOf("ref", "unitId", "position", "total", "markedRead", "pageFraction", "updatedAt", "novelImageAnchor", "novelTextRevision"), false),
     READING_DOWNLOAD("reading_downloads", setOf("id", "ref", "unitId", "sourceOwnerKey", "seriesTitle", "title", "status", "folderId", "createdAt",
@@ -23,12 +24,12 @@ internal enum class LocalCollection(val table: String, val fields: Set<String>, 
     LOCAL_SETTING("local_settings", setOf("key", "value"), false),
 }
 
-/** Payloads here contain portable state/metadata; credentials and legacy opaque sections have no path into the outbox. */
+/** Portable collections exclude credentials; encrypted source bindings remain device-local. */
 internal data class LocalEntity(val collection: LocalCollection, val value: JsonObject) {
     val ref = value["ref"]?.let { storageJson.decodeFromJsonElement<MediaRef>(it) }
     val parentId = value["parentId"]?.jsonPrimitive?.content?.also(::validateLocalId)
     val key: String = when (collection) {
-        LocalCollection.LIBRARY -> requireNotNull(ref).target.let { "${it.kind}:${it.mediaKey}" }
+        LocalCollection.LIBRARY, LocalCollection.SOURCE_BINDING -> requireNotNull(ref).target.let { "${it.kind}:${it.mediaKey}" }
         LocalCollection.PROGRESS, LocalCollection.READING_POSITION -> {
             val unit = MediaUnitRef(requireNotNull(ref).target, value.getValue("unitId").jsonPrimitive.content)
             "${unit.media.kind}:${unit.media.mediaKey}:unit:${unit.unitId}"
@@ -43,6 +44,15 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
     init {
         require(value.keys.all { it in collection.fields } && key.length in 1..512)
         require(value.toString().toByteArray(Charsets.UTF_8).size <= MAX_ENTITY_BYTES)
+        if (collection == LocalCollection.SOURCE_BINDING) {
+            require(ref?.sourceRef != null)
+            val encrypted = value.getValue("payload").jsonPrimitive
+            require(encrypted.isString && encrypted.content.length in 1..180_000 &&
+                encrypted.content.all { it.code in 33..126 && (it.isLetterOrDigit() || it in "+/=:") })
+            val parts = encrypted.content.split(':')
+            val offset = if (parts.size == 3 && parts[0] == "s") 1 else 0
+            require(parts.size == offset + 2 && parts[offset].length == 16 && parts.last().length >= 24)
+        }
         if (collection == LocalCollection.READING_DOWNLOAD) storageJson.decodeFromJsonElement<ReadingDownload>(value)
         for (field in setOf("positionMs", "durationMs", "readingPage", "textOffset", "sourceSeason", "position", "addedAt", "createdAt", "updatedAt", "savedAt", "watchedAt")) {
             value[field]?.takeUnless { it == JsonNull }?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.longOrNull?.let { n -> n in 0..MAX_JSON_INTEGER } == true) }
