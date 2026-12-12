@@ -49,7 +49,7 @@ internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 5,
+    context, name, null, 6,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -76,11 +76,16 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..4 && newVersion == 5) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..5 && newVersion == 6) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
         if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
-        createCollection(db, LocalCollection.READING_DOWNLOAD)
+        if (oldVersion < 5) createCollection(db, LocalCollection.READING_DOWNLOAD)
+        else {
+            db.execSQL("ALTER TABLE reading_downloads ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE reading_downloads ADD COLUMN cleanup_attempted_at INTEGER NOT NULL DEFAULT 0")
+            createCleanupIndex(db)
+        }
     }
 
     private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {
@@ -90,13 +95,18 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             else -> null
         }
         val foreign = parent?.let { ", FOREIGN KEY(profile_id, scope, parent_id) REFERENCES $it(profile_id, scope, entity_key) ON DELETE CASCADE" }.orEmpty()
-        val readingDownload = if (collection == LocalCollection.READING_DOWNLOAD) ", created_at INTEGER NOT NULL, download_status TEXT NOT NULL, is_adult INTEGER" else ""
+        val readingDownload = if (collection == LocalCollection.READING_DOWNLOAD) ", created_at INTEGER NOT NULL, download_status TEXT NOT NULL, is_adult INTEGER, cleanup_pending INTEGER NOT NULL DEFAULT 1, cleanup_attempted_at INTEGER NOT NULL DEFAULT 0" else ""
         db.execSQL("CREATE TABLE ${collection.table} (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL$readingDownload, PRIMARY KEY(profile_id, scope, entity_key)$foreign)")
         db.execSQL("CREATE INDEX ${collection.table}_media ON ${collection.table}(profile_id, scope, kind, media_key)")
         if (collection == LocalCollection.READING_DOWNLOAD) {
             db.execSQL("CREATE INDEX reading_downloads_date ON reading_downloads(profile_id, scope, created_at DESC, entity_key)")
             db.execSQL("CREATE INDEX reading_downloads_status ON reading_downloads(profile_id, scope, download_status, kind)")
+            createCleanupIndex(db)
         }
+    }
+
+    private fun createCleanupIndex(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX reading_downloads_cleanup ON reading_downloads(profile_id, scope, download_status, cleanup_pending, cleanup_attempted_at, created_at, entity_key)")
     }
 
     private fun createExtensionTables(db: SQLiteDatabase) {
@@ -217,6 +227,12 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 .use { it.moveToFirst(); it.getLong(0) }
         }
 
+        fun pendingReadingCleanup(): List<LocalEntity> = db.query("reading_downloads", arrayOf("payload"),
+            "profile_id=? AND scope=? AND download_status='done' AND cleanup_pending=1", arrayOf(profile, scope), null, null,
+            "cleanup_attempted_at, created_at, entity_key", "100").use { rows ->
+            buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.READING_DOWNLOAD, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+        }
+
         fun readingDownloadSiblings(record: com.anilili.data.model.ReadingDownload, hideAdult: Boolean): List<LocalEntity> {
             val group = requireNotNull(record.groupId)
             val age = if (hideAdult) " AND (is_adult IS NULL OR is_adult=0)" else ""
@@ -257,6 +273,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 if (entity.collection == LocalCollection.READING_DOWNLOAD) {
                     put("created_at", entity.value.getValue("createdAt").jsonPrimitive.long)
                     put("download_status", entity.value.getValue("status").jsonPrimitive.content)
+                    put("cleanup_pending", if (entity.value["cleanupPending"]?.jsonPrimitive?.booleanOrNull != false) 1 else 0)
+                    put("cleanup_attempted_at", entity.value["cleanupAttemptedAt"]?.jsonPrimitive?.long ?: 0L)
                     entity.value["isAdult"]?.jsonPrimitive?.booleanOrNull?.let { put("is_adult", if (it) 1 else 0) } ?: putNull("is_adult")
                 }
             }

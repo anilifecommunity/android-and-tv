@@ -157,7 +157,7 @@ class ReadingProgressStoreTest {
         val before = database.transaction("profile1") { outbox().single() }
         database.writableDatabase.apply { execSQL("DROP TABLE reading_downloads"); execSQL("DROP TABLE reading_positions"); version = 3 }
         database.close(); database = MediaDatabase(context, "reading.db"); store = ReadingProgressStore(database)
-        assertEquals(5, database.readableDatabase.version)
+        assertEquals(6, database.readableDatabase.version)
         assertNull(store.get("profile1", ref(), "chapter"))
         database.transaction("profile1") { assertEquals(before, outbox().single()); assertTrue(readingDownloads(1).isEmpty()) }
         store.save("profile1", ref(), "chapter", 4, 20, false)
