@@ -45,12 +45,13 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val images = remember(reader) { SourcePagePrefetch(reader.pageCount, fetch = reader::loadPage, verify = reader::verifyPage) }
     DisposableEffect(reader) { onDispose { reader.archive?.close() } }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    val conservative = hasConservativeMemoryBudget(LocalView.current.context)
     LaunchedEffect(images, lifecycle, preferences?.number("preloadCount")) {
         lifecycle?.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
                 snapshotFlow { presentedPage }.collectLatest { shown ->
                     if (shown >= 0) try { withContext(Dispatchers.IO) {
-                        val count = preferences?.number("preloadCount")?.toInt() ?: 1
+                        val count = preferences?.preloadCount(conservative) ?: 1
                         for (next in shown + 1..minOf(reader.pageCount - 1, shown + count)) {
                             reader.verifyPage(next)
                             reader.loadPage(next).use { reader.verifyPage(next) }

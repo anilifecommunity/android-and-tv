@@ -35,7 +35,7 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
     private val detailBytes: Int, private val owner: SourceTiledPage? = null) {
     val pyramid = SourceTilePyramid(width, height, 256)
     private val closed = AtomicBoolean(false)
-    private val references = owner?.references ?: AtomicInteger(1)
+    private val references: AtomicInteger = owner?.references ?: AtomicInteger(1)
 
     /** The strip may retain live shared resources through an already retired view's handle. */
     fun retainShared(): SourceTiledPage? {

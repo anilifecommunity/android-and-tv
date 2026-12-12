@@ -103,8 +103,9 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
             val known = shapes.toMap()
             val latestKnown by rememberUpdatedState(known)
             val context = LocalContext.current
+            val conservative = hasConservativeMemoryBudget(context)
             val allowance = maxOf(4, sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
-                hasConservativeMemoryBudget(context), width, height) - 1024 * 1024)
+                conservative, width, height) - 1024 * 1024)
             val result = remember(reader, known, width, height, zoom) { runCatching { SourceStripLayout(reader.pageIds, known, width, height, zoom) } }
             val layout = result.getOrNull()
             if (layout == null) {
@@ -136,7 +137,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
             }
             LaunchedEffect(reader, crop, currentPage, restored, paused, ready, preferences.number("preloadCount")) {
                 if (restored && !paused && ready) {
-                    val count = preferences.number("preloadCount").toInt()
+                    val count = preferences.preloadCount(conservative)
                     for (next in currentPage + 1..minOf(reader.pageCount - 1, currentPage + count)) try {
                         if (shapes[next] == null) shapes[next] = reader.stripShape(next, crop)
                     } catch (cancelled: CancellationException) { throw cancelled }

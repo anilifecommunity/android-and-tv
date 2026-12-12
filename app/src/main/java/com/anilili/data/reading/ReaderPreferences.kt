@@ -18,6 +18,7 @@ internal class ReaderPreferences(private val values: JsonObject = JsonObject(emp
     fun text(key: String) = value(key).content
     fun flag(key: String) = value(key).boolean
     fun widthFitted() = ReaderPreferences(JsonObject(values + ("fitMode" to JsonPrimitive("width"))))
+    fun preloadCount(conservative: Boolean) = if (conservative) 1 else number("preloadCount").toInt()
     override fun equals(other: Any?) = other is ReaderPreferences && values == other.values
     override fun hashCode() = values.hashCode()
     override fun toString() = "ReaderPreferences"

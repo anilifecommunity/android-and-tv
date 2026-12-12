@@ -38,6 +38,7 @@ class ReaderPreferencesTest {
         assertFalse(reopened.flag("autoWebtoon")); assertFalse(reopened.flag("showPageNumber"))
         assertEquals(12.0, reopened.number("webtoonPageGap"), 0.0)
         assertEquals(3.0, reopened.number("preloadCount"), 0.0)
+        assertEquals(3, reopened.preloadCount(false)); assertEquals(1, reopened.preloadCount(true))
     }
     @Test fun borderCroppingIsOptInAndSurvivesProfileReopen() = runBlocking<Unit> {
         assertFalse(ReaderPreferences().flag("cropBorders"))

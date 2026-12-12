@@ -100,6 +100,7 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
             }
             items(fields, key = { it }) { field ->
                 MidnightSettingRow(readerLabels.getValue(field), value = label(state.defaults.value(field), field), enabled = !saving,
+                    description = if (field == "preloadCount") "Low-memory devices use one page of read-ahead." else null,
                     onClick = { selected = field })
             }
             if (failed) item { MidnightInlineNotice("Reader settings could not be saved. Check available storage and retry.") }
