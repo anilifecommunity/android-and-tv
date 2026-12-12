@@ -2,15 +2,54 @@ package com.anilili.data.reading
 
 import kotlinx.coroutines.*
 
-internal class NovelPagination(private val ends: IntArray) {
+internal class NovelPagination(private val ends: IntArray, val illustrations: Map<Int, NovelIllustration> = emptyMap()) {
     val size: Int get() = ends.size
     fun start(page: Int): Int = if (page == 0) 0 else ends[page - 1]
     fun end(page: Int): Int = ends[page]
     fun pageAt(offset: Int): Int {
-        val found = ends.binarySearch(offset.coerceIn(0, ends.last()))
-        return (if (found >= 0) found + 1 else -found - 1).coerceIn(0, ends.lastIndex)
+        val target = offset.coerceIn(0, ends.last())
+        var low = 0; var high = ends.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (ends[middle] <= target) low = middle + 1 else high = middle
+        }
+        return low.coerceAtMost(ends.lastIndex)
+    }
+    fun restoredPage(offset: Int, imageAnchor: String?, hasSavedPosition: Boolean): Int {
+        val id = parseImageReadingAnchor(imageAnchor)?.first
+        return illustrations.entries.firstOrNull { id != null && it.value.pageId == id }?.key
+            ?: if (hasSavedPosition) pageAt(offset) else 0
     }
     override fun toString() = "NovelPagination"
+}
+
+internal suspend fun paginateNovelDocument(document: NovelDocument, fits: suspend (Int, Int) -> Boolean): NovelPagination {
+    val text = document.blocks.joinToString("") { it.text }
+    check(text.length == document.length)
+    if (document.illustrations.isEmpty()) return paginateNovelText(text, fits)
+    var ends = IntArray(128)
+    var count = 0
+    val images = mutableMapOf<Int, NovelIllustration>()
+    fun append(end: Int) {
+        check(count < 131_072) { "Chapter needs a smaller font or scrolling" }
+        if (count == ends.size) ends = ends.copyOf(minOf(131_072, ends.size * 2))
+        ends[count++] = end
+    }
+    suspend fun appendText(start: Int, end: Int) {
+        if (start == end) return
+        val pages = paginateNovelText(text.substring(start, end)) { from, to -> fits(start + from, start + to) }
+        for (page in 0 until pages.size) append(start + pages.end(page))
+    }
+    var start = 0
+    for (image in document.illustrations) {
+        currentCoroutineContext().ensureActive()
+        appendText(start, image.offset)
+        images[count] = image
+        append(image.offset)
+        start = image.offset
+    }
+    appendText(start, text.length)
+    return NovelPagination(ends.copyOf(count), images)
 }
 
 /** Native range adaptation of the pinned styled-span paginator; the measurer owns the styles. */

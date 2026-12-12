@@ -27,6 +27,25 @@ class NovelPageLayoutTest {
     private fun measurer() = TextMeasurer(createFontFamilyResolver(RuntimeEnvironment.getApplication()), Density(1f), LayoutDirection.Ltr, 0)
     private val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 19.6.sp)
 
+    @Test fun illustratedPagesUseTheSameMeasuredTextAndKeepImagesOutsideTypography() = runBlocking {
+        val text = "Bold text with spaces. ".repeat(15)
+        val images = listOf(NovelIllustration(0, "image-sha256-" + "a".repeat(64), "cover"),
+            NovelIllustration(23, "image-sha256-" + "b".repeat(64), "inside"), NovelIllustration(text.length, null, "unavailable"))
+        val document = novelDocument(text, listOf(NovelInlineStyle(0, text.length, bold = true)), images)
+        val measurer = measurer()
+        val pages = layoutNovelPages(document, measurer, style, 180, 200, 8, 0.0, 1.0)
+        assertEquals(images, pages.illustrations.values.toList())
+        assertEquals(text, (0 until pages.size).joinToString("") { text.substring(pages.start(it), pages.end(it)) })
+        for (page in 0 until pages.size) {
+            if (page in pages.illustrations) { assertEquals(pages.start(page), pages.end(page)); continue }
+            val height = document.sliceBlocks(pages.start(page), pages.end(page)).filter { it.illustration == null }.sumOf { block ->
+                measurer.measure(novelWordSpacing(block.text, 0.0, 1.0, document.styles, block.start), style,
+                    constraints = Constraints(maxWidth = 180), skipCache = true).size.height + if (block.paragraphEnd) 8 else 0
+            }
+            assertTrue("Mixed page $page exceeds the viewport", height <= 200)
+        }
+    }
+
     @Test fun measuredPagesFitTheirActualTypographyAndParagraphGaps() = runBlocking {
         val text = (0..99).joinToString("\n\n") { "Sentence $it has quite a few words so the page fills up." }
         val document = novelDocument(text)

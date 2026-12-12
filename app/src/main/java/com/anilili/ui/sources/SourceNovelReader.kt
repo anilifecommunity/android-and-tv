@@ -46,6 +46,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
     var chaptersOpen by remember(reader) { mutableStateOf(false) }
     var currentOffset by remember(reader) { mutableIntStateOf(reader.offset) }
     var currentImageAnchor by remember(reader) { mutableStateOf(reader.imageAnchor) }
+    var positionKnown by remember(reader) { mutableStateOf(reader.hasSavedPosition) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
     val (settings, settingsFailed) = readerPreferencesState(reader.unit, preferencesAttempt)
     val preferences = settings?.effective
@@ -75,10 +76,11 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
             Spacer(Modifier.weight(1f))
         } else if (document != null && document.hasContent) {
             key(document, reader.unit, novelLayoutKey(preferences)) {
-                NovelTextViewport(document, currentOffset, currentImageAnchor, reader.images, preferences, autoScroll, settingsOpen || chaptersOpen || busy || message != null,
+                NovelTextViewport(document, currentOffset, currentImageAnchor, positionKnown, reader.images, preferences, autoScroll, settingsOpen || chaptersOpen || busy || message != null,
                     { settingsOpen = true }, controlsVisible, ::tapAction, Modifier.weight(1f).fillMaxWidth()) { offset, permille, imageAnchor ->
                     currentOffset = offset
                     currentImageAnchor = imageAnchor
+                    positionKnown = true
                     onPosition(reader.unit, offset, permille, imageAnchor)
                 }
             }
@@ -105,7 +107,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
 }
 
 @Composable
-private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, restoredImageAnchor: String?, images: SourceImageReaderState?, preferences: ReaderPreferences,
+private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, restoredImageAnchor: String?, hasSavedPosition: Boolean, images: SourceImageReaderState?, preferences: ReaderPreferences,
     autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, controlsVisible: Boolean,
     onAction: (ReaderTapAction) -> Unit, modifier: Modifier, onPosition: (Int, Int, String?) -> Unit) {
     val fontSize = preferences.number("fontSize")
@@ -120,14 +122,14 @@ private fun NovelTextViewport(source: NovelDocument, restoredOffset: Int, restor
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     key(document, density.density, density.fontScale, configuration.screenWidthDp, configuration.screenHeightDp) {
-        if (preferences.flag("novelPaginated") && document.illustrations.isEmpty())
-            NovelBookPages(document, restoredOffset, preferences, autoScroll, paused, onMenu, controlsVisible, onAction, modifier) { offset, permille -> onPosition(offset, permille, null) }
-        else NovelTextList(document, restoredOffset, restoredImageAnchor, images, preferences, autoScroll, paused, onMenu, controlsVisible, onAction, modifier, onPosition)
+        if (preferences.flag("novelPaginated"))
+            NovelBookPages(document, restoredOffset, restoredImageAnchor, hasSavedPosition, images, preferences, autoScroll, paused, onMenu, controlsVisible, onAction, modifier, onPosition)
+        else NovelTextList(document, restoredOffset, restoredImageAnchor, hasSavedPosition, images, preferences, autoScroll, paused, onMenu, controlsVisible, onAction, modifier, onPosition)
     }
 }
 
 @Composable
-private fun NovelTextList(document: NovelDocument, restoredOffset: Int, restoredImageAnchor: String?, images: SourceImageReaderState?, preferences: ReaderPreferences,
+private fun NovelTextList(document: NovelDocument, restoredOffset: Int, restoredImageAnchor: String?, hasSavedPosition: Boolean, images: SourceImageReaderState?, preferences: ReaderPreferences,
     autoScroll: MutableState<Boolean>, paused: Boolean, onMenu: () -> Unit, controlsVisible: Boolean,
     onAction: (ReaderTapAction) -> Unit, modifier: Modifier, onPosition: (Int, Int, String?) -> Unit) {
     val initialOffset = remember(document) { restoredOffset }
@@ -153,7 +155,6 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, restored
     LaunchedEffect(paused) { if (!paused && restored) focus.requestFocus() }
     val pixelDensity = LocalDensity.current.density
     Column(modifier.background(background)) {
-    if (preferences.flag("novelPaginated") && controlsVisible) Text("Illustrated chapters use scroll view.", style = MaterialTheme.typography.labelMedium)
     val pendingImage = document.blocks.getOrNull(list.firstVisibleItemIndex)?.illustration != null && imagePositions[list.firstVisibleItemIndex] == null
     ReaderAutoScrollControl(preferences, autoScroll, paused || touching || list.isScrollInProgress || !restored || pendingImage,
         paged = false, showButton = controlsVisible) { step ->
@@ -174,7 +175,7 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, restored
     LaunchedEffect(document) {
         val imageAnchor = parseImageReadingAnchor(restoredImageAnchor)
         val imageIndex = imageAnchor?.let { anchor -> document.blocks.indexOfFirst { it.illustration?.pageId == anchor.first } } ?: -1
-        val index = imageIndex.takeIf { it >= 0 } ?: document.blockAt(initialOffset) ?: return@LaunchedEffect
+        val index = imageIndex.takeIf { it >= 0 } ?: document.blockAt(initialOffset, preferText = hasSavedPosition) ?: return@LaunchedEffect
         if (!userMoved) {
             list.scrollToItem(index)
             val layout = if (document.blocks[index].illustration != null) null else withTimeoutOrNull(3000) {

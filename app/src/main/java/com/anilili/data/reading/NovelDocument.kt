@@ -28,13 +28,20 @@ internal class NovelDocument(val blocks: List<NovelTextBlock>, val length: Int, 
     val illustrations = blocks.mapNotNull { it.illustration }
     override fun toString() = "NovelDocument"
 
-    fun blockAt(offset: Int): Int? {
+    fun blockAt(offset: Int, preferText: Boolean = false): Int? {
         if (blocks.isEmpty()) return null
         val target = offset.coerceIn(0, length)
         var low = 0; var high = blocks.size
         while (low < high) {
             val middle = (low + high) ushr 1
             if (blocks[middle].start < target) low = middle + 1 else high = middle
+        }
+        if (preferText) {
+            var index = low
+            while (index < blocks.size && blocks[index].start == target) {
+                if (blocks[index].illustration == null) return index
+                index++
+            }
         }
         return (if (low < blocks.size && blocks[low].start == target) low else low - 1).coerceIn(blocks.indices)
     }

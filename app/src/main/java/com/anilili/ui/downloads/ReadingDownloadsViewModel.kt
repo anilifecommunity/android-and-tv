@@ -211,7 +211,7 @@ internal class ReadingDownloadsViewModel(
                     if (images == null) session.closeAndJoin()
                     chapterRecords = siblings; currentRecord = current
                     _state.update { it.copy(novel = SourceNovelReaderState(selected, false, document, anchor, units.getOrNull(index - 1),
-                        units.getOrNull(index + 1), label, account, units, images, imageAnchor), saveFailed = false) }
+                        units.getOrNull(index + 1), label, account, units, images, imageAnchor, offset != null || permille > 0), saveFailed = false) }
                 } else {
                     val ids = session.manifest.pages.map { it.pageId }
                     val (page, fraction) = progress.imageResume(account.profileId, current.ref, current.unitId, ids)
