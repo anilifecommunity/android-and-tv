@@ -12,12 +12,14 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.anilili.data.reading.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.junit.rules.SetSystemPropertyRule
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import java.util.concurrent.atomic.AtomicInteger
@@ -26,7 +28,9 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
+    @get:Rule val systemProperties = SetSystemPropertyRule()
     @Test fun cropRestartWaitsForTheRetiredPageBeforeOpeningAnotherDecoder() = runBlocking<Unit> {
+        systemProperties.set("robolectric.areWindowsMarkedVisible", "true")
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
         val started = CompletableDeferred<Unit>()
         val closing = CompletableDeferred<Unit>()
