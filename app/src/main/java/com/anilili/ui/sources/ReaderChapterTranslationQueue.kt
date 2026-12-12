@@ -1,6 +1,7 @@
 package com.anilili.ui.sources
 
 import com.anilili.data.reading.ReadingTranslationException
+import com.anilili.data.reading.ReadingPageTranslationService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,8 +12,11 @@ internal data class ReaderChapterTranslationState(val total: Int, val completed:
     val currentPage: Int? = null, val issue: ReaderChapterTranslationIssue? = null, val revision: Long = 0)
 
 /** One reader-owned, visible-first chapter pass; no implicit retry or repeated paid call for discarded results. */
-internal class ReaderChapterTranslationQueue(private val scope: CoroutineScope, val owner: SourceImageReaderState,
+internal class ReaderChapterTranslationQueue(parentScope: CoroutineScope, val owner: SourceImageReaderState,
     private val translate: suspend (Int) -> ReaderPageTranslation, private val verify: suspend () -> Unit) : AutoCloseable {
+    private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+    var translations = ReadingPageTranslationService(scope)
+        private set
     private val lock = Any()
     private val total = owner.pageCount.also { require(it in 1..6000) }
     private val completed = mutableSetOf<Int>()
@@ -85,6 +89,11 @@ internal class ReaderChapterTranslationQueue(private val scope: CoroutineScope, 
                         publish(mutableState.value)
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: OutOfMemoryError) {
+                    synchronized(lock) { if (!closed && generation == epoch) {
+                        stop = true; publish(mutableState.value.copy(issue = ReaderChapterTranslationIssue.MEMORY_LIMIT))
+                    } }
+                }
                 catch (error: Exception) {
                     verify(); currentCoroutineContext().ensureActive()
                     synchronized(lock) {
@@ -111,6 +120,7 @@ internal class ReaderChapterTranslationQueue(private val scope: CoroutineScope, 
     fun releaseResults(): Boolean = synchronized(lock) {
         if (closed || work != null) false else {
             results.clear(); characters = 0
+            translations.close(); translations = ReadingPageTranslationService(scope)
             publish(mutableState.value.copy(issue = null)); true
         }
     }
@@ -123,6 +133,7 @@ internal class ReaderChapterTranslationQueue(private val scope: CoroutineScope, 
             publish(ReaderChapterTranslationState(total, stopped = true)); old
         }
         old?.cancel()
+        translations.close(); scope.cancel()
     }
 
     private fun publish(value: ReaderChapterTranslationState) {

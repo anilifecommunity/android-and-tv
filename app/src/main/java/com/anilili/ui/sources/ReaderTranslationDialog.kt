@@ -27,7 +27,8 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: ReadingPageTranslationService,
-    preferences: ReaderPreferences, saved: ReaderPageTranslation? = null, onApply: (ReaderPageTranslation) -> Unit, onClose: () -> Unit) {
+    preferences: ReaderPreferences, saved: ReaderPageTranslation? = null, onApply: (ReaderPageTranslation) -> Unit,
+    onReset: () -> Unit, onStartChapter: suspend (ReadingPageTranslationKey, Boolean, Boolean) -> Unit, onClose: () -> Unit) {
     val native = AppGraph.readingTranslation
     val online = AppGraph.readingOnlineTranslation
     val offline = remember(page) { native.supportsOfflineTranslation() }
@@ -53,7 +54,7 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
     var selectionSave by remember { mutableStateOf<Job?>(null) }
     var appearanceOpen by remember { mutableStateOf(false) }
     val uri = LocalUriHandler.current
-    fun clear() { service.invalidate(); result = null; status = null; message = null; onlineConsent = false }
+    fun clear() { service.invalidate(); onReset(); result = null; status = null; message = null; onlineConsent = false }
     fun saveSelection() {
         selectionSave?.cancel()
         val fields = mapOf("translationSourceLanguage" to JsonPrimitive(source), "translationTargetLanguage" to JsonPrimitive(target),
@@ -72,6 +73,7 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
             try { page.verify(); block() }
             catch (_: TimeoutCancellationException) { if (current == operation) message = "Translation timed out. Original content is preserved; retry when the provider is available." }
             catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: OutOfMemoryError) { if (current == operation) message = "Not enough memory for translation. Original content remains available." }
             catch (error: Exception) { if (current == operation) message = readingTranslationMessage(error) }
             finally { if (current == operation) busy = false }
         }
@@ -163,6 +165,8 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
                     }
                 }, enabled = !busy && nativeConsent && (engine == ReadingTranslationEngine.OFFLINE && offline || engine == ReadingTranslationEngine.ONLINE && onlineConsent))
                 MidnightQuietAction("Translation appearance", { appearanceOpen = true }, enabled = !busy)
+                MidnightQuietAction("Translate this chapter (${page.owner.pageCount} pages)", { confirm = "chapter" },
+                    enabled = !busy && nativeConsent && (engine == ReadingTranslationEngine.OFFLINE && offline || engine == ReadingTranslationEngine.ONLINE && onlineConsent))
             }
             result?.let { translated ->
                 item {
@@ -202,13 +206,18 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
     if (appearanceOpen) ReaderTranslationAppearanceDialog(page, onClose = { appearanceOpen = false })
     confirm?.let { action -> MidnightConfirmDialog(kicker = "Translation", title = "Confirm translation setup", body = when (action) {
         "models" -> "Download the selected OCR module and missing translation models? Text models require Wi-Fi. SDK downloads may continue after you stop waiting."
+        "chapter" -> "Translate this chapter's ${page.owner.pageCount} pages, starting here? ${if (engine == ReadingTranslationEngine.ONLINE) "Recognized text from each page will be sent to ${providerName(provider)} and API charges may apply. " else ""}Originals remain available. Long chapters pause at the memory limit; retained results can be explicitly cleared to continue without repeating completed requests."
         "key" -> "Remove this provider's saved key from this device?"
         else -> "Remove the selected offline text model? Other reading content stays available."
-    }, confirmText = if (action == "models") "Download" else "Remove", destructive = action != "models", onConfirm = {
+    }, confirmText = when (action) { "models" -> "Download"; "chapter" -> "Translate chapter"; else -> "Remove" }, destructive = action !in setOf("models", "chapter"), onConfirm = {
         confirm = null
         run {
             when (action) {
                 "models" -> { native.downloadModels(source, target, engine); status = native.modelStatus(source, target, engine) }
+                "chapter" -> {
+                    selectionSave?.join()
+                    onStartChapter(ReadingPageTranslationKey(page.pageId, source, target, engine, provider, null), nativeConsent, onlineConsent)
+                }
                 "key" -> { withContext(Dispatchers.IO) { online.credentials.remove(provider) }; configured = false; key = "" }
                 else -> { native.deleteModel(action.removePrefix("model:")); installed = native.installedLanguages(); status = null }
             }

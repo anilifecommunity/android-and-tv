@@ -39,6 +39,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var fraction by remember(reader) { mutableDoubleStateOf(reader.fraction) }
     var retry by remember(reader) { mutableIntStateOf(0) }
     val views = remember(reader) { mutableMapOf<Int, SourcePageView>() }
+    var translationFocusPage by remember(reader) { mutableIntStateOf(reader.page) }
     var error by remember(reader) { mutableStateOf(false) }
     var turning by remember(reader) { mutableStateOf(false) }
     var preferencesAttempt by remember(reader) { mutableIntStateOf(0) }
@@ -51,6 +52,9 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     var overlay by remember(reader) { mutableStateOf<ReadingTranslationOverlay?>(null) }
     var showTranslation by remember(reader) { mutableStateOf(true) }
     var overlayFailed by remember(reader) { mutableStateOf(false) }
+    var chapterTranslation by remember(reader) { mutableStateOf<ReaderChapterTranslationQueue?>(null) }
+    val chapterState = chapterTranslation?.state?.collectAsState()?.value
+    var translationStripCounter by remember(reader) { mutableStateOf<Pair<SourceImageReaderState, Int>?>(null) }
     val stripTranslationPage = remember(reader) { arrayOfNulls<() -> ReaderTranslationPage?>(1) }
     var presentedPage by remember(reader) { mutableIntStateOf(-1) }
     val autoScroll = remember(reader) { mutableStateOf(false) }
@@ -116,6 +120,21 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val scope = rememberCoroutineScope()
     val translationService = remember(reader) { ReadingPageTranslationService(scope) }
     DisposableEffect(translationService) { onDispose { translationService.close() } }
+    DisposableEffect(reader) { onDispose { chapterTranslation?.close() } }
+    fun currentTranslationPage(): ReaderTranslationPage? = if (mode in setOf("vertical", "webtoon")) stripTranslationPage[0]?.invoke()
+        else {
+            val selected = translationFocusPage.takeIf { it in visiblePages } ?: page
+            val view = views[selected]
+            view?.translationCrop()?.let { crop -> view.translationRevision()?.let { ReaderTranslationPage(reader, reader, selected, crop, it, view.translationScale() ?: 1.0) } }
+        }
+    LaunchedEffect(chapterTranslation, chapterState?.revision, page, translationFocusPage, translationStripCounter, ready.toMap(), mode) {
+        val queue = chapterTranslation ?: return@LaunchedEffect
+        val current = currentTranslationPage() ?: return@LaunchedEffect
+        if (current.owner !== queue.owner) return@LaunchedEffect
+        val result = queue.result(current.page)?.takeIf { it.page.pageId == current.pageId } ?: return@LaunchedEffect
+        if (translated?.result !== result.result || translated?.page?.pageId != current.pageId || translated?.page?.displayScale != current.displayScale)
+            translated = ReaderPageTranslation(current, result.key, result.result)
+    }
     LaunchedEffect(translated, overlayFont, overlayTextColor, overlayBackgroundColor) {
         overlay = null; overlayFailed = false
         val value = translated ?: return@LaunchedEffect
@@ -125,6 +144,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             val prepared = withContext(Dispatchers.Default) { ReadingTranslationOverlay.build(value.result, size, overlayTextColor, overlayBackgroundColor) }
             value.page.verify(); overlay = prepared
         } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: OutOfMemoryError) { overlayFailed = true }
         catch (_: Exception) { overlayFailed = true }
     }
     val currentPosition by rememberUpdatedState(onPosition)
@@ -185,6 +205,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || translationPage != null || message != null,
                 controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape,
                 translation = if (showTranslation) translated else null, overlay = overlay,
+                onTranslationCounter = { owner, number -> translationStripCounter = owner to number },
                 onTranslationPage = { stripTranslationPage[0] = it }) { chapter, realPage, position ->
                 if (chapter === reader) { page = realPage; fraction = position }
                 currentPosition(chapter.unit, realPage, position)
@@ -218,7 +239,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                             if (visiblePages.all { ready[it] == true }) presentedPage = visiblePages.maxOrNull() ?: selectedPage
                         }, touching = { touches[selectedPage] = it },
                         menu = { if (!currentBusy) settingsOpen = true }, action = ::tapAction,
-                        crossPage = { right -> readerSpreadNeighbor(visiblePages, selectedPage, right)?.let { views[it]?.requestFocus() } == true }
+                        crossPage = { right -> readerSpreadNeighbor(visiblePages, selectedPage, right)?.let { views[it]?.requestFocus() } == true },
+                        focused = { translationFocusPage = selectedPage }
                     ).also { views[selectedPage] = it }
                 }, update = {
                     val enabled = !busy && !turning && translationPage == null
@@ -226,7 +248,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                     it.isEnabled = enabled; it.configure(preferences, background)
                     val match = translated?.takeIf { value -> showTranslation && value.page.owner === reader && value.page.page == selectedPage }
                     it.showTranslation(if (match == null) null else overlay, match?.page?.revision)
-                    if (resumed && selectedPage == page) it.requestFocus()
+                    if (resumed && selectedPage == (translationFocusPage.takeIf { it in visiblePages } ?: page)) it.requestFocus()
                 },
                     onRelease = { released -> if (views[selectedPage] === released) views.remove(selectedPage); released.dispose() })
                 }
@@ -268,12 +290,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             MidnightQuietAction("Reader settings", { settingsOpen = true }, enabled = !busy && settings != null)
             MidnightQuietAction("Translate visible page", {
                 autoScroll.value = false
-                translationPage = if (mode in setOf("vertical", "webtoon")) stripTranslationPage[0]?.invoke()
-                    else {
-                        val selected = visiblePages.firstOrNull { views[it]?.hasFocus() == true } ?: page
-                        val view = views[selected]
-                        view?.translationCrop()?.let { crop -> view.translationRevision()?.let { ReaderTranslationPage(reader, reader, selected, crop, it, view.translationScale() ?: 1.0) } }
-                    }
+                translationPage = currentTranslationPage()
                 translationUnavailable = translationPage == null
             }, enabled = !busy && !turning && reader.pageCount > 0)
             if (translated != null) {
@@ -283,6 +300,25 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         }
         if (translationUnavailable) MidnightInlineNotice("Wait for the visible page to finish loading, then retry translation.")
         if (overlayFailed) MidnightInlineNotice("The overlay could not be prepared. Full translation text remains available.")
+        chapterState?.let { state ->
+            Text("Chapter translation: ${state.completed}/${state.total} complete · ${state.retained} retained · ${state.failed} failed", style = MaterialTheme.typography.labelMedium)
+            if (state.running) LinearProgressIndicator(Modifier.fillMaxWidth())
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MidnightQuietAction(if (state.stopRequested) "Stopping after this page…" else "Stop after this page", { chapterTranslation?.requestStop() }, enabled = state.running && !state.stopRequested)
+                MidnightQuietAction("Continue chapter", { chapterTranslation?.let { queue ->
+                    queue.start(currentTranslationPage()?.takeIf { it.owner === queue.owner }?.page ?: 0)
+                } }, enabled = !state.running && state.completed < state.total)
+                MidnightQuietAction("Retry failed pages", { chapterTranslation?.retryFailed() }, enabled = !state.running && state.failed > 0)
+                MidnightQuietAction("Clear retained chapter results", { if (chapterTranslation?.releaseResults() == true) translated = null }, enabled = !state.running && state.retained > 0)
+                MidnightQuietAction(if (showTranslation) "Show original pages" else "Show chapter translations", { showTranslation = !showTranslation })
+                if (!controlsVisible) MidnightQuietAction("Show reader controls", { controlsVisible = true })
+            }
+            state.issue?.let { issue -> MidnightInlineNotice(when (issue) {
+                ReaderChapterTranslationIssue.MEMORY_LIMIT -> "Chapter translation paused to protect memory. Clear retained results if needed before continuing; completed pages are not requested again."
+                ReaderChapterTranslationIssue.PROVIDER_ATTENTION -> "The provider or models need attention. Check translation settings, then explicitly retry or continue."
+                ReaderChapterTranslationIssue.READER_RETIRED -> "The chapter, source or account changed. Reopen the chapter before translating again."
+            }) }
+        }
         if (showTranslation && overlay != null && translated?.google == true)
             Image(painterResource(R.drawable.google_translate_attribution), "Powered by Google Translate", Modifier.width(264.dp).height(24.dp))
     }
@@ -292,6 +328,24 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         preferences = preferences ?: ReaderPreferences(),
         saved = translated?.takeIf { it.page.pageId == target.pageId && it.page.crop == target.crop }, onApply = {
             translated = it; showTranslation = true; translationPage = null
+        }, onReset = {
+            chapterTranslation?.close(); chapterTranslation = null; translated = null
+        }, onStartChapter = { configuration, nativeConsent, onlineConsent ->
+            if (!nativeConsent) throw ReadingTranslationException("recognition_consent_required")
+            if (configuration.engine == ReadingTranslationEngine.ONLINE && !onlineConsent) throw ReadingTranslationException("online_consent_required")
+            target.verify()
+            val status = AppGraph.readingTranslation.modelStatus(configuration.source, configuration.target, configuration.engine)
+            if (!status.ready(configuration.engine)) throw ReadingTranslationException(if (!status.ocrReady) "ocr_model_missing" else "translation_model_missing")
+            if (configuration.engine == ReadingTranslationEngine.ONLINE && configuration.provider != ReadingOnlineTranslationProvider.GOOGLE &&
+                !withContext(Dispatchers.IO) { AppGraph.readingOnlineTranslation.credentials.isConfigured(configuration.provider) }) throw ReadingTranslationException("missing_api_key")
+            target.verify()
+            chapterTranslation?.close()
+            lateinit var queue: ReaderChapterTranslationQueue
+            queue = ReaderChapterTranslationQueue(scope, target.owner, translate = { index ->
+                translateReaderChapterPage(reader, target.owner, index, configuration, queue.translations, nativeConsent, onlineConsent)
+            }, verify = { verifyReaderTranslationPage(reader, target.owner, target.page) })
+            chapterTranslation = queue; translated = null; showTranslation = true; autoScroll.value = false
+            queue.start(target.page); translationPage = null
         }) {
         translationService.invalidate(); translationPage = null
     } }

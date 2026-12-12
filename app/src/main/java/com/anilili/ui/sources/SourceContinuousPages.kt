@@ -61,6 +61,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
     controlsVisible: Boolean, autoScroll: MutableState<Boolean>, onAction: (ReaderTapAction) -> Unit, onMenu: () -> Unit,
     modifier: Modifier, firstShape: SourceStripShape? = null,
     translation: ReaderPageTranslation? = null, overlay: ReadingTranslationOverlay? = null,
+    onTranslationCounter: (SourceImageReaderState, Int) -> Unit = { _, _ -> },
     onTranslationPage: (() -> ReaderTranslationPage?) -> Unit = {}, onPosition: (SourceImageReaderState, Int, Double) -> Unit) {
     val crop = preferences.flag("cropBorders")
     val strip = reader.strip
@@ -240,6 +241,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                     val cursor = snapshot.pages[position.cursor]
                     val displayed = snapshot.pages[position.counter]
                     currentKey = cursor.key; currentFraction = position.fraction; counterKey = displayed.key
+                    onTranslationCounter(displayed.reader, displayed.page)
                     strip?.visible(cursor)
                     try {
                         crossing = strip != null && strip.active.value !== source.reader

@@ -29,6 +29,23 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
     @get:Rule val systemProperties = SetSystemPropertyRule()
+    @Test fun pageFocusIsReportedBeforeAToolbarControlTakesFocus() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup()
+        var reported = 0
+        val view = SourcePageView(activity.get(), open = { _, _ -> throw CancellationException() }, verify = {},
+            initialFraction = 0.0, position = {}, turn = { false }, failed = { fail("Cancelled focus fixture failed") }, focused = { reported++ })
+        val button = android.widget.Button(activity.get()).apply { text = "Translate"; isFocusableInTouchMode = true }
+        val parent = android.widget.LinearLayout(activity.get()).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(view, ViewGroup.LayoutParams(200, 200)); addView(button, ViewGroup.LayoutParams(200, 80))
+        }
+        try {
+            activity.get().setContentView(parent); activity.windowFocusChanged(true)
+            assertTrue(view.requestFocus()); val before = reported; assertTrue(before > 0)
+            assertTrue(button.requestFocus()); assertFalse(view.hasFocus()); assertEquals(before, reported)
+            assertTrue(view.requestFocus()); assertEquals(before + 1, reported)
+        } finally { view.dispose(); activity.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle() }
+    }
     @Test fun cropRestartWaitsForTheRetiredPageBeforeOpeningAnotherDecoder() = runBlocking<Unit> {
         systemProperties.set("robolectric.areWindowsMarkedVisible", "true")
         val activity = Robolectric.buildActivity(Activity::class.java).setup()
