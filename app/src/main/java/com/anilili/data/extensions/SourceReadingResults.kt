@@ -16,9 +16,19 @@ internal class SourcePageImage(val url: String, val headers: Headers, val author
 
 /** Typed text/styles only. A source's folder/path field never grants native filesystem access. */
 internal class SourceChapterText(val text: String, val title: String?, val nextChapterLocator: String?, val authority: SourceResourceAuthority? = null,
-    val styles: List<NovelInlineStyle> = emptyList()) {
-    init { validateNovelStyles(text, styles) }
+    val styles: List<NovelInlineStyle> = emptyList(), val illustrations: List<SourceNovelIllustration> = emptyList()) {
+    init {
+        validateNovelStyles(text, styles)
+        require(illustrations.size <= 2000 && illustrations.zipWithNext().all { (left, right) -> left.offset <= right.offset })
+        require(illustrations.all { it.offset in 0..text.length && (it.offset == text.length || !text[it.offset].isLowSurrogate()) })
+    }
     override fun toString(): String = "SourceChapterText"
+}
+
+/** An unsupported reference stays an ordered placeholder, without native file or URL privileges. */
+internal class SourceNovelIllustration(val offset: Int, val alt: String, val image: SourcePageImage?) {
+    init { require(offset >= 0 && alt.codePointCount(0, alt.length) <= 512 && Charsets.UTF_8.newEncoder().canEncode(alt)) }
+    override fun toString() = "SourceNovelIllustration"
 }
 
 internal class InvalidSourceReadingResult : IllegalArgumentException("Source returned invalid reading content")
@@ -44,7 +54,7 @@ internal suspend fun decodeSourcePages(value: JsonElement): List<SourcePageImage
     }
 }
 
-internal suspend fun decodeSourceChapterText(value: JsonElement): SourceChapterText = decodeReadingOutput {
+internal suspend fun decodeSourceChapterText(value: JsonElement, chapterLocator: String? = null): SourceChapterText = decodeReadingOutput {
     val chapter = if (value is JsonPrimitive && value.isString) buildJsonObject { put("html", value) }
         else value as? JsonObject ?: error("Invalid source chapter text")
     fun text(field: String): String? = chapter[field]?.takeUnless { it == JsonNull }?.let {
@@ -60,7 +70,16 @@ internal suspend fun decodeSourceChapterText(value: JsonElement): SourceChapterT
     } ?: error("Source chapter text is missing")
     val title = text("title")?.also { require(it.codePointCount(0, it.length) <= 512) }
     val next = text("nextUrl")?.takeIf { it.isNotEmpty() }?.let { documentLocator(JsonPrimitive(it), allowFragment = true) }
-    SourceChapterText(content.text, title, next, styles = content.styles)
+    val base = chapterLocator?.let { runCatching { documentLocator(JsonPrimitive(it), allowFragment = true).toHttpUrl() }.getOrNull() }
+    val illustrations = content.images.map { placement ->
+        val image = placement.locator?.let { locator -> runCatching {
+            require(locator.none { it <= ' ' || it == '\\' || it == '\u007f' })
+            val resolved = base?.resolve(locator)?.toString() ?: locator
+            SourcePageImage(documentLocator(JsonPrimitive(resolved), allowFragment = false), Headers.Builder().build())
+        }.getOrNull() }
+        SourceNovelIllustration(placement.offset, placement.alt, image)
+    }
+    SourceChapterText(content.text, title, next, styles = content.styles, illustrations = illustrations)
 }
 
 private fun documentLocator(value: JsonElement, allowFragment: Boolean): String {
