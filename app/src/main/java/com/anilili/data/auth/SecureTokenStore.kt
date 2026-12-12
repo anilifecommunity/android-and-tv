@@ -100,7 +100,10 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
             Base64.decode(stored, Base64.NO_WRAP)
         } else {
             ByteArray(32).also(SecureRandom()::nextBytes).also { generated ->
-                prefs.edit().putString(KEY_SOFTWARE_KEY, Base64.encodeToString(generated, Base64.NO_WRAP)).apply()
+                if (!prefs.edit().putString(KEY_SOFTWARE_KEY, Base64.encodeToString(generated, Base64.NO_WRAP)).commit()) {
+                    prefs.edit().remove(KEY_SOFTWARE_KEY).commit()
+                    error("Software token key could not be stored")
+                }
             }
         }
         SecretKeySpec(bytes, "AES")
