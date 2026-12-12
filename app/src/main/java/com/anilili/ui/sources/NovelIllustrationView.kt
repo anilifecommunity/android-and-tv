@@ -33,11 +33,11 @@ internal fun NovelIllustrationView(images: SourceImageReaderState, page: Int, al
     Column {
         Box(modifier) {
             if (!paused) key(images, page, retry) {
-                AndroidView(Modifier.fillMaxSize(), factory = { context ->
+                AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
                     SourcePageView(context, open = { width, height ->
                         // Four source-file permits bound the combined inline image allowance.
                         val budget = sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
-                            context.hasConservativeMemoryBudget(), width, height, slots = 2) / 2
+                            hasConservativeMemoryBudget(context), width, height, slots = 2) / 2
                         SourceTiledPage.open(images.loadPage(page), budget)
                     }, verify = { images.verifyPage(page) }, initialFraction = fraction,
                         position = { fraction = it; currentPosition(it) }, turn = { currentTurn(it) },
