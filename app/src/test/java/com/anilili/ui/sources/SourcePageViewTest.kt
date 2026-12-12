@@ -21,12 +21,13 @@ import org.robolectric.annotation.Config
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
     @Test fun cropRestartWaitsForTheRetiredPageBeforeOpeningAnotherDecoder() = runBlocking<Unit> {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = Robolectric.buildActivity(Activity::class.java).setup()
         val started = CompletableDeferred<Unit>()
         val closing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
@@ -40,26 +41,24 @@ class SourcePageViewTest {
         }, verify = {}, initialFraction = 0.0, position = {}, turn = { false }, failed = { fail("Cancellation became an image error") })
         try {
             activity.get().setContentView(view, ViewGroup.LayoutParams(300, 400))
-            shadowOf(Looper.getMainLooper()).idle()
             activity.windowFocusChanged(true)
+            shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
             view.layout(0, 0, 300, 400)
             assertTrue("Reader fixture must be attached", view.isAttachedToWindow)
             assertTrue("Reader fixture must be shown", view.isShown)
             assertEquals("Reader fixture window must be visible", View.VISIBLE, view.windowVisibility)
-            // Attachment/layout callbacks can precede the fixture's final window visibility.
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(view, "start")
             withTimeout(5000) {
-                while (!started.isCompleted) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+                while (!started.isCompleted) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS); delay(10) }
             }
             view.configure(ReaderPreferences(buildJsonObject { put("cropBorders", true) }), android.graphics.Color.BLACK)
             withTimeout(5000) {
-                while (!closing.isCompleted) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+                while (!closing.isCompleted) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS); delay(10) }
             }
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(1, calls.get())
             release.complete(Unit)
             withTimeout(5000) {
-                while (calls.get() < 2) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+                while (calls.get() < 2) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS); delay(10) }
             }
             assertEquals(2, calls.get())
         } finally { release.complete(Unit); view.dispose(); activity.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle() }
