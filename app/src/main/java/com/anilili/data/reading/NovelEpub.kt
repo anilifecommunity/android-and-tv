@@ -118,7 +118,7 @@ internal object NovelEpub {
                         require(resource.pageId == pageId)
                         archive.page(pageIndex - 1).use { image ->
                             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                            BitmapFactory.decodeFile(image.file.path, bounds)
+                            image.file.inputStream().buffered().use { BitmapFactory.decodeStream(it, null, bounds) }
                             check(bounds.outWidth == image.width && bounds.outHeight == image.height && image.file.length() == resource.bytes)
                             val type = bounds.outMimeType
                             val extension = when (type) {
