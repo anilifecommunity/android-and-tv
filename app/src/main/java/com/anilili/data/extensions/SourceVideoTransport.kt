@@ -5,6 +5,7 @@ import com.anilili.data.remote.LegacyTrustAnchors.withLegacyTrustAnchors
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,7 +30,7 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
         catch (_: Exception) { throw IOException("Source video headers unavailable") }
     private val closed = AtomicBoolean()
     private val verification = SupervisorJob()
-    private val calls = ConcurrentHashMap.newKeySet<Call>()
+    private val calls = Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
     private val transfers = Semaphore(2, true)
     @Volatile private var checkedAt = 0L
     private val client = sourceHttpClient(transport).newBuilder().retryOnConnectionFailure(false)

@@ -26,7 +26,8 @@ class SourceVideoTransportTest {
         base: OkHttpClient = OkHttpClient()): SourceVideoTransport {
         val routed = base.newBuilder().addInterceptor { chain ->
             val original = chain.request()
-            chain.proceed(original.newBuilder().url(server.url(original.url.encodedPath)).build()).newBuilder().request(original).build()
+            val local = server.url(original.url.encodedPath).newBuilder().host("127.0.0.1").build()
+            chain.proceed(original.newBuilder().url(local).build()).newBuilder().request(original).build()
         }.build()
         return SourceVideoTransport(source, verify, routed).also(owned::add)
     }
@@ -78,11 +79,18 @@ class SourceVideoTransportTest {
 
     @Test fun manifestsStayBoundedAfterRedirectAndUnknownLengthBodiesCannotEscapeTheCap() {
         val transport = guarded(source(SourceVideoContainer.HLS))
+        server.enqueue(MockResponse().setBody("allowed"))
+        transport.newCall(request()).execute().use { assertEquals("allowed", it.body!!.string()) }
+        assertEquals(1, server.requestCount)
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "https://second.example/no-extension"))
         server.enqueue(MockResponse().setBody("x".repeat(4 * 1024 * 1024 + 1)))
-        try { transport.newCall(request()).execute().close(); fail("Redirect lost manifest cap") } catch (_: IOException) { }
+        try { transport.newCall(request()).execute().close(); fail("Redirect lost manifest cap") }
+        catch (error: IOException) { assertEquals("Source video request failed", error.message) }
+        assertEquals(3, server.requestCount)
         server.enqueue(MockResponse().setChunkedBody("x".repeat(4 * 1024 * 1024 + 1), 8192))
-        try { transport.newCall(request()).execute().use { it.body!!.string() }; fail("Unknown-length manifest escaped cap") } catch (_: IOException) { }
+        try { transport.newCall(request()).execute().use { it.body!!.string() }; fail("Unknown-length manifest escaped cap") }
+        catch (error: IOException) { assertEquals("Source video read failed", error.message) }
+        assertEquals(4, server.requestCount)
     }
 
     @Test fun actualDnsGuardAndReadRetirementReturnFixedPrivateFailures() {
