@@ -64,6 +64,19 @@ internal class ReadingDownloadStore(private val database: MediaDatabase) {
     suspend fun count(account: AccountScope, kind: MediaKind? = null, status: ReadingDownloadStatus? = null, hideAdult: Boolean = false): Long =
         database.transaction(account.profileId) { requireAccountScope(account); readingDownloadCount(kind, status, hideAdult) }
 
+    suspend fun pendingCleanup(account: AccountScope): List<ReadingDownload> = database.transaction(account.profileId) {
+        requireAccountScope(account); pendingReadingCleanup().map { it.download() }
+    }
+
+    /** Compare the exact row so a late cleanup cannot recreate a deleted or replaced chapter. */
+    suspend fun updateCleanup(account: AccountScope, expected: ReadingDownload, complete: Boolean): ReadingDownload? = database.transaction(account.profileId) {
+        requireAccountScope(account)
+        val current = entity(LocalCollection.READING_DOWNLOAD, expected.id)?.download()
+        if (current == null || current != expected || current.status != ReadingDownloadStatus.DONE || !current.cleanupPending) return@transaction null
+        current.copy(cleanupPending = !complete, cleanupAttemptedAt = maxOf(current.cleanupAttemptedAt.coerceAtMost(Long.MAX_VALUE - 1) + 1, System.currentTimeMillis()))
+            .also { put(record(it)) }
+    }
+
     suspend fun putMany(account: AccountScope, downloads: List<ReadingDownload>) {
         require(downloads.size <= 20_000)
         database.transaction(account.profileId) { requireAccountScope(account); downloads.forEach { put(record(it)) } }

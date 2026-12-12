@@ -159,13 +159,65 @@ class ReadingDownloadStoreTest {
         assertEquals(account, database.accountScope("profile"))
         assertEquals(5, ReadingProgressStore(database).get("profile", ref(), "chapter")!!.position)
         store.putMany(account, listOf(record()))
-        assertEquals(1L, store.count(account)); assertEquals(5, database.writableDatabase.version)
+        assertEquals(1L, store.count(account)); assertEquals(6, database.writableDatabase.version)
+    }
+
+    @Test fun cleanupAttemptsAreAccountScopedAndNeverOverwriteDeletedOrReplacedRecords() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val row = record(status = ReadingDownloadStatus.DONE)
+        store.putMany(account, listOf(row))
+        val attempted = requireNotNull(store.updateCleanup(account, row, complete = false))
+        assertTrue(attempted.cleanupPending); assertTrue(attempted.cleanupAttemptedAt > 0)
+        assertTrue(store.pendingCleanup(database.accountScope("other-profile")).isEmpty())
+        assertNull(store.updateCleanup(account, row, complete = true))
+        val replacement = attempted.copy(title = "Replacement")
+        store.putMany(account, listOf(replacement))
+        assertNull(store.updateCleanup(account, attempted, complete = true))
+        assertEquals(replacement, store.get(account, row.id))
+        store.remove(account, row.id)
+        assertNull(store.updateCleanup(account, replacement, complete = true))
+        assertEquals(0L, store.count(account))
+        store.putMany(account, listOf(row))
+        val current = requireNotNull(store.updateCleanup(account, row, complete = false))
+        assertFalse(requireNotNull(store.updateCleanup(account, current, complete = true)).cleanupPending)
+        assertTrue(store.pendingCleanup(account).isEmpty())
+        database.transaction("profile") { assertTrue(outbox().isEmpty()) }
+    }
+
+    @Test fun versionFiveDownloadsUpgradeWithPendingCleanupAndPreserveProgressAndBinding() = runBlocking<Unit> {
+        database.transaction("profile") { activateBinding(CloudBinding("account1", "remote1")) }
+        val account = database.accountScope("profile")
+        val row = record(status = ReadingDownloadStatus.DONE)
+        ReadingProgressStore(database).save("profile", ref(), "chapter", 5, 10, privateSession = false, account = account)
+        store.putMany(account, listOf(row))
+        val oldPayload = storageJson.encodeToJsonElement(row).jsonObject.let { JsonObject(it - "cleanupPending" - "cleanupAttemptedAt") }
+        database.writableDatabase.apply {
+            execSQL("CREATE TABLE reading_downloads_v5 (profile_id TEXT NOT NULL, scope TEXT NOT NULL, entity_key TEXT NOT NULL, kind TEXT, media_key TEXT, parent_id TEXT, payload TEXT NOT NULL, updated_at INTEGER NOT NULL, created_at INTEGER NOT NULL, download_status TEXT NOT NULL, is_adult INTEGER, PRIMARY KEY(profile_id, scope, entity_key))")
+            execSQL("INSERT INTO reading_downloads_v5 SELECT profile_id, scope, entity_key, kind, media_key, parent_id, payload, updated_at, created_at, download_status, is_adult FROM reading_downloads")
+            execSQL("DROP TABLE reading_downloads")
+            execSQL("ALTER TABLE reading_downloads_v5 RENAME TO reading_downloads")
+            execSQL("UPDATE reading_downloads SET payload=?", arrayOf(oldPayload.toString()))
+            execSQL("CREATE INDEX reading_downloads_media ON reading_downloads(profile_id, scope, kind, media_key)")
+            execSQL("CREATE INDEX reading_downloads_date ON reading_downloads(profile_id, scope, created_at DESC, entity_key)")
+            execSQL("CREATE INDEX reading_downloads_status ON reading_downloads(profile_id, scope, download_status, kind)")
+            version = 5
+        }
+        database.close(); database = MediaDatabase(context, "reading-downloads.db"); store = ReadingDownloadStore(database)
+        assertEquals(account, database.accountScope("profile"))
+        assertEquals(row, store.get(account, row.id))
+        assertEquals(listOf(row), store.pendingCleanup(account))
+        assertEquals(5, ReadingProgressStore(database).get("profile", ref(), "chapter")!!.position)
+        database.readableDatabase.rawQuery("EXPLAIN QUERY PLAN SELECT payload FROM reading_downloads WHERE profile_id=? AND scope=? AND download_status='done' AND cleanup_pending=1 ORDER BY cleanup_attempted_at, created_at, entity_key LIMIT 100", arrayOf("profile", account.binding!!.scope)).use {
+            assertTrue(it.moveToFirst()); assertTrue(it.getString(3).contains("reading_downloads_cleanup"))
+        }
+        assertEquals(6, database.readableDatabase.version)
     }
 
     @Test fun malformedModesCountersPathsCredentialsAndRemoteWritesAreRejected() = runBlocking<Unit> {
         val base = storageJson.encodeToJsonElement(record()).jsonObject
         for ((key, value) in listOf("pagesDone" to JsonPrimitive(99), "bytes" to JsonPrimitive(-1), "folderId" to JsonPrimitive("../escape"),
-            "status" to JsonPrimitive("future"), "locator" to JsonPrimitive("https://private.example/token"), "headers" to buildJsonObject { put("Authorization", "private") })) {
+            "status" to JsonPrimitive("future"), "cleanupAttemptedAt" to JsonPrimitive(-1), "cleanupPending" to JsonPrimitive("yes"),
+            "locator" to JsonPrimitive("https://private.example/token"), "headers" to buildJsonObject { put("Authorization", "private") })) {
             try { LocalEntity(LocalCollection.READING_DOWNLOAD, JsonObject(base + (key to value))); fail("Invalid field accepted: $key") } catch (_: IllegalArgumentException) { }
         }
         val unknownRef = base.getValue("ref").jsonObject.let { JsonObject(it + ("kind" to JsonPrimitive("AUDIOBOOK"))) }

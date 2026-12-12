@@ -140,7 +140,7 @@ internal class ReadingDownloadQueue(
             recovered.filter { it.status == ReadingDownloadStatus.DONE }.forEach { finishCleanup(owner, it) }
             offset += rows.size - recovered.count { it.status != ReadingDownloadStatus.FAILED }
         }
-        for (record in store.page(owner, limit = 100, status = ReadingDownloadStatus.DONE)) {
+        for (record in store.pendingCleanup(owner)) {
             if (paused.value) break
             verify(owner)
             finishCleanup(owner, record)
@@ -148,7 +148,12 @@ internal class ReadingDownloadQueue(
     }
 
     private suspend fun finishCleanup(owner: AccountScope, record: ReadingDownload) {
-        try { committed(owner, record) }
+        try {
+            val attempted = store.updateCleanup(owner, record, complete = false) ?: return
+            committed(owner, attempted)
+            verify(owner)
+            store.updateCleanup(owner, attempted, complete = true)
+        }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { _message.value = "The chapter is saved, but temporary-file cleanup needs another try. Reopen reading downloads when storage is available." }
     }
