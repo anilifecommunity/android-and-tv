@@ -343,6 +343,13 @@
   ],
   "readingTranslationPorts": [
     {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterTranslationQueue.kt",
+      "adaptedSha256": "7f82b1ef0fbe27615b1ccef5b1308e9777ed332f14dc781743aa2868ad8f2079"
+    },
+    {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV90cmFuc2xhdGlvbl9sYW5ndWFnZXMuZGFydA==",
       "upstreamBlob": "4a2ef84b9529e890cb7d2032526fd72e6e9cb373",
       "originalSha256": "bf78761a1cbc4336769a24b1d364b1953d4b86d86744d0520bf71f0647a3bd53",
