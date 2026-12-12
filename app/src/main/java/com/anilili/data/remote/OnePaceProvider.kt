@@ -25,6 +25,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
 
 /**
  * One Pace (onepace.net) — the fan recut of One Piece, offered as a title of its own.
@@ -38,16 +41,13 @@ import okhttp3.Request
  * progress past that point points one episode early.
  *
  * ```
- * GET https://onepace.net/en/watch   (RSC: 1)  -> React flight payload, ~480KB     (~0.5s)
+ * GET https://onepace.net/en/watch?_rsc=anilife (RSC: 1) -> React flight payload
+ * HEAD https://onepace.net/go/<episode>?… -> Pixeldrain file page redirect
  * GET https://pixeldrain.net/api/file/<id>     -> the episode itself, video/mp4
  * ```
  *
- * The flight payload is the same data the page renders, as JSON rather than 3.4MB of HTML, which
- * matters on a TV (see [[tv-catalogue-parse-cost]]). Every episode is an H.264/AAC MP4 on
- * pixeldrain with English subtitles burned in, at 480/720/1080p. Measured 2026-09-24: 206 on a
- * Range request, `Access-Control-Allow-Origin: *`, no Referer or cookie needed, and served from
- * One Pace's paid account (`show_ads:false`, no speed limit) — so [StreamItem.referer] is null for
- * the reason [AnimeHeavenProvider] gives, and the files cast and download without the proxy.
+ * Prefer the smaller flight response on TV; cached HTML is decoded as data, never executed.
+ * Individual watch releases are MP4s; the final media request needs no Referer or cookie.
  *
  * The site's release index (`/en/releases`, `rss.xml`) carries different files: HEVC MKV masters
  * with both audio tracks and soft ASS subtitles in up to nine languages. They are deliberately not
@@ -59,6 +59,7 @@ internal class OnePaceProvider(
     private val json: Json,
     private val cache: AppCache,
 ) {
+    private val files = OnePaceFileResolver(client)
     /**
      * The whole library, flat and in watch order. A day-old copy is served while a fresh one is
      * fetched behind it, and a month-old one still answers when the site cannot — the list only
@@ -110,7 +111,18 @@ internal class OnePaceProvider(
         val category = if (audio.equals("dub", ignoreCase = true)) OnePaceAudio.DUB else OnePaceAudio.SUB
         val group = OnePaceParser.groupFor(entry, category)
             ?: error("One Pace has no ${category.audio} release of ${entry.displayTitle}")
-        return SourcesResult(OnePaceParser.streams(group), emptyList(), null, null)
+        val resolved = runInterruptible(Dispatchers.IO) {
+            group.files.mapNotNull { file ->
+                try { files.resolve(file) }
+                catch (failure: IOException) {
+                    if (Thread.currentThread().isInterrupted) throw failure
+                    null
+                }
+            }
+        }
+        val streams = OnePaceParser.streams(group.copy(files = resolved))
+        if (streams.isEmpty()) throw IOException("One Pace episode links are currently unavailable")
+        return SourcesResult(streams, emptyList(), null, null)
     }
 
     private fun download(): List<OnePaceEpisode> {
@@ -122,7 +134,10 @@ internal class OnePaceProvider(
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("One Pace watch page HTTP ${response.code}")
-            val parsed = OnePaceParser.parseTimeline(json, response.body?.string().orEmpty())
+            val body = response.body?.source() ?: throw IOException("One Pace watch page is empty")
+            body.request(MAX_CATALOGUE_BYTES + 1)
+            if (body.buffer.size > MAX_CATALOGUE_BYTES) throw IOException("One Pace watch page is too large")
+            val parsed = OnePaceParser.parseTimeline(json, body.readUtf8())
             if (parsed.isEmpty()) error("One Pace watch page carried no episodes")
             DiagnosticsLog.event("One Pace catalogue downloaded episodes=${parsed.size}")
             return parsed
@@ -131,11 +146,12 @@ internal class OnePaceProvider(
 
     companion object {
         const val PROVIDER = "onepace"
-        private const val WATCH_URL = "https://onepace.net/en/watch"
-        private const val CACHE_KEY = "onepace-catalogue:v1"
+        private const val WATCH_URL = "https://onepace.net/en/watch?_rsc=anilife"
+        private const val CACHE_KEY = "onepace-catalogue:v2"
+        private const val MAX_CATALOGUE_BYTES = 8L * 1024 * 1024
         private const val CATALOGUE_TTL_MS = 24L * 60 * 60 * 1000
         private const val CATALOGUE_STALE_MS = 30L * 24 * 60 * 60 * 1000
-        private const val USER_AGENT =
+        internal const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
     }
 }
@@ -153,7 +169,26 @@ data class OnePaceFileGroup(
 )
 
 @Serializable
-data class OnePaceFile(val id: String, val resolution: Int? = null)
+data class OnePaceFile(val id: String? = null, val resolution: Int? = null, val href: String? = null)
+
+/** Resolve only the site's episode redirect; never follow a response to an arbitrary host or fetch video bytes. */
+internal class OnePaceFileResolver(client: OkHttpClient) {
+    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    fun resolve(file: OnePaceFile): OnePaceFile {
+        if (OnePaceParser.validFileId(file.id)) return file
+        var address = file.href ?: throw IOException("One Pace episode link is missing")
+        repeat(5) {
+            OnePaceParser.pixeldrainId(address)?.let { return file.copy(id = it) }
+            val url = OnePaceParser.goUrl(address) ?: throw IOException("One Pace episode redirect is unsupported")
+            client.newCall(Request.Builder().url(url).head().header("User-Agent", OnePaceProvider.USER_AGENT).build()).execute().use { response ->
+                if (response.code !in setOf(301, 302, 303, 307, 308)) throw IOException("One Pace episode redirect is unavailable")
+                address = response.header("Location")?.let { url.resolve(it)?.toString() }
+                    ?: throw IOException("One Pace episode redirect is missing")
+            }
+        }
+        throw IOException("One Pace episode redirect limit reached")
+    }
+}
 
 @Serializable
 data class OnePaceEpisode(
@@ -196,6 +231,41 @@ internal enum class OnePaceAudio(val audio: String) { SUB("sub"), DUB("dub") }
 /** Pure payload handling for [OnePaceProvider], kept network-free for unit tests. */
 internal object OnePaceParser {
     private const val ORIGIN = "https://onepace.net"
+    private val FILE_ID = Regex("[A-Za-z0-9]{8}")
+    private val SLUG = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
+    fun validFileId(id: String?): Boolean = id != null && FILE_ID.matches(id)
+    fun goUrl(address: String): HttpUrl? {
+        val url = (if (address.startsWith("/")) ORIGIN + address else address).toHttpUrlOrNull() ?: return null
+        return url.takeIf { it.scheme == "https" && it.host == "onepace.net" && it.port == 443 && it.username.isEmpty() && it.password.isEmpty()
+            && it.fragment == null && it.pathSegments.size == 2 && it.pathSegments[0] == "go" && SLUG.matches(it.pathSegments[1]) }
+    }
+    fun pixeldrainId(address: String): String? {
+        val url = address.toHttpUrlOrNull() ?: return null
+        if (url.scheme != "https" || url.host !in setOf("pixeldrain.net", "pixeldrain.com") || url.port != 443 ||
+            url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null ||
+            url.pathSegments.size != 2 || url.pathSegments[0] != "u") return null
+        return url.pathSegments[1].takeIf(::validFileId)
+    }
+
+    private fun flight(json: Json, payload: String): String {
+        if (!payload.trimStart().startsWith("<")) return payload
+        val marker = "self.__next_f.push("
+        return buildString {
+            var offset = 0
+            while (true) {
+                val start = payload.indexOf(marker, offset).takeIf { it >= 0 } ?: break
+                val end = payload.indexOf("</script>", start).takeIf { it >= 0 } ?: break
+                val frame = runCatching { json.parseToJsonElement(payload.substring(start + marker.length, end)
+                    .trim().removeSuffix(";").removeSuffix(")")) as? JsonArray }.getOrNull()
+                if ((frame?.getOrNull(0) as? JsonPrimitive)?.intOrNull == 1) {
+                    val value = (frame?.getOrNull(1) as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+                    if (length + value.length > 2 * 1024 * 1024) throw IOException("One Pace flight data is too large")
+                    append(value)
+                }
+                offset = end + 9
+            }
+        }
+    }
 
     /**
      * Every episode on the watch page, in its order, out of the React flight payload.
@@ -207,22 +277,23 @@ internal object OnePaceParser {
      * `Regex` over half a megabyte is what a TV cannot afford ([[android-regex-is-icu]]).
      */
     fun parseTimeline(json: Json, payload: String): List<OnePaceEpisode> {
+        val data = flight(json, payload)
         val episodes = mutableListOf<OnePaceEpisode>()
         var start = 0
-        while (start < payload.length) {
-            val end = payload.indexOf('\n', start).let { if (it < 0) payload.length else it }
-            val colon = payload.indexOf(':', start)
+        while (start < data.length) {
+            val end = data.indexOf('\n', start).let { if (it < 0) data.length else it }
+            val colon = data.indexOf(':', start)
             // Only JSON rows can hold the timeline; `T` rows are raw text and `I` rows are imports.
-            val isJsonRow = colon in start until end - 1 && payload[colon + 1].let { it == '[' || it == '{' }
-            if (isJsonRow && payload.indexOf("\"fileGroups\"", colon).let { it in colon until end }) {
-                runCatching { json.parseToJsonElement(payload.substring(colon + 1, end)) }
+            val isJsonRow = colon in start until end - 1 && data[colon + 1].let { it == '[' || it == '{' }
+            if (isJsonRow && data.indexOf("\"fileGroups\"", colon).let { it in colon until end }) {
+                runCatching { json.parseToJsonElement(data.substring(colon + 1, end)) }
                     .onFailure { DiagnosticsLog.throwable("One Pace flight row unparseable", it) }
                     .getOrNull()
                     ?.let { collectArcs(it, episodes) }
             }
             start = end + 1
         }
-        return episodes
+        return episodes.distinctBy { it.slug }
     }
 
     private fun collectArcs(element: JsonElement, into: MutableList<OnePaceEpisode>) {
@@ -252,15 +323,17 @@ internal object OnePaceParser {
             group as? JsonObject ?: return@mapNotNull null
             val files = (group["items"] as? JsonArray).orEmpty().mapNotNull { item ->
                 val obj = item as? JsonObject ?: return@mapNotNull null
-                val id = obj.text("id") ?: return@mapNotNull null
-                OnePaceFile(id, (obj["resolution"] as? JsonPrimitive)?.intOrNull)
+                val id = obj.text("id")?.takeIf(::validFileId)
+                val href = obj.text("href")?.let(::goUrl)?.toString()
+                if (id == null && href == null) return@mapNotNull null
+                OnePaceFile(id, (obj["resolution"] as? JsonPrimitive)?.intOrNull, href)
             }
             if (files.isEmpty()) return@mapNotNull null
             OnePaceFileGroup(
                 sub = group.text("sub"),
                 dub = group.text("dub"),
-                closedCaptions = group.text("sub_accessibility") != null,
-                variant = group.text("variant"),
+                closedCaptions = (group.text("sub_type") ?: group.text("sub_accessibility")) != null,
+                variant = group.text("cut") ?: group.text("variant"),
                 files = files,
             )
         }
@@ -295,7 +368,7 @@ internal object OnePaceParser {
     }
 
     /** Sharpest first — the player takes the head of the list as its default. */
-    fun streams(group: OnePaceFileGroup): List<StreamItem> = group.files
+    fun streams(group: OnePaceFileGroup): List<StreamItem> = group.files.filter { validFileId(it.id) }
         .sortedByDescending { it.resolution ?: 0 }
         .mapIndexed { index, file ->
             StreamItem(
