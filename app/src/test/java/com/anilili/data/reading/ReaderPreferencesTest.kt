@@ -15,6 +15,13 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class ReaderPreferencesTest {
+    @Test fun storedTitleModesAcceptEverySupportedModeAndRejectUnknownImportValues() {
+        fun record(mode: String) = LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject {
+            put("key", "readerMode-" + "a".repeat(64)); put("value", mode)
+        })
+        for (mode in listOf("ltr", "rtl", "vertical_paged", "vertical", "webtoon")) assertEquals(mode, record(mode).value.getValue("value").jsonPrimitive.content)
+        try { record("sideways"); fail("Unknown imported reader mode accepted") } catch (_: IllegalArgumentException) { }
+    }
     @Test fun continuousModesKeepIndependentTitleOverridesAndWidthFittedNativeOptions() = runBlocking<Unit> {
         store.set("profile1", "readingMode", JsonPrimitive("vertical"))
         store.set("profile1", "readingMode", JsonPrimitive("webtoon"), ref())
