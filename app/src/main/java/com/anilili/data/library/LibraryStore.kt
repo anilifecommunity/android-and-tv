@@ -141,7 +141,8 @@ object LibraryStore {
     // ---- history ----
 
     /** Insert/replace the anime's record (keeps one per anime, most-recent first). */
-    fun upsertHistory(entry: HistoryEntry) {
+    fun upsertHistory(entry: HistoryEntry, automatic: Boolean = false) {
+        if (automatic && com.anilili.data.privacy.IncognitoMode.on) return
         if (entry.anilistId in dismissedRemoteHistory) {
             dismissedRemoteHistory = dismissedRemoteHistory - entry.anilistId
             persistDismissedRemoteHistory()
@@ -170,6 +171,7 @@ object LibraryStore {
      * is what the old episode check was really guarding against.
      */
     fun updateProgress(anilistId: Int, episodeNumber: Double, positionMs: Long, durationMs: Long) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         val existing = _history.value.firstOrNull { it.anilistId == anilistId } ?: return
         val updated = existing.withEpisodeProgress(episodeNumber, positionMs, durationMs)
         if (updated == existing) return
@@ -193,6 +195,7 @@ object LibraryStore {
         seriesCompleted: Boolean,
         totalEpisodes: Int? = null,
     ) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         val existing = historyFor(anilistId) ?: return
         // Before the row logic, which ignores an episode the row is not on: the series is finished
         // whichever episode the row happened to be showing.
@@ -227,7 +230,8 @@ object LibraryStore {
      * Persist progress delivery across navigation, process death, and lost connectivity — to the
      * signed-in list service, and to Simkl when that is connected beside it (or instead of one).
      */
-    fun enqueueProgressSync(anilistId: Int, progress: Int, totalEpisodes: Int?) {
+    fun enqueueProgressSync(anilistId: Int, progress: Int, totalEpisodes: Int?, automatic: Boolean = false) {
+        if (automatic && com.anilili.data.privacy.IncognitoMode.on) return
         if (AccountService.active != null) {
             ListProgressSyncWorker.enqueue(appContext, anilistId, progress, totalEpisodes)
         }
@@ -709,10 +713,7 @@ object LibraryStore {
                 fromRemote = true,
                 // AniList and MAL only store a count, not which episodes were played, so the
                 // count is the best statement available: everything up to it counts as watched.
-                watchedEpisodes = generateSequence(1.0) { it + 1.0 }
-                    .takeWhile { it <= entry.progress }
-                    .toSet(),
-            )
+            ).withWatchedThrough(entry.progress)
         }
         val updated = mergedHistory(local, seeded, MAX_HISTORY)
         if (updated == _history.value) return

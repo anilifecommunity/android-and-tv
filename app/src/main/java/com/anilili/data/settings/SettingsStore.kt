@@ -1,11 +1,19 @@
 package com.anilili.data.settings
 
 import com.anilili.data.remote.AppDns
+import com.anilili.data.auth.SecureTokenStore
+import com.anilili.data.extensions.EXTENSION_HASH
+import com.anilili.data.extensions.EXTENSION_ID
+import com.anilili.data.extensions.extensionCanonical
+import com.anilili.data.extensions.extensionJson
+import com.anilili.data.extensions.extensionSha256
+import com.anilili.data.extensions.normalizeExtensionRepositoryUrl
 import com.anilili.data.remote.DohProvider
 import com.anilili.data.remote.normalizeSubtitleLanguages
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -16,25 +24,34 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.anilili.data.AppGraph
 import com.anilili.data.device.isTelevision
+import com.anilili.data.device.hasConservativeMemoryBudget
+import com.anilili.data.device.effectiveBackdropBlur
 import com.anilili.diagnostics.CrashReporter
 import java.io.IOException
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 import com.anilili.data.model.WatchedFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.anilili.diagnostics.DiagnosticsLog
 import okio.buffer
 import okio.source
+import okio.sink
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -207,7 +224,7 @@ enum class AppLayoutMode(val storedValue: String, val label: String) {
 
     companion object {
         fun fromStored(value: String?): AppLayoutMode =
-            entries.firstOrNull { it.storedValue == value } ?: CINEMA
+            entries.firstOrNull { it.storedValue == value } ?: LEGACY
     }
 }
 
@@ -471,6 +488,8 @@ enum class DefaultQuality(
     P480("480", "480p", 480),
     P360("360", "360p · Data Saver", 360);
 
+    val selectsFixedRendition: Boolean get() = this == P1080 || this == P720 || this == P480
+
     /** Best matching height from [heights], or null to leave adaptive selection alone. */
     fun pickHeight(heights: List<Int>): Int? = when (this) {
         AUTO -> null
@@ -479,7 +498,7 @@ enum class DefaultQuality(
         // use the lowest one so playback still starts instead of rejecting the source.
         else -> {
             val target = requireNotNull(maxHeight)
-            heights.filter { it <= target }.maxOrNull() ?: heights.minOrNull()
+            bestVideoHeightAtMost(heights, target)
         }
     }
 
@@ -488,6 +507,9 @@ enum class DefaultQuality(
             entries.firstOrNull { it.storedValue == value } ?: HIGHEST
     }
 }
+
+internal fun bestVideoHeightAtMost(heights: List<Int>, target: Int): Int? =
+    heights.filter { it <= target }.maxOrNull() ?: heights.minOrNull()
 
 /** How native video is sized inside the player window. */
 enum class PlayerContentScale(
@@ -715,6 +737,7 @@ object SettingsStore {
 
     /** Held only to re-ask the television question once the persisted half of it has been read. */
     @Volatile private var appContext: Context? = null
+    private var conservativeMemory = true
 
     private val _autoplay = MutableStateFlow(true)
     val autoplay = _autoplay.asStateFlow()
@@ -783,6 +806,9 @@ object SettingsStore {
 
     private val _releaseNotifications = MutableStateFlow(true)
     val releaseNotifications = _releaseNotifications.asStateFlow()
+
+    private val _extensionAutoUpdates = MutableStateFlow(true)
+    val extensionAutoUpdates = _extensionAutoUpdates.asStateFlow()
 
     /**
      * Signed broadcasts from the project (see [com.anilili.data.announce.AnnouncementSource]).
@@ -1168,7 +1194,7 @@ object SettingsStore {
     private val _formFactorPreference = MutableStateFlow(FormFactorPreference.AUTOMATIC)
     val formFactorPreference = _formFactorPreference.asStateFlow()
 
-    private val _appLayoutMode = MutableStateFlow(AppLayoutMode.CINEMA)
+    private val _appLayoutMode = MutableStateFlow(AppLayoutMode.LEGACY)
     val appLayoutMode = _appLayoutMode.asStateFlow()
 
     /**
@@ -1262,6 +1288,11 @@ object SettingsStore {
     private val _disabledProviders = MutableStateFlow<Set<String>>(emptySet())
     val disabledProviders = _disabledProviders.asStateFlow()
 
+    private val _extensionSourceChoices = MutableStateFlow<ExtensionSourceChoices?>(null)
+    internal val extensionSourceChoices = _extensionSourceChoices.asStateFlow()
+    private val _extensionConfigurationRevision = MutableStateFlow(0L)
+    internal val extensionConfigurationRevision = _extensionConfigurationRevision.asStateFlow()
+
     /**
      * MyAnimeList tags the viewer does not want shown as custom lists.
      *
@@ -1296,6 +1327,11 @@ object SettingsStore {
     private val _homeLayout = MutableStateFlow<String?>(null)
     val homeLayout = _homeLayout.asStateFlow()
 
+    private val _libraryViewNames = MutableStateFlow<String?>(null)
+    val libraryViewNames = _libraryViewNames.asStateFlow()
+    private val _hiddenLibraryCustomListKeys = MutableStateFlow("")
+    val hiddenLibraryCustomListKeys = _hiddenLibraryCustomListKeys.asStateFlow()
+
     /** Who resolves hostnames, for a network whose own resolver refuses to. See [AppDns]. */
     private val _dohProvider = MutableStateFlow(DohProvider.NONE)
     val dohProvider = _dohProvider.asStateFlow()
@@ -1311,6 +1347,7 @@ object SettingsStore {
     fun init(context: Context) {
         val app = context.applicationContext
         appContext = app
+        conservativeMemory = hasConservativeMemoryBudget(app)
         store = PreferenceDataStoreFactory.create(
             scope = scope,
             produceFile = { app.preferencesDataStoreFile("anilili_settings") },
@@ -1324,6 +1361,8 @@ object SettingsStore {
             }
             runCatching { migrateLegacyPreferences(app) }
                 .onFailure { CrashReporter.logNonFatal("Settings migration failed", it) }
+            runCatching { store.edit(::migrateLayoutPreferences) }
+                .onFailure { CrashReporter.logNonFatal("Layout migration failed", it) }
             runCatching { seedHoldToSpeedFromLegacyGestures() }
                 .onFailure { CrashReporter.logNonFatal("Hold-to-speed seed failed", it) }
             store.data
@@ -1351,6 +1390,7 @@ object SettingsStore {
     fun setAutoSyncAniList(value: Boolean) = save(AUTO_SYNC, value, _autoSyncAniList)
     fun setPreferDub(value: Boolean) = save(PREFER_DUB, value, _preferDub)
     fun setReleaseNotifications(value: Boolean) = save(RELEASE_NOTIFICATIONS, value, _releaseNotifications)
+    fun setExtensionAutoUpdates(value: Boolean) = save(EXTENSION_AUTO_UPDATES, value, _extensionAutoUpdates)
     fun setAnnouncements(value: Boolean) = save(ANNOUNCEMENTS, value, _announcements)
     fun setSyncSavedToAniList(value: Boolean) = save(SYNC_SAVED_TO_ANILIST, value, _syncSavedToAniList)
     fun setAutoSkipIntroOutro(value: Boolean) = save(AUTO_SKIP_INTRO_OUTRO, value, _autoSkipIntroOutro)
@@ -1666,7 +1706,7 @@ object SettingsStore {
                         prefs[APP_BACKDROP_IMAGE],
                     ),
                     dim = AppBackdropDim.fromStored(prefs[APP_BACKDROP_DIM]).alpha,
-                    blur = prefs[APP_BACKDROP_BLUR] ?: true,
+                    blur = effectiveBackdropBlur(prefs[APP_BACKDROP_BLUR], AppGraph.isTv, conservativeMemory),
                 )
             }
     }
@@ -1728,7 +1768,67 @@ object SettingsStore {
 
     fun setAppLayoutMode(value: AppLayoutMode) {
         _appLayoutMode.value = value
-        scope.launch { store.edit { it[APP_LAYOUT_MODE] = value.storedValue } }
+        scope.launch {
+            store.edit {
+                it[APP_LAYOUT_MODE] = value.storedValue
+                it[APP_LAYOUT_MIGRATION_VERSION] = 1
+            }
+        }
+    }
+
+    internal suspend fun copySettingsForNewProfile(from: File, to: File) = withContext(Dispatchers.IO) {
+        require(from.canonicalFile != to.canonicalFile && !to.exists()) { "New profile settings must have a new destination" }
+        val inherited = from.source().buffer().use {
+            androidx.datastore.preferences.core.PreferencesSerializer.readFrom(it)
+        }.toMutablePreferences()
+        inherited -= APP_LAYOUT_MODE
+        inherited -= APP_LAYOUT_MIGRATION_VERSION
+        inherited -= LIBRARY_VIEW_NAMES
+        inherited -= HIDDEN_LIBRARY_CUSTOM_LIST_KEYS
+        migrateLayoutPreferences(inherited)
+        to.parentFile?.mkdirs()
+        val staged = File(to.parentFile, "${to.name}.new-profile")
+        try {
+            FileOutputStream(staged).use { stream ->
+                stream.sink().buffer().use { sink ->
+                    androidx.datastore.preferences.core.PreferencesSerializer.writeTo(inherited, sink)
+                    sink.flush()
+                    stream.fd.sync()
+                }
+            }
+            if (!staged.renameTo(to)) throw IOException("New profile settings could not be committed")
+        } finally {
+            staged.delete()
+        }
+    }
+
+    internal fun migrateLayoutPreferences(prefs: MutablePreferences) {
+        if ((prefs[APP_LAYOUT_MIGRATION_VERSION] ?: 0) >= 1) return
+        prefs[APP_LAYOUT_MODE] = AppLayoutMode.LEGACY.storedValue
+        prefs[APP_LAYOUT_MIGRATION_VERSION] = 1
+    }
+
+    fun setLibraryViewNames(value: String) {
+        _libraryViewNames.value = value
+        scope.launch { store.edit { it[LIBRARY_VIEW_NAMES] = value } }
+    }
+
+    fun setHiddenLibraryCustomListKeys(value: String) {
+        _hiddenLibraryCustomListKeys.value = value
+        scope.launch { store.edit { it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS] = value } }
+    }
+
+    fun renameHiddenLibraryList(fromKey: String, toKey: String? = null) {
+        _hiddenLibraryCustomListKeys.value = updatedHiddenLibraryListKeys(
+            _hiddenLibraryCustomListKeys.value, fromKey, toKey,
+        )
+        scope.launch {
+            store.edit {
+                it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS] = updatedHiddenLibraryListKeys(
+                    it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS].orEmpty(), fromKey, toKey,
+                )
+            }
+        }
     }
 
     /**
@@ -1931,6 +2031,73 @@ object SettingsStore {
         loaded.first { it }
     }
 
+    internal suspend fun isExtensionSourceEnabled(ownerKey: String): Boolean {
+        require(EXTENSION_HASH.matches(ownerKey))
+        awaitLoaded()
+        val prefs = store.data.first()
+        val choices = decodeExtensionSourceChoices(prefs[EXTENSION_DISABLED_SOURCES], prefs[EXTENSION_SOURCE_PRIORITY])
+        return choices != null && ownerKey !in choices.disabled
+    }
+
+    internal suspend fun setExtensionSourceEnabled(ownerKey: String, enabled: Boolean) {
+        require(EXTENSION_HASH.matches(ownerKey))
+        awaitLoaded()
+        store.edit {
+            val before = requireNotNull(decodeExtensionSourceChoices(it[EXTENSION_DISABLED_SOURCES], it[EXTENSION_SOURCE_PRIORITY])) {
+                "Source choices require recovery before editing"
+            }
+            val next = if (enabled) before.disabled - ownerKey else before.disabled + ownerKey
+            require(next.size <= 4096)
+            it[EXTENSION_DISABLED_SOURCES] = next.sorted().joinToString(",")
+        }
+    }
+
+    internal suspend fun setExtensionSourcePriority(ownerKeys: List<String>) {
+        require(ownerKeys.size <= 128 && ownerKeys.all(EXTENSION_HASH::matches) && ownerKeys.distinct().size == ownerKeys.size)
+        awaitLoaded()
+        store.edit { it[EXTENSION_SOURCE_PRIORITY] = ownerKeys.joinToString(",") }
+    }
+
+    private fun applyExtensionSourceChoices(prefs: Preferences) {
+        _extensionSourceChoices.value = decodeExtensionSourceChoices(prefs[EXTENSION_DISABLED_SOURCES], prefs[EXTENSION_SOURCE_PRIORITY])
+    }
+
+    /** The encrypted profile auth file follows Profiles' existing swap/restart boundary. */
+    private val extensionConfigurationMutex = Mutex()
+
+    internal suspend fun extensionSourceConfiguration(baseUrl: String, identity: String): JsonObject = withContext(Dispatchers.IO) {
+        extensionConfigurationMutex.withLock { readExtensionSourceConfiguration(baseUrl, identity) }
+    }
+
+    private fun readExtensionSourceConfiguration(baseUrl: String, identity: String): JsonObject {
+        val slot = extensionConfigurationSlot(baseUrl, identity)
+        val text = SecureTokenStore(requireNotNull(appContext), slot).load() ?: return JsonObject(emptyMap())
+        return extensionJson(text.toByteArray(Charsets.UTF_8), 32768)
+    }
+
+    internal suspend fun setExtensionSourceConfiguration(baseUrl: String, identity: String, settings: JsonObject,
+        expected: JsonObject? = null, expectedProfileId: String? = null) = withContext(Dispatchers.IO) {
+        extensionConfigurationMutex.withLock {
+            check(expectedProfileId == null || expectedProfileId == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) {
+                "Source settings profile changed"
+            }
+            check(expected == null || readExtensionSourceConfiguration(baseUrl, identity) == expected) { "Source settings changed" }
+            val slot = extensionConfigurationSlot(baseUrl, identity)
+            val bytes = extensionCanonical(settings)
+            extensionJson(bytes, 32768)
+            SecureTokenStore(requireNotNull(appContext), slot).save(bytes.toString(Charsets.UTF_8))
+            _extensionConfigurationRevision.update { it + 1 }
+        }
+    }
+
+    internal fun extensionConfigurationSlot(baseUrl: String, identity: String): String {
+        require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl
+            && identity.startsWith("quickjs:") && EXTENSION_ID.matches(identity.removePrefix("quickjs:")))
+        // A reviewed logical alias never transfers credentials to another repository/source identity.
+        val binding = extensionCanonical(JsonArray(listOf(baseUrl, identity).map(::JsonPrimitive)))
+        return "extension_source_config_v1_${extensionSha256(binding)}"
+    }
+
     /**
      * Every backed-up preference this device has actually set, as plain JSON.
      *
@@ -1963,30 +2130,35 @@ object SettingsStore {
      */
     suspend fun restoreSettings(values: JsonObject): Int {
         var applied = 0
-        store.edit { prefs ->
-            backupKeys.forEach { prefs -= it }
-            BACKUP_BOOLEAN_KEYS.forEach { key ->
-                val value = values.primitive(key.name)?.booleanOrNull ?: return@forEach
-                prefs[key] = value
-                applied++
-            }
-            BACKUP_INT_KEYS.forEach { key ->
-                val value = values.primitive(key.name)?.intOrNull ?: return@forEach
-                prefs[key] = value
-                applied++
-            }
-            BACKUP_FLOAT_KEYS.forEach { key ->
-                val value = values.primitive(key.name)?.floatOrNull ?: return@forEach
-                prefs[key] = value
-                applied++
-            }
-            BACKUP_STRING_KEYS.forEach { key ->
-                val value = values.primitive(key.name)?.takeIf { it.isString }?.content
-                    ?: return@forEach
-                prefs[key] = value
-                applied++
-            }
+        store.edit { prefs -> applied = applyRestoredSettings(prefs, values) }
+        return applied
+    }
+
+    internal fun applyRestoredSettings(prefs: MutablePreferences, values: JsonObject): Int {
+        var applied = 0
+        backupKeys.forEach { prefs -= it }
+        BACKUP_BOOLEAN_KEYS.forEach { key ->
+            val value = values.primitive(key.name)?.booleanOrNull ?: return@forEach
+            prefs[key] = value
+            applied++
         }
+        BACKUP_INT_KEYS.forEach { key ->
+            val value = values.primitive(key.name)?.intOrNull ?: return@forEach
+            prefs[key] = value
+            applied++
+        }
+        BACKUP_FLOAT_KEYS.forEach { key ->
+            val value = values.primitive(key.name)?.floatOrNull ?: return@forEach
+            prefs[key] = value
+            applied++
+        }
+        BACKUP_STRING_KEYS.forEach { key ->
+            val value = values.primitive(key.name)?.takeIf { it.isString }?.content
+                ?: return@forEach
+            prefs[key] = value
+            applied++
+        }
+        migrateLayoutPreferences(prefs)
         return applied
     }
 
@@ -2047,6 +2219,7 @@ object SettingsStore {
         _autoSyncAniList.value = prefs[AUTO_SYNC] ?: true
         _preferDub.value = prefs[PREFER_DUB] ?: false
         _releaseNotifications.value = prefs[RELEASE_NOTIFICATIONS] ?: true
+        _extensionAutoUpdates.value = prefs[EXTENSION_AUTO_UPDATES] ?: true
         _announcements.value = prefs[ANNOUNCEMENTS] ?: true
         _syncSavedToAniList.value = prefs[SYNC_SAVED_TO_ANILIST] ?: true
         _autoSkipIntroOutro.value = prefs[AUTO_SKIP_INTRO_OUTRO] ?: false
@@ -2113,13 +2286,17 @@ object SettingsStore {
         _appBackdropAnimeTitle.value = prefs[APP_BACKDROP_ANIME_TITLE]
         _appBackdropImage.value = prefs[APP_BACKDROP_IMAGE]
         _appBackdropDim.value = AppBackdropDim.fromStored(prefs[APP_BACKDROP_DIM])
-        _appBackdropBlur.value = prefs[APP_BACKDROP_BLUR] ?: true
         _formFactorPreference.value = FormFactorPreference.fromStored(prefs[FORM_FACTOR_PREFERENCE])
-        _appLayoutMode.value = AppLayoutMode.fromStored(prefs[APP_LAYOUT_MODE])
+        _appLayoutMode.value = if ((prefs[APP_LAYOUT_MIGRATION_VERSION] ?: 0) >= 1) {
+            AppLayoutMode.fromStored(prefs[APP_LAYOUT_MODE])
+        } else AppLayoutMode.LEGACY
+        _libraryViewNames.value = prefs[LIBRARY_VIEW_NAMES]
+        _hiddenLibraryCustomListKeys.value = prefs[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS].orEmpty()
         _leanbackLauncherSeen.value = prefs[LEANBACK_LAUNCHER_SEEN] ?: false
         // Both of the above feed AppGraph.isTv, which was seeded from the device's signals alone on
         // the startup path — this file had not been read yet. Now it has.
         appContext?.let { AppGraph.refreshIsTv(isTelevision(it)) }
+        _appBackdropBlur.value = effectiveBackdropBlur(prefs[APP_BACKDROP_BLUR], AppGraph.isTv, conservativeMemory)
         _downloadQuality.value = DownloadQuality.fromStored(prefs[DOWNLOAD_QUALITY])
         _downloadDestination.value = DownloadDestination.fromStored(prefs[DOWNLOAD_DESTINATION])
         _downloadHardSubsOnly.value = prefs[DOWNLOAD_HARD_SUBS_ONLY] ?: false
@@ -2137,6 +2314,7 @@ object SettingsStore {
                 ?: listOfNotNull(prefs[PREFERRED_PROVIDER]?.takeIf(String::isNotBlank)),
         )
         applyDisabledProviders(prefs[DISABLED_PROVIDERS]?.split(",").orEmpty())
+        applyExtensionSourceChoices(prefs)
         // Commas cannot occur inside a MAL tag — MAL itself stores them comma-separated.
         _hiddenMalTags.value = prefs[HIDDEN_MAL_TAGS]?.split(",")
             ?.map(String::trim)?.filterTo(sortedSetOf()) { it.isNotEmpty() }
@@ -2219,6 +2397,7 @@ object SettingsStore {
     private val AUTO_SYNC = booleanPreferencesKey("auto_sync_anilist")
     private val PREFER_DUB = booleanPreferencesKey("prefer_dub")
     private val RELEASE_NOTIFICATIONS = booleanPreferencesKey("release_notifications")
+    private val EXTENSION_AUTO_UPDATES = booleanPreferencesKey("extension_auto_updates_v1")
     private val ANNOUNCEMENTS = booleanPreferencesKey("announcements")
     private val SYNC_SAVED_TO_ANILIST = booleanPreferencesKey("sync_saved_to_anilist")
     private val AUTO_SKIP_INTRO_OUTRO = booleanPreferencesKey("auto_skip_intro_outro")
@@ -2292,6 +2471,9 @@ object SettingsStore {
     private val APP_BACKDROP_BLUR = booleanPreferencesKey("app_backdrop_blur")
     private val FORM_FACTOR_PREFERENCE = stringPreferencesKey("form_factor_preference")
     private val APP_LAYOUT_MODE = stringPreferencesKey("app_layout_mode")
+    private val APP_LAYOUT_MIGRATION_VERSION = intPreferencesKey("app_layout_migration_version")
+    private val LIBRARY_VIEW_NAMES = stringPreferencesKey("library_view_names")
+    private val HIDDEN_LIBRARY_CUSTOM_LIST_KEYS = stringPreferencesKey("hidden_library_custom_list_keys")
     private val LEANBACK_LAUNCHER_SEEN = booleanPreferencesKey("leanback_launcher_seen")
     private val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
     private val DOWNLOAD_DESTINATION = stringPreferencesKey("download_destination")
@@ -2305,6 +2487,8 @@ object SettingsStore {
     private val PREFERRED_PROVIDER = stringPreferencesKey("preferred_provider")
     private val SERVER_PRIORITY = stringPreferencesKey("server_priority")
     private val DISABLED_PROVIDERS = stringPreferencesKey("disabled_providers")
+    private val EXTENSION_DISABLED_SOURCES = stringPreferencesKey("extension_disabled_sources_v1")
+    private val EXTENSION_SOURCE_PRIORITY = stringPreferencesKey("extension_source_priority_v1")
     private val HIDDEN_MAL_TAGS = stringPreferencesKey("hidden_mal_tags")
     private val PREFERRED_SOURCE_LANGUAGES = stringPreferencesKey("preferred_source_languages")
     private val HIDDEN_POSTER_ELEMENTS = stringPreferencesKey("hidden_poster_elements")
@@ -2358,6 +2542,7 @@ object SettingsStore {
         AUTO_SYNC,
         PREFER_DUB,
         RELEASE_NOTIFICATIONS,
+        EXTENSION_AUTO_UPDATES,
         ANNOUNCEMENTS,
         SYNC_SAVED_TO_ANILIST,
         AUTO_SKIP_INTRO_OUTRO,
@@ -2395,6 +2580,7 @@ object SettingsStore {
     ) + GLASS_KEYS.values
 
     private val BACKUP_INT_KEYS = listOf(
+        APP_LAYOUT_MIGRATION_VERSION,
         THEME_CUSTOM_SEED,
         SKIP_BUTTON_SECONDS,
         WATCHED_THRESHOLD_PERCENT,
@@ -2412,6 +2598,8 @@ object SettingsStore {
 
     private val BACKUP_STRING_KEYS = listOf(
         APP_LAYOUT_MODE,
+        LIBRARY_VIEW_NAMES,
+        HIDDEN_LIBRARY_CUSTOM_LIST_KEYS,
         DIAGNOSTIC_DETAIL,
         EPISODE_DRAWER_LAYOUT,
         CAPTION_BACKGROUND_COLOR,
@@ -2462,6 +2650,8 @@ object SettingsStore {
         RELATED_LAYOUT,
         SERVER_PRIORITY,
         DISABLED_PROVIDERS,
+        EXTENSION_DISABLED_SOURCES,
+        EXTENSION_SOURCE_PRIORITY,
         PREFERRED_SOURCE_LANGUAGES,
         // A decision about how the viewer wants a card to read, not an observation about this
         // device, so it travels with the rest of them.
@@ -2537,6 +2727,17 @@ internal fun encodePersistentCaptionDelays(delays: Map<Int, Long>): String = del
     .joinToString(",") { (animeId, delayMs) ->
         "$animeId:${delayMs.coerceIn(-MAX_CAPTION_DELAY_MS, MAX_CAPTION_DELAY_MS)}"
     }
+
+internal fun updatedHiddenLibraryListKeys(stored: String, from: String, to: String?): String {
+    if (from == to) return stored
+    val keys = stored.split(',').filterTo(linkedSetOf()) { it.isNotBlank() }
+    val wasHidden = keys.remove(from)
+    if (to != null) {
+        keys.remove(to)
+        if (wasHidden) keys.add(to)
+    }
+    return keys.joinToString(",")
+}
 
 internal fun decodePersistentCaptionDelays(stored: String?): Map<Int, Long> = stored
     .orEmpty()

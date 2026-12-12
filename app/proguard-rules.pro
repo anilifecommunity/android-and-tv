@@ -32,3 +32,5 @@
     native <methods>;
 }
 -dontwarn fr.acinq.secp256k1.**
+# JNI resolves these exact class and method names; loading remains source-worker driven.
+-keep class com.anilili.data.extensions.QuickJsNative { *; }

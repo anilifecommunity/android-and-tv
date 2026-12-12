@@ -1,0 +1,156 @@
+package com.anilili.ui.sources
+
+import androidx.compose.foundation.layout.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.*
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.anilili.data.extensions.InstalledExtensionSource
+import com.anilili.data.extensions.SourceMediaItem
+import com.anilili.data.extensions.SourceForegroundStatus
+import com.anilili.data.model.MediaKind
+import com.anilili.ui.adaptive.focusHighlight
+import com.anilili.ui.components.PageSearch
+import com.anilili.ui.dialogs.*
+
+@Composable
+internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit,
+    onVideoReady: (() -> Unit)? = null, playbackOnly: Boolean = false, inPictureInPicture: Boolean = false,
+    onPictureInPictureReadyChanged: (Boolean) -> Unit = {}, initialItem: SourceMediaItem? = null,
+    initialAccount: com.anilili.data.storage.AccountScope? = null) {
+    val factory = remember(source.ownerKey, initialItem, initialAccount) { object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey, initialItem = initialItem, initialAccount = initialAccount) as T
+    } }
+    val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}:${initialItem?.ref?.mediaKey.orEmpty()}", factory = factory)
+    val state by vm.state.collectAsState()
+    val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
+    var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
+    val resultsScroll = rememberLazyListState()
+    val detailsScroll = key(state.detail?.item?.ref?.target) { rememberLazyListState() }
+    val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
+    DisposableEffect(vm, lifecycle) {
+        var window: AutoCloseable? = null
+        fun start() { if (window == null) { window = SourceForegroundStatus.enter(); vm.show() } }
+        fun stop() { vm.stop(keepVideo = true); window?.close(); window = null }
+        val observer = LifecycleEventObserver { _, event -> when (event) {
+            Lifecycle.Event.ON_START -> start()
+            Lifecycle.Event.ON_STOP -> stop()
+            else -> Unit
+        } }
+        lifecycle?.addObserver(observer)
+        if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) start()
+        onDispose { lifecycle?.removeObserver(observer); stop() }
+    }
+    state.video?.let { video ->
+        if (onVideoReady != null) { LaunchedEffect(video) { onVideoReady() }; return }
+        SourceVideoScreen(video, state.busy, state.message, state.saveFailed,
+            { url, position, duration, final -> vm.videoPosition(video, url, position, duration, final) },
+            { vm.playVideo(video.unit, it) }, vm::back, { vm.leaveUnsavedVideo(video) },
+            { unit, auto -> vm.playVideo(unit, autoAdvanced = auto) }, state.units.orEmpty(),
+            inPictureInPicture, onPictureInPictureReadyChanged)
+        return
+    }
+    if (playbackOnly) {
+        BackHandler { if (!state.busy) vm.back() }
+        Box(Modifier.fillMaxSize()) {
+            if (!inPictureInPicture) Column(Modifier.align(androidx.compose.ui.Alignment.Center).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.busy || state.message == null) CircularProgressIndicator()
+                state.message?.let { Text(it) }
+                if (!state.busy && state.message != null) {
+                    MidnightQuietAction("Retry", vm::retryVideo)
+                    MidnightQuietAction("Back to Sources", vm::back)
+                    val pending = retained?.video
+                    if (state.saveFailed && pending != null) MidnightQuietAction("Leave without saving this position", { vm.leaveUnsavedVideo(pending) })
+                }
+            }
+        }
+        return
+    }
+    state.reader?.let { reader ->
+        SourceNovelReader(reader, reader.chapters, state.busy, state.message, vm::readerPosition, vm::readNovel, vm::back, { vm.retryReadingSave(reader.unit) },
+            if (state.saveFailed) ({ vm.leaveUnsavedReader(reader.unit) }) else null)
+        return
+    }
+    state.imageReader?.let { reader ->
+        SourceImageReader(reader, reader.chapters, state.busy, state.message, vm::imagePosition, vm::flushImagePosition, vm::readImages, vm::back, { vm.retryReadingSave(reader.unit) },
+            if (state.saveFailed) ({ vm.leaveUnsavedReader(reader.unit) }) else null)
+        return
+    }
+    if (downloadPicker) ReadingDownloadDialog(source.ownerKey, state.units.orEmpty(), vm::downloadChapters, { downloadPicker = false })
+    val back = { if (state.detailsOpen) vm.back() else onDismiss() }
+    MidnightPage(onDismiss = back) {
+        Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
+            style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
+            state = if (state.detailsOpen) detailsScroll else resultsScroll,
+            contentPadding = PaddingValues(vertical = 16.dp)) {
+            if (!state.detailsOpen) {
+                item {
+                    PageSearch(state.query, vm::query, "Search this source", "Clear catalogue search", resultSummary = "${state.items.size} results")
+                    MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
+                }
+                items(state.items, key = { "${it.ref.kind.name}:${it.ref.mediaKey}" }) { item ->
+                    val cover = item.cover
+                    MidnightSettingRow(item.title, description = listOfNotNull(item.ref.format, item.status).joinToString(" · ").ifEmpty { null },
+                        onClick = { vm.select(item) }, enabled = !state.busy,
+                        leading = if (cover == null) null else { { SourceArtwork(cover, Modifier.size(54.dp, 81.dp).clip(MaterialTheme.shapes.small)) } })
+                }
+                if (!state.busy && state.page > 0 && state.items.isEmpty()) item { Text("No visible results on these pages.") }
+                if (state.more) item { MidnightQuietAction("Load more", vm::more, enabled = !state.busy) }
+            } else {
+                state.detail?.let { detail ->
+                    item { SourceLibraryControl(source, detail.item, enabled = !state.busy, expectedAccount = initialAccount) }
+                    detail.item.cover?.let { cover -> item { SourceArtwork(cover, Modifier.size(128.dp, 192.dp).clip(MaterialTheme.shapes.small)) } }
+                    detail.description?.let { item { Text(it, Modifier.focusHighlight().focusable()) } }
+                    val credits = listOfNotNull(detail.author, detail.artist).distinct().joinToString(" · ")
+                    if (credits.isNotEmpty()) item { Text(credits, style = MaterialTheme.typography.bodyMedium) }
+                    if (state.units == null) item { MidnightQuietAction("Load chapters or episodes", vm::chapters, enabled = !state.busy) }
+                }
+                state.units?.let { units ->
+                    if (units.any { it.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL) && it.unavailable == null }) item {
+                        MidnightQuietAction("Download chapters", { downloadPicker = true }, enabled = !state.busy)
+                    }
+                    if (units.isEmpty()) item { Text("This source returned no chapters or episodes.") }
+                    items(units, key = { it.unitId }) { unit ->
+                        Column(Modifier.fillMaxWidth().focusHighlight().focusable().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(unit.title, style = MaterialTheme.typography.titleMedium)
+                            val subtitle = listOfNotNull(unit.season?.let { "Season $it" }, unit.ordinal, unit.scanlatorLabel, unit.unavailable).joinToString(" · ")
+                            if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+                            if (unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL)) {
+                                SourceReadingMark(unit, enabled = !state.busy, expectedAccount = initialAccount)
+                            }
+                            if (unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null) {
+                                MidnightQuietAction("Play / resume", { vm.playVideo(unit) }, enabled = !state.busy)
+                            }
+                            if (unit.media.kind == MediaKind.NOVEL && unit.unavailable == null) {
+                                MidnightQuietAction("Read", { vm.readNovel(unit) }, enabled = !state.busy)
+                                MidnightQuietAction("Preview", { vm.readNovel(unit, preview = true) }, enabled = !state.busy)
+                                MidnightQuietAction("Download", { vm.downloadChapters(listOf(unit)) }, enabled = !state.busy)
+                            }
+                            if (unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC) && unit.unavailable == null) {
+                                MidnightQuietAction("Read", { vm.readImages(unit) }, enabled = !state.busy)
+                                MidnightQuietAction("Preview", { vm.readImages(unit, preview = true) }, enabled = !state.busy)
+                                MidnightQuietAction("Download", { vm.downloadChapters(listOf(unit)) }, enabled = !state.busy)
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            state.message?.let { message -> item { MidnightInlineNotice(message) } }
+        }
+        MidnightFilledAction(if (state.detailsOpen) "Back to results" else "Close", back)
+    }
+}

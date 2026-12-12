@@ -1,0 +1,450 @@
+package com.anilili.ui.sources
+
+import androidx.lifecycle.ViewModel
+import com.anilili.data.AppGraph
+import com.anilili.data.extensions.*
+import com.anilili.data.profiles.Profiles
+import com.anilili.data.model.MediaKind
+import com.anilili.playback.PlaybackService
+import com.anilili.playback.SourceVideoState
+import com.anilili.playback.SourceVideoMedia
+import com.anilili.data.reading.*
+import com.anilili.data.settings.SettingsStore
+import com.anilili.data.storage.AccountScope
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+
+internal class SourceNovelReaderState(val unit: SourceMediaUnit, val preview: Boolean,
+    val document: NovelDocument? = null, val offset: Int = 0, val previous: SourceMediaUnit? = null, val next: SourceMediaUnit? = null,
+    val chapterLabel: String = "", val account: AccountScope? = null, val chapters: List<SourceMediaUnit> = emptyList(),
+    val images: SourceImageReaderState? = null, val imageAnchor: String? = null, val hasSavedPosition: Boolean = false)
+
+internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Boolean, val pages: List<SourcePageImage> = emptyList(),
+    val pageIds: List<String> = emptyList(), val page: Int = 0, val fraction: Double = 0.0, val previous: SourceMediaUnit? = null,
+    val next: SourceMediaUnit? = null, val chapterLabel: String = "", val account: AccountScope? = null,
+    val chapters: List<SourceMediaUnit> = emptyList(), val archive: ReadingArchiveSession? = null,
+    val chapterSource: ReadingChapterSource? = null) {
+    var strip: SourceImageStrip? = null
+        internal set
+    val pageCount: Int get() = pageIds.size
+    suspend fun loadPage(index: Int) = chapterSource?.page(index) ?: archive?.page(index) ?: AppGraph.sourceImages.load(pages[index])
+    suspend fun verifyPage(index: Int) {
+        if (chapterSource != null) chapterSource.validate()
+        else if (archive != null) archive.validate()
+        else AppGraph.sourceSessions.requireCurrent(requireNotNull(pages[index].authority))
+    }
+    internal fun closeResources() { chapterSource?.close(); archive?.close() }
+    internal suspend fun closeResourcesAndJoin() { chapterSource?.closeAndJoin(); archive?.closeAndJoin() }
+    fun close() { if (strip != null) strip?.close() else closeResources() }
+    suspend fun closeAndJoin() { if (strip != null) strip?.closeAndJoin() else closeResourcesAndJoin() }
+}
+
+internal data class SourceBrowseState(
+    val query: String = "", val submittedQuery: String = "", val items: List<SourceMediaItem> = emptyList(),
+    val page: Int = 0, val more: Boolean = false, val busy: Boolean = false,
+    val detailsOpen: Boolean = false, val detail: SourceMediaDetail? = null, val units: List<SourceMediaUnit>? = null,
+    val reader: SourceNovelReaderState? = null,
+    val imageReader: SourceImageReaderState? = null,
+    val video: SourceVideoState? = null,
+    val message: String? = null,
+    val saveFailed: Boolean = false,
+)
+
+internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hideAdult: Boolean): SourceBrowseState {
+    val visible = result.items.filter { !hideAdult || it.isAdult == false }
+    val merged = ((if (number == 1) emptyList() else items) + visible).associateBy { it.ref.target }.values.toList()
+    // shortcut: retain 2,000 catalogue rows per window; use search to narrow larger listings.
+    val limited = merged.size >= 2000 || number >= 10_000
+    val sourceHasMore = result.hasMore ?: result.items.isNotEmpty()
+    return copy(items = merged.take(2000), page = number, more = sourceHasMore && !limited && number < 10_000,
+        message = if (limited && sourceHasMore) "Narrow your search to see additional results." else null)
+}
+
+internal class SourceBrowseViewModel(private val owner: String,
+    private val catalogue: SourceCatalogRepository = AppGraph.sourceCatalog,
+    private val initialItem: SourceMediaItem? = null, private val initialAccount: AccountScope? = null) : ViewModel() {
+    init { require(EXTENSION_HASH.matches(owner)) }
+    private val _state = MutableStateFlow(SourceBrowseState())
+    val state = _state.asStateFlow()
+    private val visible = MutableStateFlow(false)
+    private var work: Job? = null
+    private var generation = 0L
+    private var resultStamp: Pair<String?, Long>? = null
+    private val route = "source-browse:$owner"
+    private val progress = ReadingProgressWriter<NovelProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
+        AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000,
+            privateSession = it.privateSession, textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor)
+        clearSaveFailure(it.stamp)
+    }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.", saveFailed = true) } })
+    private val imageProgress = ReadingProgressWriter<ImageProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
+        AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = it.privateSession,
+            pageFraction = it.fraction, pageId = it.pageId, account = it.account)
+        clearSaveFailure(it.stamp)
+    }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.", saveFailed = true) } })
+
+    private val videoProgress = AppGraph.sourceVideoPlayback
+
+    private fun flushProgress() = listOfNotNull(progress.flush(), imageProgress.flush(), videoProgress.flush())
+
+    private fun clearSaveFailure(snapshot: Pair<String?, Long>) {
+        if (snapshot == stamp()) _state.update { if (it.saveFailed) it.copy(saveFailed = false, message = null) else it }
+    }
+
+    private suspend fun saveBeforeNavigation(epoch: Long, snapshot: Pair<String?, Long>): Boolean {
+        try { flushProgress().awaitAll() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (current(epoch, snapshot)) _state.update { it.copy(message = "The previous position could not be saved. Check available storage, then try again.", saveFailed = true) }
+            return false
+        }
+        if (current(epoch, snapshot)) _state.update { it.copy(saveFailed = false) }
+        return current(epoch, snapshot)
+    }
+
+    init {
+        viewModelScope.launch {
+            SettingsStore.awaitLoaded()
+            val categoryAndVisibility = combine(SettingsStore.preferDub, SettingsStore.hideAdultContent) { _, _ -> Unit }
+            val invalidations = combine(AppGraph.sourceRegistry.changes, SettingsStore.extensionConfigurationRevision,
+                SettingsStore.extensionSourceChoices, categoryAndVisibility, Profiles.activeId) { _, _, _, _, _ -> Unit }
+            val accounts = combine(AppGraph.mediaDatabase.changes, Profiles.activeId) { _, profile ->
+                AppGraph.mediaDatabase.accountScope(profile ?: "default")
+            }.distinctUntilChanged()
+            combine(visible, invalidations, accounts) { active, _, account -> active to account }.collect { (active, account) ->
+                if (active) {
+                    if (initialAccount != null && account != initialAccount) stop()
+                    else restoreOrRefresh()
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(videoProgress.state, videoProgress.saveFailed) { playback, failed -> playback to failed }.collect { (playback, failed) ->
+                _state.update { before ->
+                    val video = before.video
+                    if (video == null) before
+                    else if (playback?.video !== video) before.copy(video = null, busy = false)
+                    else before.copy(saveFailed = failed, message = if (failed)
+                        "Playback position could not be saved. Check available storage and try again." else null)
+                }
+            }
+        }
+    }
+
+    private fun restoreOrRefresh() {
+        val before = _state.value
+        _state.update { it.copy(video = null) }
+        launch("The previous video is no longer available. Return to Sources and try again.") { epoch, snapshot ->
+            val resume = videoProgress.restore(owner)
+            if (!current(epoch, snapshot)) return@launch
+            if (resume == null || initialItem != null && resume.video.unit.media.target != initialItem.ref.target) {
+                if (initialItem == null) refresh()
+                else { resultStamp = snapshot; select(initialItem) }
+                return@launch
+            }
+            resultStamp = snapshot
+            _state.value = before.copy(detailsOpen = true, detail = resume.detail, units = resume.units, video = resume.video,
+                reader = null, imageReader = null, busy = false, saveFailed = videoProgress.saveFailed.value,
+                message = if (videoProgress.saveFailed.value) "Playback position could not be saved. Check available storage and try again." else null)
+        }
+    }
+
+    private fun stamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
+    private suspend fun sourceAccount(profile: String): AccountScope {
+        val account = initialAccount ?: AppGraph.mediaDatabase.accountScope(profile)
+        check(account.profileId == profile)
+        AppGraph.requireReadingAccount(account)
+        return account
+    }
+    fun show() { visible.value = true }
+    fun retryVideo() { if (visible.value && !_state.value.busy) restoreOrRefresh() }
+    fun stop(keepVideo: Boolean = false) {
+        captureVideoPosition()
+        flushProgress()
+        if (!keepVideo) _state.value.video?.let { videoProgress.release(it) }
+        _state.value.imageReader?.close()
+        _state.value.reader?.images?.close()
+        visible.value = false; generation++; work?.cancel(); work = null; resultStamp = null
+        _state.value = SourceBrowseState()
+    }
+    fun query(value: String) { _state.update { it.copy(query = value.take(512)) } }
+
+    private fun launch(failure: String, operation: suspend (Long, Pair<String?, Long>) -> Unit) {
+        if (!visible.value) return
+        val number = ++generation
+        val snapshot = stamp()
+        work?.cancel()
+        _state.update { it.copy(busy = true, message = null) }
+        work = viewModelScope.launch {
+            try { initialAccount?.let { AppGraph.requireReadingAccount(it) }; operation(number, snapshot) }
+            catch (_: TimeoutCancellationException) { if (current(number, snapshot)) _state.update { it.copy(message = failure) } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (current(number, snapshot)) _state.update { it.copy(message = failure) } }
+            finally { if (current(number, snapshot)) _state.update { it.copy(busy = false) } }
+        }
+    }
+    private fun current(number: Long, snapshot: Pair<String?, Long>) = visible.value && generation == number && stamp() == snapshot
+
+    fun refresh() { load(1, _state.value.query.trim()) }
+    fun more() {
+        val before = _state.value
+        if (!before.busy && before.more) load(before.page + 1, before.submittedQuery)
+    }
+    private fun load(page: Int, query: String) {
+        val number = if (page > 1 && resultStamp != stamp()) 1 else page
+        if (number == 1) {
+            captureVideoPosition()
+            flushProgress()
+            _state.value.video?.let { videoProgress.release(it) }
+            _state.value.imageReader?.close()
+            _state.value.reader?.images?.close()
+            _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
+                reader = null, imageReader = null, video = null, submittedQuery = query) }
+        }
+        launch("The catalogue could not be loaded. Refresh or return to Sources to review this package and its settings.") { epoch, snapshot ->
+            val category = if (SettingsStore.preferDub.value) "dub" else "sub"
+            val result = if (query.isNotEmpty()) catalogue.search(owner, route, query, number, category) else {
+                try { catalogue.popular(owner, route, number, category) }
+                catch (_: SourceMethodUnavailable) { catalogue.search(owner, route, "", number, category) }
+            }
+            if (current(epoch, snapshot)) {
+                resultStamp = snapshot
+                _state.update { it.withPage(result, number, SettingsStore.hideAdultContent.value).copy(submittedQuery = query) }
+            }
+        }
+    }
+
+    fun select(item: SourceMediaItem) {
+        if (resultStamp != stamp()) { refresh(); return }
+        _state.update { it.copy(detailsOpen = true, detail = null, units = null) }
+        launch("Details could not be loaded. Return to the results or refresh the source catalogue.") { epoch, snapshot ->
+            val detail = catalogue.detail(owner, route, item, if (SettingsStore.preferDub.value) "dub" else "sub")
+            check(!SettingsStore.hideAdultContent.value || detail.item.isAdult == false)
+            if (current(epoch, snapshot)) _state.update { it.copy(detail = detail, units = detail.units) }
+        }
+    }
+    fun chapters() {
+        val item = _state.value.detail?.item ?: return
+        launch("The source's chapter or episode list could not be loaded.") { epoch, snapshot ->
+            val units = catalogue.units(owner, route, item, if (SettingsStore.preferDub.value) "dub" else "sub")
+            if (current(epoch, snapshot)) _state.update { it.copy(units = units) }
+        }
+    }
+    fun downloadChapters(chapters: List<SourceMediaUnit>) {
+        val before = _state.value
+        val item = before.detail?.item ?: return
+        if (before.busy || chapters.isEmpty() || resultStamp != stamp()) return
+        launch("These chapters could not be queued. Check your profile, source and available storage, then retry.") { number, snapshot ->
+            val valid = withContext(Dispatchers.Default) {
+                val allowed = before.units.orEmpty().toHashSet()
+                chapters.all { it in allowed && it.unavailable == null }
+            }
+            if (!valid || !current(number, snapshot)) return@launch
+            val account = sourceAccount(item.profileId)
+            val count = AppGraph.readingDownloadQueue.enqueue(account, owner, "reading-download:$owner", item.title, chapters, item.isAdult)
+            if (current(number, snapshot)) _state.update { it.copy(message = if (count == 0) "These chapters are already saved or queued." else "$count chapters queued. Open Downloads → Reading downloads to follow progress or read offline.") }
+        }
+    }
+    fun back() {
+        val video = _state.value.video ?: videoProgress.state.value?.video?.takeIf { it.result.authority.installation.ownerKey == owner }
+        if (video != null) {
+            videoProgress.capture()
+            PlaybackService.pauseActivePlayback()
+            launch("The playback position could not be saved. Check available storage and try again.") { epoch, snapshot ->
+                if (saveBeforeNavigation(epoch, snapshot)) {
+                    videoProgress.release(video, savePosition = false)
+                    _state.update { it.copy(video = null, message = null) }
+                }
+            }
+            return
+        }
+        if (_state.value.reader != null || _state.value.imageReader != null) {
+            launch("The current position could not be saved. Check available storage and try again.") { epoch, snapshot ->
+                if (saveBeforeNavigation(epoch, snapshot)) {
+                    _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
+                    _state.update { it.copy(reader = null, imageReader = null, message = null) }
+                }
+            }
+            return
+        }
+        generation++; work?.cancel(); work = null
+        _state.update { it.copy(detailsOpen = false, detail = null, units = null, busy = false, message = null) }
+    }
+
+    fun leaveUnsavedReader(unit: SourceMediaUnit) {
+        val before = _state.value
+        if (before.busy || !before.saveFailed || (before.reader?.unit !== unit && before.imageReader?.unit !== unit) || resultStamp != stamp()) return
+        generation++; work?.cancel(); work = null
+        before.imageReader?.close(); before.reader?.images?.close()
+        _state.update { it.copy(reader = null, imageReader = null, busy = false, message = null, saveFailed = false) }
+    }
+
+    fun retryReadingSave(unit: SourceMediaUnit) {
+        val before = _state.value
+        if (before.busy || !before.saveFailed || (before.reader?.unit !== unit && before.imageReader?.unit !== unit) || resultStamp != stamp()) return
+        launch("The current position could not be saved. Check available storage and try again.") { epoch, snapshot ->
+            saveBeforeNavigation(epoch, snapshot)
+        }
+    }
+
+    private fun captureVideoPosition(): Long? {
+        val video = _state.value.video ?: return null
+        val clock = PlaybackService.sourcePosition(video.media.session.key) ?: return null
+        PlaybackService.pauseActivePlayback()
+        videoPosition(video, clock.first, clock.second, clock.third)
+        return clock.second
+    }
+
+    fun videoPosition(video: SourceVideoState, url: String, positionMs: Long, durationMs: Long, final: Boolean = false) {
+        if (_state.value.video === video) videoProgress.position(video, url, positionMs, durationMs, final)
+    }
+
+    fun playVideo(unit: SourceMediaUnit, selected: Int? = null, autoAdvanced: Boolean = false) {
+        val before = _state.value
+        if (before.busy || unit.media.kind !in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) ||
+            unit.unavailable != null || unit !in before.units.orEmpty() || resultStamp != stamp()) return
+        val prior = before.video?.takeIf { it.unit === unit }
+        val position = captureVideoPosition()
+        launch("This video source could not be opened. Choose another available source or return to the episode list.") { epoch, snapshot ->
+            if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            val result = prior?.result ?: catalogue.streams(owner, route, unit, if (SettingsStore.preferDub.value) "dub" else "sub")
+            val choice = selected ?: initialSourceVideo(result.sources, SettingsStore.defaultQuality.value, SettingsStore.preferDub.value)
+                ?: error("Unsupported source video")
+            val source = result.sources.getOrNull(choice)?.takeIf(::sourceVideoSupported) ?: error("Unsupported source video")
+            val account = prior?.account ?: sourceAccount(unit.profileId)
+            AppGraph.requireReadingAccount(account)
+            val stored = AppGraph.videoProgress.get(account, unit.media, unit.unitId)
+            val start = if (prior != null && position != null) position else stored?.takeUnless { it.completed }?.positionMs ?: 0L
+            var prepared: SourceVideoMedia? = null
+            try {
+                val media = withContext(Dispatchers.IO) {
+                    sourceVideoMedia(source, SourceVideoTransport(source, {
+                        AppGraph.sourceSessions.requireCurrent(result.authority)
+                        AppGraph.requireReadingAccount(account)
+                    })).also { prepared = it }
+                }
+                if (!current(epoch, snapshot)) return@launch
+                AppGraph.requireReadingAccount(account)
+                AppGraph.sourceSessions.requireCurrent(result.authority)
+                val neighbours = withContext(Dispatchers.Default) { sourceVideoNeighbours(before.units.orEmpty(), unit) }
+                if (!current(epoch, snapshot)) return@launch
+                val video = SourceVideoState(unit, result, choice, media, account, snapshot, start,
+                    before.detail?.item?.title ?: unit.title, prior?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on,
+                    neighbours.first, neighbours.second, autoAdvanced)
+                videoProgress.adopt(video, before.detail, before.units.orEmpty())
+                _state.update { it.copy(video = video, reader = null, imageReader = null) }
+                prepared = null
+            } finally { prepared?.close() }
+        }
+    }
+
+    fun leaveUnsavedVideo(video: SourceVideoState) {
+        if (_state.value.busy || !_state.value.saveFailed || videoProgress.state.value?.video !== video ||
+            video.result.authority.installation.ownerKey != owner) return
+        captureVideoPosition()
+        launch("The player could not be closed. Try again.") { epoch, snapshot ->
+            try { videoProgress.flush()?.await() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* The viewer explicitly chose to abandon this failed write. */ }
+            if (!current(epoch, snapshot)) return@launch
+            videoProgress.discardPending()
+            videoProgress.release(video, savePosition = false)
+            _state.update { it.copy(video = null, saveFailed = false, message = null) }
+        }
+    }
+
+    fun readNovel(unit: SourceMediaUnit, preview: Boolean = false) {
+        if (unit.media.kind != MediaKind.NOVEL || unit.unavailable != null || unit !in _state.value.units.orEmpty() || resultStamp != stamp()) return
+        val chapters = _state.value.units.orEmpty()
+        launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
+            if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
+            _state.update { it.copy(reader = SourceNovelReaderState(unit, preview), imageReader = null) }
+            val text = catalogue.text(owner, route, unit)
+            val account = sourceAccount(unit.profileId)
+            val reader = withContext(Dispatchers.Default) {
+                val document = novelDocument(text)
+                val ordered = ascendingReadingChapters(chapters)
+                val index = ordered.indexOf(unit)
+                SourceNovelReaderState(unit, preview, document,
+                    previous = adjacentReadingChapter(ordered, index, -1)?.let(ordered::get),
+                    next = adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
+                    chapterLabel = "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", chapters = ordered)
+            }
+            val document = reader.document!!
+            val (permille, offset) = AppGraph.readingProgress.novelResume(unit.profileId, unit.media, unit.unitId, document.revision)
+            val pages = text.illustrations.mapNotNull { it.image }
+            val ids = document.illustrations.mapNotNull { it.pageId }
+            val imageAnchor = AppGraph.readingProgress.novelImageResume(unit.profileId, unit.media, unit.unitId, document.revision, ids)
+                ?: document.imageAnchorAt(permille)
+            AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
+            AppGraph.sourceSessions.requireCurrent(requireNotNull(text.authority))
+            val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
+            if (current(epoch, snapshot)) _state.update { it.copy(reader = SourceNovelReaderState(unit, preview, document, anchor,
+                reader.previous, reader.next, reader.chapterLabel, account, reader.chapters,
+                images = SourceImageReaderState(unit, preview, pages = pages, pageIds = ids, account = account), imageAnchor = imageAnchor,
+                hasSavedPosition = offset != null || permille > 0)) }
+        }
+    }
+
+    fun readerPosition(unit: SourceMediaUnit, offset: Int, permille: Int, imageAnchor: String? = null) {
+        val reader = _state.value.reader ?: return
+        val document = reader.document ?: return
+        if (_state.value.busy || reader.unit !== unit || reader.preview || !document.hasContent || !visible.value || resultStamp != stamp()) return
+        if (imageAnchor != null && parseImageReadingAnchor(imageAnchor)?.first !in reader.images?.pageIds.orEmpty()) return
+        progress.position(NovelProgressMark(unit.profileId, unit.media, unit.unitId, document.revision,
+            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), reader.account, imageAnchor,
+            privateSession = com.anilili.data.privacy.IncognitoMode.on))
+    }
+
+    fun readImages(unit: SourceMediaUnit, preview: Boolean = false) {
+        if (unit.media.kind !in setOf(MediaKind.MANGA, MediaKind.COMIC) || unit.unavailable != null ||
+            unit !in _state.value.units.orEmpty() || resultStamp != stamp()) return
+        val chapters = _state.value.units.orEmpty()
+        launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
+            if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
+            _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview), reader = null) }
+            val account = sourceAccount(unit.profileId)
+            val ordered = withContext(Dispatchers.Default) { ascendingReadingChapters(chapters) }
+            val reader = imageChapter(unit, preview, ordered, account, true)
+            if (current(epoch, snapshot)) {
+                if (reader.pageCount > 0) reader.strip = SourceImageStrip(reader, viewModelScope,
+                    load = { next -> imageChapter(next, preview, ordered, account, false) }, flush = ::flushImagePosition,
+                    verify = {
+                        check(current(epoch, snapshot) && _state.value.imageReader === reader)
+                        AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
+                    })
+                _state.update { it.copy(imageReader = reader) }
+            }
+        }
+    }
+
+    private suspend fun imageChapter(unit: SourceMediaUnit, preview: Boolean, ordered: List<SourceMediaUnit>, account: AccountScope,
+        resume: Boolean): SourceImageReaderState {
+        val pages = catalogue.pages(owner, route, unit)
+        val ids = withContext(Dispatchers.Default) { sourcePageIds(pages) }
+        val (page, fraction) = if (resume && pages.isNotEmpty()) AppGraph.readingProgress.imageResume(unit.profileId, unit.media, unit.unitId, ids) else 0 to 0.0
+        val index = ordered.indexOf(unit)
+        check(index >= 0)
+        AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
+        pages.firstOrNull()?.authority?.let { AppGraph.sourceSessions.requireCurrent(it) }
+        return SourceImageReaderState(unit, preview, pages, ids, page, fraction,
+            adjacentReadingChapter(ordered, index, -1)?.let(ordered::get), adjacentReadingChapter(ordered, index, 1)?.let(ordered::get),
+            "Chapter ${readingChapterNumber(ordered, index)} of ${readingChapterCount(ordered)}", account, ordered)
+    }
+
+    fun imagePosition(unit: SourceMediaUnit, page: Int, fraction: Double) {
+        val root = _state.value.imageReader ?: return
+        val reader = if (root.unit === unit) root else root.strip?.snapshot?.value?.chapters?.singleOrNull { it.unit === unit } ?: return
+        if (_state.value.busy || root.strip?.contains(reader) == false || reader.preview || !visible.value || resultStamp != stamp() || page !in reader.pages.indices ||
+            !fraction.isFinite() || fraction !in 0.0..1.0) return
+        val account = reader.account ?: return
+        imageProgress.position(ImageProgressMark(unit.profileId, unit.media, unit.unitId, page, reader.pages.size,
+            reader.pageIds[page], fraction, stamp(), account, privateSession = com.anilili.data.privacy.IncognitoMode.on))
+    }
+
+    suspend fun flushImagePosition() { imageProgress.flush()?.await() }
+
+    override fun onCleared() { _state.value.imageReader?.close(); _state.value.reader?.images?.close() }
+}

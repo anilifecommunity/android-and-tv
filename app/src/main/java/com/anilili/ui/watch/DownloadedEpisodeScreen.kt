@@ -225,8 +225,8 @@ fun DownloadedEpisodeScreen(
         val metadata = playable?.metadata ?: return@seed
         val number = metadata.episodeNumber.trim().toDoubleOrNull() ?: return@seed
         val existing = LibraryStore.historyFor(metadata.anilistId)
-        LibraryStore.upsertHistory(
-            HistoryEntry(
+        LibraryStore.upsertHistory(automatic = true,
+            entry = HistoryEntry(
                 anilistId = metadata.anilistId,
                 title = metadata.seriesTitle,
                 cover = metadata.artworkUrl,
@@ -238,6 +238,8 @@ fun DownloadedEpisodeScreen(
                 durationMs = existing?.resumeFor(number)?.durationMs?.takeIf { resumePositionMs > 0L } ?: 0L,
                 watchedEpisodes = existing?.watchedEpisodes.orEmpty(),
                 resumePoints = existing?.resumePoints.orEmpty(),
+                inferredWatchedBefore = existing?.inferredWatchedBefore,
+                unwatchedEpisodes = existing?.unwatchedEpisodes.orEmpty(),
             ),
         )
     }
@@ -426,7 +428,7 @@ fun DownloadedEpisodeScreen(
                                 }
                             }
                         }
-                        if (meta != null && number != null) {
+                        if (meta != null && number != null && !com.anilili.data.privacy.IncognitoMode.on) {
                             // A single report is not evidence of playback; the watched threshold
                             // only moves once the same stream has been observed running, matching
                             // the watch screen.
@@ -552,7 +554,7 @@ private fun syncWatchedEpisode(anilistId: Int, episodeNumber: Double, totalEpiso
     if (episode < 1) return
     // The download record carries no series length. With none looked up yet the worker resolves
     // one when it needs it, which is what decides whether this episode finishes the series.
-    LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes)
+    LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes, automatic = true)
 }
 
 /**
@@ -596,7 +598,7 @@ private data class PlayableEpisode(
 )
 
 @Composable
-private fun DownloadMessage(title: String, message: String) {
+internal fun DownloadMessage(title: String, message: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.padding(32.dp),

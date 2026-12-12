@@ -22,6 +22,7 @@ data class ExternalPlaybackSession(
     val totalEpisodes: Int? = null,
     val nextEpisode: Double? = null,
     val nextEpisodeTitle: String? = null,
+    val privateSession: Boolean = false,
 )
 
 /** What the other player said when it closed, in the terms the watched threshold needs. */
@@ -82,6 +83,7 @@ internal object ExternalPlaybackReturns {
 
     private var launcher: ActivityResultLauncher<Intent>? = null
     private lateinit var appContext: Context
+    private var privateReturn: ExternalPlaybackSession? = null
 
     /** Registers the result callback; call from the activity's onCreate, before it starts. */
     fun register(activity: ComponentActivity) {
@@ -113,6 +115,7 @@ internal object ExternalPlaybackReturns {
     private fun onResult(resultCode: Int, data: Intent?) {
         val session = load() ?: return
         clear()
+        if (session.privateSession || com.anilili.data.privacy.IncognitoMode.on) return
         val position = externalPlayerResultPositionMs(data)
         val duration = externalPlayerResultDurationMs(data)
         val completed = externalPlayerResultCompleted(data)
@@ -137,21 +140,28 @@ internal object ExternalPlaybackReturns {
         )
         val episode = session.episodeNumber.toInt()
         if (episode >= 1 && session.episodeNumber % 1.0 == 0.0 && LibraryStore.canSyncProgress(session.anilistId)) {
-            LibraryStore.enqueueProgressSync(session.anilistId, episode, total)
+            LibraryStore.enqueueProgressSync(session.anilistId, episode, total, automatic = true)
         }
     }
 
     private fun prefs() = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun save(session: ExternalPlaybackSession) {
+        if (session.privateSession || com.anilili.data.privacy.IncognitoMode.on) {
+            clear()
+            privateReturn = session.copy(privateSession = true)
+            return
+        }
+        privateReturn = null
         prefs().edit().putString(KEY_SESSION, json.encodeToString(ExternalPlaybackSession.serializer(), session)).apply()
     }
 
-    private fun load(): ExternalPlaybackSession? = prefs().getString(KEY_SESSION, null)?.let {
+    private fun load(): ExternalPlaybackSession? = privateReturn ?: prefs().getString(KEY_SESSION, null)?.let {
         runCatching { json.decodeFromString(ExternalPlaybackSession.serializer(), it) }.getOrNull()
     }
 
     private fun clear() {
+        privateReturn = null
         prefs().edit().remove(KEY_SESSION).apply()
     }
 }

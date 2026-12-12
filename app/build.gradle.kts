@@ -1,7 +1,17 @@
-import com.android.build.OutputFile
+import com.android.build.api.variant.FilterConfiguration
+import com.android.build.api.instrumentation.InstrumentationScope
+import com.android.build.api.instrumentation.AsmClassVisitorFactory
+import com.android.build.api.instrumentation.ClassContext
+import com.android.build.api.instrumentation.ClassData
+import com.android.build.api.instrumentation.InstrumentationParameters
+import cc.anilife.buildlogic.Api22JacksonVisitor
+import org.objectweb.asm.ClassVisitor
 import java.util.Properties
+import java.io.File
 import org.cyclonedx.gradle.CyclonedxDirectTask
 import org.cyclonedx.model.Component
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     alias(libs.plugins.cyclonedx)
@@ -10,6 +20,12 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.androidx.baselineprofile)
+}
+
+abstract class Api22JacksonVisitorFactory : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData) = classData.className.startsWith("com.fasterxml.jackson.")
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor =
+        Api22JacksonVisitor.visitor(nextClassVisitor)
 }
 
 val diagnosticBuildSha = providers.environmentVariable("GITHUB_SHA").orNull
@@ -22,6 +38,37 @@ val diagnosticBuildSha = providers.environmentVariable("GITHUB_SHA").orNull
     }.getOrDefault("unknown").ifBlank { "unknown" }
 val appVersionCode = 6
 val appVersionName = "0.1.3"
+
+val quickJsSources = layout.projectDirectory.dir("src/main/cpp/quickjs")
+val quickJsHost = layout.buildDirectory.dir("quickjs-host-v1")
+val quickJsHostCompiler = if (System.getProperty("os.name").startsWith("Windows")) "zig;cc" else "gcc"
+val quickJsHostLibrary = when {
+    System.getProperty("os.name").startsWith("Windows") -> "anilife_quickjs.dll"
+    System.getProperty("os.name").startsWith("Mac") -> "libanilife_quickjs.dylib"
+    else -> "libanilife_quickjs.so"
+}
+val configureQuickJsHost by tasks.registering(Exec::class) {
+    inputs.files(quickJsSources.file("CMakeLists.txt"), quickJsSources.file("upstream/VERSION"))
+    inputs.property("jdk", System.getProperty("java.home"))
+    inputs.property("compiler", quickJsHostCompiler)
+    outputs.file(quickJsHost.map { it.file("CMakeCache.txt") })
+    commandLine("cmake", "-S", quickJsSources.asFile, "-B", quickJsHost.get().asFile, "-G", "Ninja",
+        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=$quickJsHostCompiler", "-DJAVA_HOME=${System.getProperty("java.home")}")
+}
+val buildQuickJsHost by tasks.registering(Exec::class) {
+    dependsOn(configureQuickJsHost)
+    inputs.dir(quickJsSources)
+    outputs.file(quickJsHost.map { it.file(quickJsHostLibrary) })
+    commandLine("cmake", "--build", quickJsHost.get().asFile, "--parallel", "2")
+}
+val checkQuickJsHost by tasks.registering(Exec::class) {
+    dependsOn(buildQuickJsHost)
+    commandLine("ctest", "--test-dir", quickJsHost.get().asFile, "--output-on-failure")
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(checkQuickJsHost)
+    systemProperty("java.library.path", quickJsHost.get().asFile.absolutePath + File.pathSeparator + System.getProperty("java.library.path"))
+}
 
 tasks.named<CyclonedxDirectTask>("cyclonedxDirectBom") {
     componentName = "Anilife"
@@ -66,6 +113,13 @@ android {
     namespace = "com.anilili"
     compileSdk = 36
     buildToolsVersion = "35.0.1"
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/quickjs/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.anilifecommunity.anilife"
@@ -128,7 +182,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            // Local and PR verification builds can package without private release keys.
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             manifestPlaceholders["usesCleartextTraffic"] = "false"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -171,15 +226,16 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true
     }
     testOptions {
         unitTests {
+            isIncludeAndroidResources = true
+            // repo1 repeatedly rate-limits hosted framework downloads; keep the same Maven Central artifacts.
+            // Robolectric downloads SDKs outside Gradle's repository chain; Central throttles hosted runners.
+            all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
             // Production code logs through DiagnosticsLog, which reads SystemClock. Without this,
             // any unit test that walks a logging path dies on "not mocked" instead of asserting.
             isReturnDefaultValues = true
@@ -202,7 +258,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a")
+            // AGP intersects native compilation with this list, including universal APKs.
+            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
             isUniversalApk = true
         }
     }
@@ -210,7 +267,7 @@ android {
     applicationVariants.all {
         outputs.all {
             val output = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            val abi = output.getFilter(OutputFile.ABI)
+            val abi = output.getFilter(FilterConfiguration.FilterType.ABI.name)
             val buildTypeSuffix = if (buildType.name == "release") "" else "-${buildType.name}"
             // Updaters in v0.1.32 and earlier install the release's first .apk asset, and
             // GitHub orders assets by name: '.' sorts before '_', so "Anilife.apk" (universal,
@@ -228,6 +285,17 @@ android {
                 "Anilife$buildTypeSuffix${formSuffix}_$abi.apk"
             }
         }
+    }
+}
+
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.filter { output -> output.filters.any {
+            it.filterType == FilterConfiguration.FilterType.ABI && it.identifier in setOf("x86", "x86_64")
+        } }.forEach { it.enabled.set(false) }
+        variant.instrumentation.transformClassesWith(Api22JacksonVisitorFactory::class.java, InstrumentationScope.ALL) {}
     }
 }
 
@@ -279,6 +347,8 @@ val syncParityCorpus = tasks.register<Sync>("syncParityCorpus") {
 tasks.named("preBuild") { dependsOn(syncParityCorpus) }
 
 dependencies {
+    implementation(project(":cloudstream-runtime"))
+    implementation(libs.cloudstream.jsoup)
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
 
     implementation(libs.androidx.core.ktx)
@@ -312,6 +382,12 @@ dependencies {
     "mobileImplementation"(libs.androidx.media3.cast)
     implementation(libs.androidx.media3.transformer)
     implementation(libs.play.services.cronet)
+    implementation(libs.mlkit.ocr.latin)
+    implementation(libs.mlkit.ocr.chinese)
+    implementation(libs.mlkit.ocr.devanagari)
+    implementation(libs.mlkit.ocr.japanese)
+    implementation(libs.mlkit.ocr.korean)
+    "mobileImplementation"(libs.mlkit.translate)
     implementation(libs.androidx.appcompat)
     // Pinned, and not by accident. It arrived held back from GeckoView's own requirement when the
     // pipe ran on that engine: 147 asked for lifecycle 2.10 / core 1.17, and that uplift changes
@@ -337,6 +413,9 @@ dependencies {
     implementation(libs.acinq.secp256k1.android)
     baselineProfile(project(":benchmark"))
     testImplementation(libs.junit)
+    testImplementation(libs.cloudstream.coroutines.test)
+    // 4.16+ drops API 22, which remains a supported application platform.
+    testImplementation("org.robolectric:robolectric:4.15.1")
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.acinq.secp256k1.jvm)
     // A real org.json on the unit-test classpath. The one in android.jar is a stub whose methods

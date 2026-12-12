@@ -9,6 +9,10 @@ class SettingsSearchIndexTest {
 
     private val entries = settingsSearchEntries(isTv = true)
 
+    @Test fun privacyChoiceIsDiscoverableOnPhoneAndTv() {
+        for (tv in listOf(false, true)) assertTrue(searchSettings("private", settingsSearchEntries(tv)).any { it.title == "Incognito" && it.sectionId == "data" })
+    }
+
     @Test
     fun `a query finds the setting by its own name`() {
         val hit = searchSettings("clear cache", entries).first()
@@ -34,6 +38,13 @@ class SettingsSearchIndexTest {
             searchSettings("background", entries).any { it.title == "Keep playing in a mini player" },
         )
         assertTrue(searchSettings("pip", entries).any { it.title == "Keep playing in a mini player" })
+    }
+
+    @Test
+    fun `fixed jump visibility can be found without knowing the setting title`() {
+        for (query in listOf("fixed jump", "hide skip", "85")) {
+            assertTrue(query, searchSettings(query, entries).any { it.title == "Skip button" })
+        }
     }
 
     @Test

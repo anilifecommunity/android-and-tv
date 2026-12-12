@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -403,11 +404,11 @@ object EpisodeDownloads {
             // Kwik's is deliberately absent. Its playlist rewrite is only needed to play bytes,
             // and [enqueue] takes Kwik's progressive MP4 instead of its playlist anyway.
             upstreamFactory = DataSource.Factory {
-                UniqueStreamKeyDataSource(
+                savePipeline.source(UniqueStreamKeyDataSource(
                     FlixcloudPlaylistDataSource(headerFactory.createDataSource()) {
                         activePlaylistKey()
                     },
-                ) { activePlaylistKey() }
+                ) { activePlaylistKey() })
             }
             manager = DownloadManager(
                 appContext,
@@ -842,7 +843,46 @@ object EpisodeDownloads {
      */
     internal fun exportDataSourceFactory(context: Context): DataSource.Factory {
         initialize(context)
-        return readOnlyPlaybackFactory(context, upstreamFactory)
+        return cacheOnlyExportSourceFactory(downloadCache(context))
+    }
+
+    private val savePipeline = EpisodeSavePipeline()
+
+    internal suspend fun <T> saveCompletedEpisode(
+        context: Context,
+        prepare: suspend () -> Unit,
+        allowOverlap: () -> Boolean,
+        publish: suspend () -> T,
+    ): T {
+        initialize(context)
+        var resumeOwnedPause = false
+        return savePipeline.save(
+            playing = PlaybackStatus.isPlaying,
+            pauseDownloads = {
+                withContext(Dispatchers.Main.immediate) {
+                    while (true) {
+                        if (!manager.downloadsPaused) {
+                            resumeOwnedPause = true
+                            manager.pauseDownloads()
+                        }
+                        // Task completion also drains the cache sink after its upstream closes.
+                        if (manager.isIdle) break
+                        delay(25)
+                    }
+                }
+            },
+            resumeDownloads = {
+                withContext(Dispatchers.Main.immediate) {
+                    if (resumeOwnedPause) {
+                        resumeOwnedPause = false
+                        manager.resumeDownloads()
+                    }
+                }
+            },
+            prepare = prepare,
+            allowOverlap = allowOverlap,
+            publish = publish,
+        )
     }
 
     /**
@@ -1205,23 +1245,27 @@ object EpisodeDownloads {
                                 .url(subtitle.url)
                                 .apply { headers.forEach { (name, value) -> header(name, value) } }
                                 .build()
-                            subtitleClient.newCall(request).execute().use { response ->
-                                if (!response.isSuccessful) {
-                                    val canRetry = response.code in setOf(401, 403) && attempt < profiles.lastIndex
-                                    if (canRetry) {
-                                        DiagnosticsLog.event(
-                                            "Episode subtitle retrying minimal headers id=$id " +
-                                                "language=${subtitle.language} http=${response.code}",
-                                        )
-                                        return@use
+                            runInterruptible {
+                                savePipeline.download {
+                                    subtitleClient.newCall(request).execute().use { response ->
+                                        if (!response.isSuccessful) {
+                                            val canRetry = response.code in setOf(401, 403) && attempt < profiles.lastIndex
+                                            if (canRetry) {
+                                                DiagnosticsLog.event(
+                                                    "Episode subtitle retrying minimal headers id=$id " +
+                                                        "language=${subtitle.language} http=${response.code}",
+                                                )
+                                                return@use
+                                            }
+                                            throw IOException("Subtitle HTTP ${response.code}")
+                                        }
+                                        val body = response.body ?: throw IOException("Subtitle response was empty")
+                                        temporary.outputStream().use { output ->
+                                            body.byteStream().use { input -> input.copyTo(output) }
+                                        }
+                                        completed = true
                                     }
-                                    throw IOException("Subtitle HTTP ${response.code}")
                                 }
-                                val body = response.body ?: throw IOException("Subtitle response was empty")
-                                temporary.outputStream().use { output ->
-                                    body.byteStream().use { input -> input.copyTo(output) }
-                                }
-                                completed = true
                             }
                         }
                         if (!completed) throw IOException("Subtitle request was rejected")

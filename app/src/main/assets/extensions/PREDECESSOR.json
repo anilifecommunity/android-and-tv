@@ -1,0 +1,931 @@
+{
+  "format": "anilife.source-port.v1",
+  "label": "Predecessor shared JavaScript bootstrap",
+  "license": "GPL-3.0-only",
+  "upstreamCommit": "af188c7e581e71fdb0599ac6962f1a7269f36101",
+  "upstreamBlob": "07d7bc6c80651840a27964ae3a9ae06fcc415bdc",
+  "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvanNfYm9vdHN0cmFwLmRhcnQ=",
+  "originalSha256": "7abe22398e112930d09713dd4e06b7e7905bf9ad341a15c3cc0d970c5efc1125",
+  "extractedSha256": "f49e830b2549e75e4c229397a30e42eff975d057959ee3d9e736474b56846cfd",
+  "adaptedSha256": "25c626fee4d589ea5c59003cada78fd8dc7f18b527c5069fcc77a509d4979a9f",
+  "cryptoPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvY3J5cHRvX29wcy5kYXJ0",
+      "upstreamBlob": "16956eacfcc6007cf7957f6a32a546ff5e2d5f25",
+      "originalSha256": "44b07b0b67f712049a487532e029206fb4d6967772c5c89a386bc23c2a2401e5",
+      "target": "app/src/main/java/com/anilili/data/extensions/QuickJsHostBroker.kt"
+    },
+    {
+      "sourcePathB64": "dGVzdC9wcm92aWRlci9jcnlwdG9fb3BzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "901937cf418de9bd43c881950eecf7e56eafca48",
+      "originalSha256": "4e24069bdf38a46590e4f2579902aa9eb23e9c0f86f75801b35e2cc1ec67116e",
+      "target": "app/src/test/java/com/anilili/data/extensions/QuickJsHostBrokerTest.kt"
+    }
+  ],
+  "readingPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL3BhZ2VfY29udGVudC5kYXJ0",
+      "upstreamBlob": "8a3aac645d007d27ff0fe53f8e6cfc762020c2a2",
+      "originalSha256": "5a50bd0c7699cf6fe6d246800f132d84a4947791b68e906fbbc85f9e16c1f1c9",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
+      "adaptedSha256": "16d00e408fe115fd7f0566ff2ad5ff13d6bbd10be533e6ebc154483c2bd3a930"
+    }
+  ],
+  "settingsPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL3Byb3ZpZGVyX3NldHRpbmdfc2NoZW1hLmRhcnQ=",
+      "upstreamBlob": "1d93bdc9b27042c3f58c079e4cb92b54cfde0bd9",
+      "originalSha256": "a3e1a4908966669d3a3d874b1e381d8ae352ddebe889bec3485087e01d02d5b2",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt",
+      "adaptedSha256": "e958aefb02a6c9d8fb8edb0c20e654eed4d5407333278592de9b073728da8505"
+    }
+  ],
+  "catalogPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2l0ZW0uZGFydA==",
+      "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
+      "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
+      "adaptedSha256": "1a57310b52d91b94b047ccec9bd7808981682466d780bbd915830a9535e5a0f3"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL2VwaXNvZGUuZGFydA==",
+      "upstreamBlob": "ee1e8d1d32317b04e5654748891ad78d08facc2d",
+      "originalSha256": "6c4befe5b3bca403b0bec462cb5f8c1317ad00d29586bd1ce3e88d5f179ed94f",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
+      "adaptedSha256": "1a57310b52d91b94b047ccec9bd7808981682466d780bbd915830a9535e5a0f3"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2RldGFpbC5kYXJ0",
+      "upstreamBlob": "200bf182618c295a9c8df5abcb196f7ab0e0f629",
+      "originalSha256": "b49bfc8a50e87bca439bdad3b40070eef8709d10e267a2ed2d3a6f125b5095fc",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
+      "adaptedSha256": "1a57310b52d91b94b047ccec9bd7808981682466d780bbd915830a9535e5a0f3"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvYmFzZV9wcm92aWRlci5kYXJ0",
+      "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
+      "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
+      "adaptedSha256": "a9b2a68dbd14a9c175d090ceb7fafae403a5841dd0b3c8ee3c10b0eb8f9f43bc"
+    }
+  ],
+  "compatibilityPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvcHJvdmlkZXJfbWFuYWdlci5kYXJ0",
+      "upstreamBlob": "7cd4c66c03248046ace2a4be446956d6dde0ccc1",
+      "originalSha256": "d11245f9e3148bdace1cab38576791fde691ba50761e632c30d4c35fcdc26919",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
+      "adaptedSha256": "16d00e408fe115fd7f0566ff2ad5ff13d6bbd10be533e6ebc154483c2bd3a930"
+    }
+  ],
+  "updatePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvdXBkYXRlL2V4dGVuc2lvbl9hdXRvX3VwZGF0ZXIuZGFydA==",
+      "upstreamBlob": "fa12b0ac08c55ccdfd5dd9012994d2eaf983ebc0",
+      "originalSha256": "d1f468469730d1ee54b74dfaace663e2224c6845dc143e493ea04003240a1508",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceUpdateWorker.kt",
+      "adaptedSha256": "8624f712fde4ce424a695728f827d5e50c97c83b2db62086436495bdae220cee"
+    }
+  ],
+  "tilePorts": [
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvdGlsZXMvVGlsZUJyaWRnZS5rdA==",
+      "upstreamBlob": "50fe7e615289034d1616ee4991d31ca588c6d582",
+      "originalSha256": "2bb975cfc09a32748ba0952a82968604731fc5fb38ce80170396e99e87672c0e",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceTileDecoder.kt",
+      "adaptedSha256": "089114b7250fa2a73e7e73de2c7dc61829861c5ea7995a894512124c2250f053"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlX3B5cmFtaWQuZGFydA==",
+      "upstreamBlob": "81d21b69bafd07a0e19e59964f2a9fd90fe2f61a",
+      "originalSha256": "0171fe8f7b005e6f9f53183c144e7db7e9d577baba773eb2b8184bcba5aa5041",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceTilePyramid.kt",
+      "adaptedSha256": "d7fee4b4fcf28c2e78fe8fdaa2e44a31e22303bf333c5deb9e85600032d739af"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvdGlsZXMvdGlsZV9weXJhbWlkX3Rlc3QuZGFydA==",
+      "upstreamBlob": "f8feb2e4813d01a90b0405ef92ef435f3be45506",
+      "originalSha256": "f2a85ec79b8929fe5721bc8b9829533ce16d323902878e5a08caa981703d3167",
+      "target": "app/src/test/java/com/anilili/data/reading/SourceTilePyramidTest.kt",
+      "adaptedSha256": "75b6bf6db4620fd4023e8def7aa716adaabf773fa4e187e4c96228aace35646f"
+    }
+  ],
+  "pageRenderingPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
+      "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceTiledPage.kt",
+      "adaptedSha256": "c4a7354af8348b482a33c7a67aa3e04085dfca901377a4c86344ff7b695820db"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
+      "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceTileViewport.kt",
+      "adaptedSha256": "46618afbafaa81e58b5bf45e7e79260ba2d9b3b44e3eba467d6a773235334895"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
+      "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceTileRefinement.kt",
+      "adaptedSha256": "d4d66c29d6b2b06ee37a9549c2639e101faf5615244150ccce6e0796ffaadb71"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
+      "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
+      "adaptedSha256": "e578af0e586a0934f8a7bb3a810e725be34a86343ffbd8506316fb9536a11619"
+    }
+  ],
+  "readerPreferencePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfcHJlZnMuZGFydA==",
+      "upstreamBlob": "c587ca227ed12d10a14df22996cc2489283abc1a",
+      "originalSha256": "1bf2fad866c344167d022f54d7c62c37fb73b4e551fa10fe147b5e1531f1e600",
+      "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
+      "adaptedSha256": "732b64fac0d29efe8e858838ffdbaafae2678aa02a6fbc9baf180c95a8a3ad52"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfb3ZlcnJpZGVzLmRhcnQ=",
+      "upstreamBlob": "1f64cde45fe69a217b09ca45504aa9564292c8df",
+      "originalSha256": "b30fcb0407c8f80fd1a8e46229728e2c7d279eb5a46b714e6edbbc01cb502a17",
+      "target": "app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt",
+      "adaptedSha256": "732b64fac0d29efe8e858838ffdbaafae2678aa02a6fbc9baf180c95a8a3ad52"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfc2V0dGluZ3MuZGFydA==",
+      "upstreamBlob": "bfe7244648d70e539c493c6e1c026f58823e2459",
+      "originalSha256": "3d5bde826c66c7c2670cf762f7065730ff3ddff523d8686f575d722fa3f50579",
+      "target": "app/src/main/java/com/anilili/data/reading/ReaderDisplay.kt",
+      "adaptedSha256": "5721b52b594c8755bb1dfe4bef71ff38088fe75f27e5918236030b6398cbcf03"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9yZWFkZXJfY29tZm9ydC5kYXJ0",
+      "upstreamBlob": "f8dd521cfc823902f104abbf2dffcb7710dd2871",
+      "originalSha256": "5a9ee33e8f934418c0282396ade06305de8977c749a215d6bc93c3eef06f5659",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderComfort.kt",
+      "adaptedSha256": "59c3efd409a8857c9135a8483468b57687d08249f6b81964997fe97d67249376"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3ByZWZzX2RlZmF1bHRzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "c2aa9cd6d8af50ae850aea637adde1ec9ace0497",
+      "originalSha256": "df0b893fb959cf3b403c748b18368e11c91baf22f44004cc915033fd2c731778",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
+      "adaptedSha256": "87bada83ded559e545702ea888a382f0e12982ad9125e804b2edf9079d901fe6"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3ByZWZzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "e277f206295b62da112e4be9315bb46631fd15fc",
+      "originalSha256": "b4fb139b7c0001cfda433406e29d4c19420acd96162f400a23eee0ff8e7b94b3",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
+      "adaptedSha256": "87bada83ded559e545702ea888a382f0e12982ad9125e804b2edf9079d901fe6"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX292ZXJyaWRlc190ZXN0LmRhcnQ=",
+      "upstreamBlob": "6a49accb8d6143ad9260ff826b62fe3e3c0917a3",
+      "originalSha256": "cc8424ef01957d226388a6dbb9933d49cdbb265d714f8758858b5220ddb30c37",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt",
+      "adaptedSha256": "87bada83ded559e545702ea888a382f0e12982ad9125e804b2edf9079d901fe6"
+    },
+    {
+      "sourcePathB64": "dGVzdC9yZWFkaW5nL3JlYWRlcl9zZXR0aW5nc190ZXN0LmRhcnQ=",
+      "upstreamBlob": "7e433b84b183a4434dc4666d48450aa35c5c1c68",
+      "originalSha256": "53c55560d7731956aa4c1057a5917cc9eb8882edbfe3510017f3a53aece27a39",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderDisplayTest.kt",
+      "adaptedSha256": "3c7db71fd2f9135ad7edacd9288203a1c4ed7303c8b2fe0e64d49a3c4f5b2323"
+    }
+  ],
+  "volumeKeyPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy92b2x1bWVfa2V5cy5kYXJ0",
+      "upstreamBlob": "015fd7b82b5530f6783e0d081b2c63d532fa77b7",
+      "originalSha256": "86431535052331f1c858475c43d8f0dba6bf5c0147f6981bfdb198370260ce79",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderVolumeKeys.kt",
+      "adaptedSha256": "0192a6a7e0419f4338c17b3265943b4c090b3b081cbfe9dc621d8e99de4839ae"
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFpbkFjdGl2aXR5Lmt0",
+      "upstreamBlob": "f795c6776c04583caa88faa4dbd2b5a3b67ad606",
+      "originalSha256": "59f2113d8a9c85eba0bd41670123ab1137f6ac464cb39fa236a0d917a908eef4",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderVolumeKeys.kt",
+      "adaptedSha256": "0192a6a7e0419f4338c17b3265943b4c090b3b081cbfe9dc621d8e99de4839ae"
+    }
+  ],
+  "pageQueuePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkZXJfcGFnZV9xdWV1ZS5kYXJ0",
+      "upstreamBlob": "d944a298efd0b42d96b8f7bd742eee05621921b8",
+      "originalSha256": "4615b24721b5a0ad44ca2eaa536271771bf1dc3bd69d8025fec7373260a61f93",
+      "target": "app/src/main/java/com/anilili/data/reading/SourcePagePrefetch.kt",
+      "adaptedSha256": "98241725519c378b731a998833af9553152c01d57e2840a806149889e224543f"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZGVyX3BhZ2VfcXVldWVfdGVzdC5kYXJ0",
+      "upstreamBlob": "c50265f2386d748220bfb786f618441e4df143c2",
+      "originalSha256": "6681dcdbab5255a4d98656a4314e16428b52539bd3bf83ba47486f52f9405054",
+      "target": "app/src/test/java/com/anilili/data/reading/SourcePagePrefetchTest.kt",
+      "adaptedSha256": "245f23eb1d6970051ee2c46da4c2ecefd6dcd27285f4b17ea70e26cb1529ad58"
+    }
+  ],
+  "autoScrollPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9yZWFkZXJfYXV0b19zY3JvbGwuZGFydA==",
+      "upstreamBlob": "104c789f26acdaaf4263d962da25508e2a5375a2",
+      "originalSha256": "75505853212c112066756d7d4a66c65f42bed6ffe32686e47f5fda6379fb6810",
+      "target": "app/src/main/java/com/anilili/data/reading/ReaderAutoScrollClock.kt",
+      "adaptedSha256": "06ef7e82f77677f25148ff7a0172840727b7b6294eb979c482101657241e517a"
+    }
+  ],
+  "chapterPickerPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterPicker.kt",
+      "adaptedSha256": "3f0002accdc66d22af186b8907d63b7a870375980e128e69b8f4ce02b4d2d866"
+    }
+  ],
+  "novelPaginationPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9wYWdpbmF0b3IuZGFydA==",
+      "upstreamBlob": "ddbb56acaa8c9b71075ddb1a181448a80de8f180",
+      "originalSha256": "775dc551b677c825d642d53261bdedfb29f7b79d5b23ef7bc6363957b938f0ec",
+      "target": "app/src/main/java/com/anilili/data/reading/NovelPagination.kt",
+      "adaptedSha256": "7d76f3bf1f1719829ca28913023fa873112b8a9ef1efa11cfc3bd42fc8bc902a"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9wYWdpbmF0b3IuZGFydA==",
+      "upstreamBlob": "ddbb56acaa8c9b71075ddb1a181448a80de8f180",
+      "originalSha256": "775dc551b677c825d642d53261bdedfb29f7b79d5b23ef7bc6363957b938f0ec",
+      "target": "app/src/main/java/com/anilili/ui/sources/NovelPageLayout.kt",
+      "adaptedSha256": "2160a6111d44243878796e452b8e2c6d0a3e1fa16c62006ab0cd824366a7c938"
+    },
+    {
+      "sourcePathB64": "dGVzdC9yZWFkZXIvbm92ZWxfcGFnaW5hdG9yX3Rlc3QuZGFydA==",
+      "upstreamBlob": "830dbaf15fe850b8cc5e46ca1a72514d5b43f359",
+      "originalSha256": "edf48635436bfbf2d52cfa947462bd089bec1618b69d6cc7e950d2e539037027",
+      "target": "app/src/test/java/com/anilili/data/reading/NovelPaginationTest.kt",
+      "adaptedSha256": "c01c05fe0912ab0b02388b2370b71bdd7347a31fbd5aa632ee4a2f31fe109259"
+    },
+    {
+      "sourcePathB64": "dGVzdC9yZWFkZXIvbm92ZWxfcGFnaW5hdG9yX3Rlc3QuZGFydA==",
+      "upstreamBlob": "830dbaf15fe850b8cc5e46ca1a72514d5b43f359",
+      "originalSha256": "edf48635436bfbf2d52cfa947462bd089bec1618b69d6cc7e950d2e539037027",
+      "target": "app/src/test/java/com/anilili/ui/sources/NovelPageLayoutTest.kt",
+      "adaptedSha256": "34e25afb28cf793e35f9ca8fff3429388d73dd237d11dd9f2dc9be2249d782e2"
+    }
+  ],
+  "tapZonePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90YXBfem9uZXMuZGFydA==",
+      "upstreamBlob": "80e9089530d0e457351bad3bb4884c2e265195bd",
+      "originalSha256": "b855f1919006097a3957d037873eba3b36ca0542a9864316197c702e67147058",
+      "target": "app/src/main/java/com/anilili/data/reading/ReaderTapZones.kt",
+      "adaptedSha256": "f9f0005888b3a156f7714017dd350557ace5564c5d037adac35ffed2d299a003"
+    },
+    {
+      "sourcePathB64": "dGVzdC9yZWFkaW5nL3RhcF96b25lc190ZXN0LmRhcnQ=",
+      "upstreamBlob": "e3bb94aa3442fc8ab175818811864297a072035e",
+      "originalSha256": "e009f9cdbb789c865d99bd6ad75cf1cef80c653074ebf2774970181cdccdaa86",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderTapZonesTest.kt",
+      "adaptedSha256": "a2051377be6629e7685117294d97976938bd7b6bb0290d080cff4192a95bd8b1"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3NldHRpbmdzL3RhcF96b25lc19zY3JlZW4uZGFydA==",
+      "upstreamBlob": "2a065929b69b90b269961ff77669a62576c8ea2c",
+      "originalSha256": "a5e6c66bade5419ec3ba765346e790e20b2c17a3a5926be3d4351e24c09912bc",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderTapZonesDialog.kt",
+      "adaptedSha256": "a23cd60a9f9c8128c3e0e815deb1cf7d82551e997a832ab47c8930e8eea695e6"
+    }
+  ],
+  "spreadPorts": [
+    {
+      "sourcePathB64": "dGVzdC9yZWFkaW5nL3JlYWRlcl9zZXR0aW5nc190ZXN0LmRhcnQ=",
+      "upstreamBlob": "7e433b84b183a4434dc4666d48450aa35c5c1c68",
+      "originalSha256": "53c55560d7731956aa4c1057a5917cc9eb8882edbfe3510017f3a53aece27a39",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderSpreadsTest.kt",
+      "adaptedSha256": "de6e806dd608ea0503f3ded8597930cf8135e6a0edd3c7d7201b10df7ba4ddb2"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
+      "adaptedSha256": "e5b33bcd767fefdd25935148abde4650cd1628dd20c9feb39672b491ab3ebc20"
+    }
+  ],
+  "cropPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9jcm9wX2JvcmRlcnMuZGFydA==",
+      "upstreamBlob": "87e171ae9249466d2d7e78b8b6c5d999ceb85d28",
+      "originalSha256": "4cd199e848870b9ded33728358d083cc6a2beb7eae58579bda25a8b1601743be",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceContentRect.kt",
+      "adaptedSha256": "28f69999aa517500af6c6655831541e8fa2548d670855418acd519603294720e"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvY3JvcF9ib3JkZXJzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "dfc630ccf6d61c234246cfb0b096bb57d66a8685",
+      "originalSha256": "4291d6b63e0d20aded1645cd630235e97a0ccfc6a36228aeac7d486e717d64a0",
+      "target": "app/src/test/java/com/anilili/data/reading/SourceContentRectTest.kt",
+      "adaptedSha256": "92214b7c45a760990a9291eb6aa4b9cf33cb14cabcc2302f8c1576ff61bc1287"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvY3JvcF9ib3JkZXJzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "dfc630ccf6d61c234246cfb0b096bb57d66a8685",
+      "originalSha256": "4291d6b63e0d20aded1645cd630235e97a0ccfc6a36228aeac7d486e717d64a0",
+      "target": "app/src/test/java/com/anilili/data/reading/SourceCropBitmapTest.kt",
+      "adaptedSha256": "5a71819c2977bf154f7a77471aa5abc4b205aae4447907c929498cce08caf7fc"
+    }
+  ],
+  "videoPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL3ZpZGVvX3NvdXJjZS5kYXJ0",
+      "upstreamBlob": "2031b8763f5ee44147714896661a0a3636fe95c6",
+      "originalSha256": "6441c441b6d960fc9981a96d653cae31c212baabbe5f21e3083af02c55b85910",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceVideoResults.kt",
+      "adaptedSha256": "c4ea0bd8705490714f2549be4ca763afdd98b194265e27e3f10007404a817701"
+    }
+  ],
+  "readingTranslationPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcGxheWJhY2svc3VidGl0bGVfdHJhbnNsYXRlX3NlcnZpY2UuZGFydA==",
+      "upstreamBlob": "8c7d757f57d5be0c82005fb929d1dd8a2d771ddd",
+      "originalSha256": "059a9a352d49d3189d7de1f6e78c9d441458bd0b22989b70737fde69ab09cf40",
+      "target": "app/src/main/java/com/anilili/playback/SubtitleTrackMerge.kt",
+      "adaptedSha256": "8e5e61935514cc1bc4e448a8bd51b41afd147fe29f7d07ae439421d262a95aae"
+    },
+    {
+      "sourcePathB64": "dGVzdC9zdWJ0aXRsZV90cmFuc2xhdGVfdGVzdC5kYXJ0",
+      "upstreamBlob": "a0daec03f012863a46bf794205cc0fa9e2210269",
+      "originalSha256": "0c53edc7fb8fdddda187c1f2e87b28a358960ab1ac210ed9109e00e8895b712f",
+      "target": "app/src/test/java/com/anilili/playback/SubtitleTranslationTest.kt",
+      "adaptedSha256": "d0e0d9a7377fd732c293b9b86e9565615fb8198f1d41563c8922a4b04e858f83"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterPageTranslation.kt",
+      "adaptedSha256": "d917386aa5ad609a1151a0edabf2985da0b0b1da649ef52c78d6d08fef2bc877"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterTranslationQueue.kt",
+      "adaptedSha256": "5220b7cd60f2f16ce7f5daf3121796826294a28a3917e99358de1eb9314ffef1"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV90cmFuc2xhdGlvbl9sYW5ndWFnZXMuZGFydA==",
+      "upstreamBlob": "4a2ef84b9529e890cb7d2032526fd72e6e9cb373",
+      "originalSha256": "bf78761a1cbc4336769a24b1d364b1953d4b86d86744d0520bf71f0647a3bd53",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingTranslationLanguages.kt",
+      "adaptedSha256": "b17fb27a57a2f15f4cc33ab47e4ae0824725a61b00e91c0442abed54b1acac88"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvbWFuZ2FfdHJhbnNsYXRpb24vbWFuZ2FfdHJhbnNsYXRpb25fbGFuZ3VhZ2VzX3Rlc3QuZGFydA==",
+      "upstreamBlob": "7e8b015aee7be3783f9c06d6026313dbc7854f75",
+      "originalSha256": "0788563eac3ccd2dd7a45edcfa5b07d048fdea19b7d6d513406ac3a54beb88fa",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingTranslationLanguagesTest.kt",
+      "adaptedSha256": "de89be7188e53716cfc50c0513ddd86e51cdd1c74f652c87e88945b23843264a"
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFuZ2FUcmFuc2xhdGlvbkJyaWRnZS5rdA==",
+      "upstreamBlob": "99a26a892668dc7622f5812a2767a339ec2033df",
+      "originalSha256": "11068b1cb930a49b29d22f5700ca65c929e8dd4a1e9861b2d523e4c3f54381ae",
+      "target": "app/src/mobile/java/com/anilili/data/reading/NativeReadingTextTranslation.kt",
+      "adaptedSha256": "ebb22a9713602820ad43af6cf42ca498145d885554516b11edd660ad6bdb0f8b"
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFuZ2FUcmFuc2xhdGlvbkJyaWRnZS5rdA==",
+      "upstreamBlob": "99a26a892668dc7622f5812a2767a339ec2033df",
+      "originalSha256": "11068b1cb930a49b29d22f5700ca65c929e8dd4a1e9861b2d523e4c3f54381ae",
+      "target": "app/src/main/java/com/anilili/data/reading/NativeReadingTranslation.kt",
+      "adaptedSha256": "8a11455239af500d5e4df72a1f8303a6609f2f07e2fe4d56ab15f49bbd8bd1ad"
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFuZ2FUcmFuc2xhdGlvbkJyaWRnZS5rdA==",
+      "upstreamBlob": "99a26a892668dc7622f5812a2767a339ec2033df",
+      "originalSha256": "11068b1cb930a49b29d22f5700ca65c929e8dd4a1e9861b2d523e4c3f54381ae",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingTranslationTasks.kt",
+      "adaptedSha256": "73653b79535849261b016628c6d56d78ce6e8286aa601921cd34b8a3389caf2f"
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFuZ2FUcmFuc2xhdGlvbkJyaWRnZS5rdA==",
+      "upstreamBlob": "99a26a892668dc7622f5812a2767a339ec2033df",
+      "originalSha256": "11068b1cb930a49b29d22f5700ca65c929e8dd4a1e9861b2d523e4c3f54381ae",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingOcrLanguages.kt",
+      "adaptedSha256": "2e11dfcf42e0bec5efe2f5b1b825af3d23d6d31804233ce7a588945958dae9de"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV9wYWdlX3RyYW5zbGF0aW9uX21vZGVscy5kYXJ0",
+      "upstreamBlob": "c80170688e66b28a1a4d8461921e04da80bf0241",
+      "originalSha256": "af870950575efb2decd9fc7c6501522b0899e5639bc0f66a8e877c523533a674",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingTranslationModels.kt",
+      "adaptedSha256": "c53b0854e11ff40368e31155c680816be3293258d90b3086755ba73caf331e52"
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFuZ2FUcmFuc2xhdGlvbkJyaWRnZS5rdA==",
+      "upstreamBlob": "99a26a892668dc7622f5812a2767a339ec2033df",
+      "originalSha256": "11068b1cb930a49b29d22f5700ca65c929e8dd4a1e9861b2d523e4c3f54381ae",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingOcrInput.kt",
+      "adaptedSha256": "1f45f20625619b2929ea8ec78ee4873cc2a419709331c0d3862448d2ecc0733f"
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL3Rlc3Qva290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvTWFuZ2FUcmFuc2xhdGlvbkJyaWRnZVRlc3Qua3Q=",
+      "upstreamBlob": "fd6e7f89a6ee3cee48ab5ca41017c1522bc0c2e0",
+      "originalSha256": "19f3dc82a5bb0d77f9b8562df87db9f8af9d77630d52e729b052a9919cc0e24b",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingTranslationTest.kt",
+      "adaptedSha256": "c1ab89f2d81a8b90668f0d5157f9441dd12601c0fd60ed6e29601e210814524f"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV9vbmxpbmVfdHJhbnNsYXRpb25fc2VydmljZS5kYXJ0",
+      "upstreamBlob": "02baae2e230d7ef16e7645a3557a537c29f817e4",
+      "originalSha256": "cf527e4c95e5e6699cdf85b3af44d8e1a59b8acca4d923a9d141f9273079143e",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingOnlineTranslation.kt",
+      "adaptedSha256": "2ae5e8b0547c865ca8800a548e2f887a777b21155f289be423e2c18b719a3b6d"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV90cmFuc2xhdGlvbl9jcmVkZW50aWFsX3N0b3JlLmRhcnQ=",
+      "upstreamBlob": "111f2531a9e42344f65e1e90dfbc29b608339b0a",
+      "originalSha256": "0508d359b16f64250ddce77c6d638ab62234a0d17e0efece392500ae0376c1f3",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingTranslationCredentials.kt",
+      "adaptedSha256": "c5a047763e9ac0a1ba4c04f6425c3de49a85f383ade13e3cfd009be388a9378f"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvbWFuZ2FfdHJhbnNsYXRpb24vbWFuZ2Ffb25saW5lX3RyYW5zbGF0aW9uX3NlcnZpY2VfdGVzdC5kYXJ0",
+      "upstreamBlob": "13448d0e2e9febebef2c705ac656f8288c1a30a1",
+      "originalSha256": "00678e61d32cb87b490e63f00155746e2e72f9f0adce81dd2025c231c96d406e",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingOnlineTranslationTest.kt",
+      "adaptedSha256": "4c9ae16545ce8c631ee7ecfd5cb920b00723afd366a76996c261b3fcf4745e2d"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvbWFuZ2FfdHJhbnNsYXRpb24vbWFuZ2FfdHJhbnNsYXRpb25fY3JlZGVudGlhbF9zdG9yZV90ZXN0LmRhcnQ=",
+      "upstreamBlob": "ba560ad8496454d909946bb987d4fa15c5500575",
+      "originalSha256": "7f1a9acaee197574ae026214dbd1753229680a736abe65c161fab7b5ab2f2358",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingOnlineTranslationTest.kt",
+      "adaptedSha256": "4c9ae16545ce8c631ee7ecfd5cb920b00723afd366a76996c261b3fcf4745e2d"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvdHJhbnNsYXRpb24vcGxhaW5fdGV4dF90cmFuc2xhdGlvbl9zZXJ2aWNlLmRhcnQ=",
+      "upstreamBlob": "dd639a79ccbc04dff94755af73f2efd3e93f12e2",
+      "originalSha256": "a1fa83ff277ba8d7347d1863e1cede3883a42e3b19365f5a264725698bc8046f",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingOnlineTranslation.kt",
+      "adaptedSha256": "2ae5e8b0547c865ca8800a548e2f887a777b21155f289be423e2c18b719a3b6d"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3RyYW5zbGF0aW9uL3BsYWluX3RleHRfdHJhbnNsYXRpb25fc2VydmljZV90ZXN0LmRhcnQ=",
+      "upstreamBlob": "a83b9bb57892c16e56ba9613a6d6a5ba9f38d8fa",
+      "originalSha256": "1a8058a829d00097f8ae00c80841943690df5d0159f36ffce4c701d10732855c",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingOnlineTranslationTest.kt",
+      "adaptedSha256": "4c9ae16545ce8c631ee7ecfd5cb920b00723afd366a76996c261b3fcf4745e2d"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderTranslationDialog.kt",
+      "adaptedSha256": "6f92407dd14b8497fa916d03bfa7fb6abcf594ae69e34b25d6b446322c754395"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderTranslationPage.kt",
+      "adaptedSha256": "09211b73d2c5b30cddfecabceb38963e32d548c2c92501ec8001ef1129116130"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV9wYWdlX3RyYW5zbGF0aW9uX292ZXJsYXkuZGFydA==",
+      "upstreamBlob": "89bbdb849f4c0dc58e3ed4b9dd15fecc1d453c73",
+      "originalSha256": "6e4d848cc614f048bd5052d9f567127c88a5fe1fc5f800b5ac0ef6c6557d9779",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingTranslationOverlay.kt",
+      "adaptedSha256": "ce8b6aec6c5b52a43f7d884ca177e4331b560b01fa5203efdbf3746524f35bd7"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvbWFuZ2FfdHJhbnNsYXRpb24vbWFuZ2FfcGFnZV90cmFuc2xhdGlvbl9vdmVybGF5X3Rlc3QuZGFydA==",
+      "upstreamBlob": "c7bbf8a4e293a2c1d753112e7ef3485ae4ce1f76",
+      "originalSha256": "95073e517b08729e4c91e6ddcbd83c91ee031e5671ac741a878418e75247ffb4",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingTranslationOverlayTest.kt",
+      "adaptedSha256": "872a876f3d73feb3c66d452d4f84081a2aff323a673d16ca0088b62894f2eb58"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV90cmFuc2xhdGlvbl9hcHBlYXJhbmNlX3NoZWV0LmRhcnQ=",
+      "upstreamBlob": "939e871c96e49e625021588ee4e3d7400d5a506b",
+      "originalSha256": "25c0abc595403344923425d606f977e199731177fcd8252c723403ef14a64ade",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReaderTranslationAppearanceDialog.kt",
+      "adaptedSha256": "00abbb9f126f4bbee2dbeaffcf0467fc98a3ce342064b7d278359c5c20509c97"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9yZWFkZXIvbWFuZ2FfdHJhbnNsYXRpb25fYXBwZWFyYW5jZV9zaGVldF90ZXN0LmRhcnQ=",
+      "upstreamBlob": "92df67f9dbe1314e56a26391c254de1ee55e8a49",
+      "originalSha256": "cb95732762307036f2c1854a0085f136585785eb0082177c8909dd3d9935873c",
+      "target": "app/src/test/java/com/anilili/data/reading/ReaderTranslationPreferencesTest.kt",
+      "adaptedSha256": "22cbabfb0a04c782e47aea2877697d2599eea8e760dd42cd6bedc5994dbcffa4"
+    }
+  ],
+  "readingTranslationServicePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV9wYWdlX3RyYW5zbGF0aW9uX3NlcnZpY2UuZGFydA==",
+      "upstreamBlob": "b5bef386d538fdda2b33435dffce639f4ba4aa76",
+      "originalSha256": "af4d4971ac21ad39662d720c940faa4ceca41777c38f72461fea09733019db4b",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingPageTranslationService.kt",
+      "adaptedSha256": "664728663b9827f2c4c0ae3670cb9faff63438b21712eeecf0b92fe853373536"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvbWFuZ2FfdHJhbnNsYXRpb24vbWFuZ2FfcGFnZV90cmFuc2xhdGlvbl9zZXJ2aWNlX3Rlc3QuZGFydA==",
+      "upstreamBlob": "fe74b9fe17fb7491a22f69a4c46da4a6e2b882bf",
+      "originalSha256": "359d99534397f95663d391a91e7a144485a7ef2ca59ae90eabf4fe5ff54c8191",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingPageTranslationServiceTest.kt",
+      "adaptedSha256": "ee0644b73ebb66fefaf334a1be53c8fc1a5bb36cba6f414db0f4a713fb0f0d0c"
+    }
+  ],
+  "incognitoPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcHJpdmFjeS9pbmNvZ25pdG9fbW9kZS5kYXJ0",
+      "upstreamBlob": "0042f10c4e14d099557f75d47ca43deae24e88df",
+      "originalSha256": "4924ba735d321e8f5bb624e7dc908f0163c9cd2356dc3e1304a762d64a8fb5d5",
+      "target": "app/src/main/java/com/anilili/data/privacy/IncognitoMode.kt",
+      "adaptedSha256": "4dcc88550f564bb695151cadd78ab3efc759fd55a72c263e87fe652ccf717a1a"
+    }
+  ],
+  "continuousReaderPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceImageStrip.kt",
+      "adaptedSha256": "bc42e2917308c46027b0997e02165ca0595f2a63ad8ed04ccba73bc19fc93572"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceStripLayout.kt",
+      "adaptedSha256": "cdb38e86cef5cf8fcc33642a7fb97539fbc110a89c7318c75872773b149e5746"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9tYW5nYV9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
+      "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceContinuousPages.kt",
+      "adaptedSha256": "24a638acc68ae80ae445bf5b624526e336f9e18b36c06b7a53c1c3b51df5f998"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
+      "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
+      "target": "app/src/main/java/com/anilili/data/reading/SourceStripPages.kt",
+      "adaptedSha256": "ba1a0de6462b1bbd9f7f57bf9527986f06cdd26c4fbe0a667f7c92038c35bf43"
+    }
+  ],
+  "chapterSourcePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2J6X2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "fe46ed9aaa3e0d2ffaa6d60993c8873a55320c08",
+      "originalSha256": "23cb8127ccb1b9dc04435b124c9fde6299b75d54259fc21a551def7404ba8f0f",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterSource.kt",
+      "adaptedSha256": "fe9f3e76719f6644fe5816cd923ca89f9f191864c494ace3437b940816b62189"
+    }
+  ],
+  "novelIllustrationPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/ui/sources/NovelBookPages.kt",
+      "adaptedSha256": "089bf6871a85be48ea19eb0e994b2f44dcdad684f31a8043d78e7a194192f033"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/data/reading/NovelDocument.kt",
+      "adaptedSha256": "a8f48f7e90a7143f2d8251ec3175fcd5f5cca137e7021f1624ba51710c07d83d"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/ui/sources/SourceNovelReader.kt",
+      "adaptedSha256": "c9123ce476a3531f58e5801b8b3b02ea7ead8996db045bf58301e29791203cfb"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/ui/sources/NovelIllustrationView.kt",
+      "adaptedSha256": "9cbefc0259b10a44d4e625849d4ac05d2c3f3c5e90f55e5af9c6b309f71ff7c1"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9yZWFkZXIvbm92ZWxfcmVhZGVyX3Rlc3QuZGFydA==",
+      "upstreamBlob": "6f9972b1318c38de61ce708afcb2cb8b4d7b2842",
+      "originalSha256": "4b5e6202661b0a2ff7be961c3fa98cf8f838be1c86bfe0f5e90759462f0d3409",
+      "target": "app/src/test/java/com/anilili/data/reading/NovelDocumentTest.kt",
+      "adaptedSha256": "e519e66be61bb51ca7609c8757fc72a505331aed76c92aabfa725fb20a1d2453"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9yZWFkZXIvbm92ZWxfcmVhZGVyX3Rlc3QuZGFydA==",
+      "upstreamBlob": "6f9972b1318c38de61ce708afcb2cb8b4d7b2842",
+      "originalSha256": "4b5e6202661b0a2ff7be961c3fa98cf8f838be1c86bfe0f5e90759462f0d3409",
+      "target": "app/src/test/java/com/anilili/data/extensions/SourceNovelIllustrationsTest.kt",
+      "adaptedSha256": "a984a5992bd76bb0ecc0c733b1fe359da5e9f14862aa484cbbb3aa3eaa268eea"
+    }
+  ],
+  "readingDownloadPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZC5kYXJ0",
+      "upstreamBlob": "e103f5f2434375d6424cc711105219242f943139",
+      "originalSha256": "70ac344a3a82f56ca9fbde565c591922188dcc55c69382818ffbfca8948d61d5",
+      "target": "app/src/main/java/com/anilili/data/model/ReadingDownload.kt",
+      "adaptedSha256": "2786bce7505ab8c54cb4d8c4e2242fb000c920f798a7b6c2f1dbd607fe01a72b"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZF9zdG9yZS5kYXJ0",
+      "upstreamBlob": "1cb76a9d483c449f456d804e2cdcb8ce39fb7fe3",
+      "originalSha256": "74264b0786e99220cbf579151cb6d4a24dd16ed879206df0b71f4edfc13431a7",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingDownloadStore.kt",
+      "adaptedSha256": "19f63d0bebc89db2cb15730a2670b00ac01fbefac65ea492753b87ebaff2537b"
+    },
+    {
+      "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkX3Rlc3QuZGFydA==",
+      "upstreamBlob": "eb537e971743ae8bd31931ccdfeccafc49c710e0",
+      "originalSha256": "c84ff23ae3e15eb32f7eb58ebe1cc037c2525048ad99740c3630335af0f1e9ea",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt",
+      "adaptedSha256": "d5f313d755b7f0e1a25f45e6f5946d2c9c36837b588904158b4947d12d712187"
+    }
+  ],
+  "archivePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2J6X2ltYWdlLmRhcnQ=",
+      "upstreamBlob": "fe46ed9aaa3e0d2ffaa6d60993c8873a55320c08",
+      "originalSha256": "23cb8127ccb1b9dc04435b124c9fde6299b75d54259fc21a551def7404ba8f0f",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterFiles.kt",
+      "adaptedSha256": "c6b812afbf8bae832209c0b3e6d5fda909a41f58e857821b6a6e7f8e3927b711"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZF9zdG9yZS5kYXJ0",
+      "upstreamBlob": "1cb76a9d483c449f456d804e2cdcb8ce39fb7fe3",
+      "originalSha256": "74264b0786e99220cbf579151cb6d4a24dd16ed879206df0b71f4edfc13431a7",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterFiles.kt",
+      "adaptedSha256": "c6b812afbf8bae832209c0b3e6d5fda909a41f58e857821b6a6e7f8e3927b711"
+    },
+    {
+      "sourcePathB64": "dGVzdC9kb3dubG9hZC9jYnpfdGVzdC5kYXJ0",
+      "upstreamBlob": "46f2aa5fadd11f40656afbfede82ab10066c4949",
+      "originalSha256": "5a0d229030bb3c50d0a76d443c0090914d73ebaa9a8c1f5648b6bd23684a294c",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingChapterFilesTest.kt",
+      "adaptedSha256": "212fbe7351892206777ed9900b437339eb4de0aa23d1440843606e6c4d263c8c"
+    }
+  ],
+  "downloadQueuePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZGVyLmRhcnQ=",
+      "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
+      "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingDownloadQueue.kt",
+      "adaptedSha256": "6b5b3f452181d791a82ff62735aadc9d5d65da1fb691372edcaa679f0657f926"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvZG93bmxvYWQvY2hhcHRlcl9kb3dubG9hZGVyLmRhcnQ=",
+      "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
+      "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
+      "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
+      "adaptedSha256": "b86f7ed6da59b07151d98ccddaf183552e93a81d6a9772b5a5f589756177d2d0"
+    },
+    {
+      "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
+      "upstreamBlob": "9869a297e8d4a1fa8dc37086d053e762f83addb5",
+      "originalSha256": "14998881cbee377e7238a6517dadfd544230385fdf6cc9278a1bd4ccab8737f5",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadQueueTest.kt",
+      "adaptedSha256": "688268b90b2028733c6250504de8dbc0bf88ab00edf4630a51479e0ed3c7cb53"
+    }
+  ],
+  "downloadSelectionPorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2RldGFpbC9jaGFwdGVyX2Rvd25sb2FkX3NlbGVjdGlvbi5kYXJ0",
+      "upstreamBlob": "6209dfe20e4dd80ebf4b268aaadf27c0cee4e5e8",
+      "originalSha256": "dd98d2330347019dc4e6966d96a9ade711489706b008ccfe54cd1cc763b57ba5",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingDownloadSelection.kt",
+      "adaptedSha256": "1afe628eb5ffe8198f4622b10d1d434ed1fbb54019a346c0220d0bc22dbfc5cf"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9kZXRhaWwvY2hhcHRlcl9kb3dubG9hZF9zZWxlY3Rpb25fdGVzdC5kYXJ0",
+      "upstreamBlob": "806b1689893fb848833022b2807946817741a396",
+      "originalSha256": "8fcaf7eb0e41b6b81091c4b8699b6eaff1033d10a83d76ed94720c72c3667348",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadSelectionTest.kt",
+      "adaptedSha256": "c7fbf7b69a48e04de0f91cf9f57006595ac7024f9ee0b602ea9693f1d03ab9d5"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2RldGFpbC9jaGFwdGVyX2Rvd25sb2FkX3JhbmdlX3NoZWV0LmRhcnQ=",
+      "upstreamBlob": "5ed5f07dd1f169d95af9534ca62b090ff3a0ca83",
+      "originalSha256": "bcbd6d78c15d31e070ed0acfb63ba1c451c0dd256fddd1ba2ba246709f0a1edd",
+      "target": "app/src/main/java/com/anilili/ui/sources/ReadingDownloadDialog.kt",
+      "adaptedSha256": "57fdb7a2363c1a100db1ca4f7950fb69bd8d7df902eaa80518c456f98f0f5893"
+    }
+  ],
+  "pageCachePorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9wYWdlX2ZpbGVfY2FjaGUuZGFydA==",
+      "upstreamBlob": "18fef36c056b8cc61209ad3a1e84d39185667210",
+      "originalSha256": "20297d74e24a0815077cd67d894c404a966b22b5b28d68cdc018fa1e7f5492ec",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourcePageCache.kt",
+      "adaptedSha256": "47bb52ada982afcf90abceca44a9df4608f23ebdc13e1e71d10d11bb3719c27e"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9wYWdlX2ZpbGVfY2FjaGUuZGFydA==",
+      "upstreamBlob": "18fef36c056b8cc61209ad3a1e84d39185667210",
+      "originalSha256": "20297d74e24a0815077cd67d894c404a966b22b5b28d68cdc018fa1e7f5492ec",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceImageRepository.kt",
+      "adaptedSha256": "120c1379ed7e7e221c4925e977d4a949f2006be66279a16f07935353b5ca4cc2"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcGFnZV9maWxlX2NhY2hlX3Rlc3QuZGFydA==",
+      "upstreamBlob": "29047dbf886e1f3a3bf8f8119d4e9d568553638b",
+      "originalSha256": "c3a08ff97fffb82789199fa1251416e3f96b97961dc58bbc12784b4282865828",
+      "target": "app/src/test/java/com/anilili/data/extensions/SourcePageCacheTest.kt",
+      "adaptedSha256": "4e4585f9c65b7afa4549e373bae24fe963b61ef47c1f82fda39a3fcf17b2af69"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcGFnZV9maWxlX2NhY2hlX3Rlc3QuZGFydA==",
+      "upstreamBlob": "29047dbf886e1f3a3bf8f8119d4e9d568553638b",
+      "originalSha256": "c3a08ff97fffb82789199fa1251416e3f96b97961dc58bbc12784b4282865828",
+      "target": "app/src/test/java/com/anilili/data/extensions/SourceImageRepositoryTest.kt",
+      "adaptedSha256": "9f077f3ea5be06a815d43a741de2768d373c4a44bcc45069967bed1b38beb000"
+    }
+  ],
+  "novelStylePorts": [
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/data/model/NovelInlineStyle.kt",
+      "adaptedSha256": "158cfbb04f9cc49796628e2a87caafd7f68650e049bcca26d8801691882100fa"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/data/extensions/SourceHtmlText.kt",
+      "adaptedSha256": "f66dda96b60fec8bf822d12fe560bf8feb187b9b3374ceee40e32db2245dec29"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/data/reading/NovelDocument.kt",
+      "adaptedSha256": "a8f48f7e90a7143f2d8251ec3175fcd5f5cca137e7021f1624ba51710c07d83d"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
+      "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
+      "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
+      "target": "app/src/main/java/com/anilili/data/reading/NovelWordSpacing.kt",
+      "adaptedSha256": "a6195d495ccbf64b0d6a08db906d2ab2f01619217af3c92174af058b2866f16f"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9yZWFkZXIvbm92ZWxfcmVhZGVyX3Rlc3QuZGFydA==",
+      "upstreamBlob": "6f9972b1318c38de61ce708afcb2cb8b4d7b2842",
+      "originalSha256": "4b5e6202661b0a2ff7be961c3fa98cf8f838be1c86bfe0f5e90759462f0d3409",
+      "target": "app/src/test/java/com/anilili/data/extensions/SourceStyledTextTest.kt",
+      "adaptedSha256": "0cdd555f25e6566287e4ea7f22758258260c6b3c58047dfdce84b7a0a58c699b"
+    },
+    {
+      "sourcePathB64": "dGVzdC9mZWF0dXJlcy9yZWFkZXIvbm92ZWxfcmVhZGVyX3Rlc3QuZGFydA==",
+      "upstreamBlob": "6f9972b1318c38de61ce708afcb2cb8b4d7b2842",
+      "originalSha256": "4b5e6202661b0a2ff7be961c3fa98cf8f838be1c86bfe0f5e90759462f0d3409",
+      "target": "app/src/test/java/com/anilili/data/reading/NovelInlineStyleTest.kt",
+      "adaptedSha256": "14ddcadbdbb2bdfa8343a1699af0c4147cbca612cd53aad1b7b38e56134166a9"
+    }
+  ],
+  "epubPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvZXhwb3J0L2VwdWJfd3JpdGVyLmRhcnQ=",
+      "upstreamBlob": "cacd3058b78bd7cf3f1f0e42c01e8fa54210ee47",
+      "originalSha256": "6e7618b0d703ce30b701d6b440845f16b5b21b229840b8e92d701faf3e919c2d",
+      "target": "app/src/main/java/com/anilili/data/reading/NovelEpub.kt",
+      "adaptedSha256": "e971f4ac012f0d0ff59c455c4f647eb95e2d07cf313fa913c1e36668a755d006"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvZXhwb3J0L2VwdWJfd3JpdGVyLmRhcnQ=",
+      "upstreamBlob": "cacd3058b78bd7cf3f1f0e42c01e8fa54210ee47",
+      "originalSha256": "6e7618b0d703ce30b701d6b440845f16b5b21b229840b8e92d701faf3e919c2d",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingNovelExport.kt",
+      "adaptedSha256": "4e971cbfd1d2de5ac276d03eeb9f3b44c43c0805d801a5e4e43058fe6cbdde79"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL2V4cG9ydC9lcHViX3dyaXRlcl90ZXN0LmRhcnQ=",
+      "upstreamBlob": "136f8f9529830c06912683db9c36e0cec6d72a08",
+      "originalSha256": "ba1f7d1ce50c6473d451c3012bba97abafba43457bf6a16c2082186e18341534",
+      "target": "app/src/test/java/com/anilili/data/reading/NovelEpubTest.kt",
+      "adaptedSha256": "d366e64680593ddf7f1171c38802eeb5a3c7b03572d4e528104d0c3cf9cf3162"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL2V4cG9ydC9lcHViX3dyaXRlcl90ZXN0LmRhcnQ=",
+      "upstreamBlob": "136f8f9529830c06912683db9c36e0cec6d72a08",
+      "originalSha256": "ba1f7d1ce50c6473d451c3012bba97abafba43457bf6a16c2082186e18341534",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingNovelExportTest.kt",
+      "adaptedSha256": "3764eff69c466c90b6d6506083e12bbe4916a3a04df99a86fd129b773cbf323d"
+    },
+    {
+      "sourcePathB64": "bGliL2ZlYXR1cmVzL2RldGFpbC9jaGFwdGVyX2Rvd25sb2FkX3JhbmdlX3NoZWV0LmRhcnQ=",
+      "upstreamBlob": "5ed5f07dd1f169d95af9534ca62b090ff3a0ca83",
+      "originalSha256": "bcbd6d78c15d31e070ed0acfb63ba1c451c0dd256fddd1ba2ba246709f0a1edd",
+      "target": "app/src/main/java/com/anilili/ui/downloads/ReadingEpubDialog.kt",
+      "adaptedSha256": "a6cb42bfb7e251c2058434fd393fd637a2110358112b4248937ac071f7f91ddb"
+    }
+  ],
+  "novelArtifactPorts": [
+    {
+      "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkX3Rlc3QuZGFydA==",
+      "upstreamBlob": "eb537e971743ae8bd31931ccdfeccafc49c710e0",
+      "originalSha256": "c84ff23ae3e15eb32f7eb58ebe1cc037c2525048ad99740c3630335af0f1e9ea",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingNovelFilesTest.kt",
+      "adaptedSha256": "d08bad19b14115013088e562e69264d5cc8ef782e9b4efedcd727c1ccb313c7a"
+    }
+  ],
+  "progressPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9yZWFkX3N0b3JlLmRhcnQ=",
+      "upstreamBlob": "7dd63735cd7e16913a28f0b24ce5da364db4a719",
+      "originalSha256": "594b2556e69b7ded472b8e6498246716b098c90e58694143b220ab4d76b5e794",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingProgressStore.kt",
+      "adaptedSha256": "46d26dab84d96316332f938e63b1a7a55f49db76796e7b3d14047abba6f84065"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZF9zdG9yZV90ZXN0LmRhcnQ=",
+      "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
+      "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
+      "adaptedSha256": "219bafd9398cf578bc755407cc4e156b128c93ff2bf651111fe787a674f249f3"
+    }
+  ],
+  "chapterNavigationPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9jaGFwdGVyX25hdi5kYXJ0",
+      "upstreamBlob": "eeb3bacc802199a1de8076c4a1f23e0ea957acbe",
+      "originalSha256": "0ee0dfc8c1aecd086c6b25f4db9e30b461ab1bb5c38e742857894202f64e8e29",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingChapterNavigation.kt",
+      "adaptedSha256": "571260f824d910da8cb639e024df96673f19323946ef0c964e474403773ba979"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvY2hhcHRlcl9uYXZfdGVzdC5kYXJ0",
+      "upstreamBlob": "e2fe320cf3d7601ad93263e8ab3dfe0a610abfad",
+      "originalSha256": "ed1426fc3177f28f061e23ce81ebdaef323e821acff1fad2022f7b2d1f99e848",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingChapterNavigationTest.kt",
+      "adaptedSha256": "a4bba385fbea19b7e5e82783cf82c02923dc6cef38e1428bc9111e4e3d821509"
+    }
+  ],
+  "subtitleSkewPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcGxheWJhY2svc3VidGl0bGVfZW5jb2RlX3NrZXcuZGFydA==",
+      "upstreamBlob": "0605e9c10dcb0f6e7a8a2444e1477b4d975f8df0",
+      "originalSha256": "2eab8d9a1babcea75d772511ecbc3f9e123b6bb234e6357c7ce73beacbc74bde",
+      "target": "app/src/main/java/com/anilili/playback/SubtitleEncodeSkew.kt",
+      "adaptedSha256": "527bea522111b786e2fde57c044b90fae29dbc44a4bd8260b388eff069f936aa"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3BsYXliYWNrL3N1YnRpdGxlX2VuY29kZV9za2V3X3Rlc3QuZGFydA==",
+      "upstreamBlob": "73e6c898e02ba0b3acdc03133a2e04d6fbaff69f",
+      "originalSha256": "6dd29660cc241ab27c937fb9577d6d19bc8d9dedf132f2757a4df5e7d11d0ed1",
+      "target": "app/src/test/java/com/anilili/playback/SubtitleEncodeSkewTest.kt",
+      "adaptedSha256": "1b7d022eea13a78efb2fcfa5a70de73ec0aaa852974f9b4cbe78b29876a1277b"
+    }
+  ],
+  "adaptations": [
+    "Extend the same verified chapter artifact and process queue to bounded plain UTF-8 novel text, retaining zero image counters and the exact existing text revision/offset. Reuse stored ZIP publication, integrity checks, source/account ownership and the existing native novel reader; schema1 image manifests without the optional text descriptor stay readable. Recover a completed publication before requiring private source locators, and remove duplicate staging only after the complete archive validates and DONE commits. Cleanup failure or retirement cannot downgrade a saved chapter, and profile changes during recovery do not turn old queued jobs into permanent source failures. Rich markup/inline resources and export remain separate required capabilities.",
+    "Connect individual and selected image chapter downloads, scanlator filters, searchable exact range endpoints, inclusive ranges and available-next selection to native Anilife controls. Stable bound download IDs skip aliases and already active/completed rows without merging fractional releases or editions. Global reading downloads use account-scoped indexed metadata pages, actual owned-file availability, the existing native tiled reader and guarded transactional progress; an offline open never invokes the source. Opaque configuration/group evidence gates sibling navigation, while older rows reopen individually. Bound archive handles and retire them before chapter-only deletion; preserve the video screen's saved state and all reading progress. Rich novel resources, destination export and complete offline parity still have their own acceptance work.",
+    "Adapt the process-owned single-chapter downloader and enqueue regressions to native transactional metadata, an encrypted per-job locator file, indexed FIFO selection, one batch enqueue, interrupted-only recovery and explicit retry. The graph reuses verified background source invocation and shared staged images with two or four page workers, storage headroom and one archive pack. Profile/account/source-setting changes and playback/foreground source work retire stale jobs. Cancellation joins workers before chapter-only cleanup and preserves completed records unless deletion is explicit. Image queue wiring is a dependency of the download/offline UI; novel resources, destination export and the complete feature remain separate acceptance work.",
+    "Adapt verified stored CBZ packing and single-page archive reads to private profile/account chapter directories and opaque page IDs. Copy validated native image leases into durable staged pages, preserve inputs on failure, publish the manifest last and authenticate its exact bytes with the download index. Verify the complete archive before platform ZIP parsing, then page size/CRC/SHA and current ownership on staged reads. Use one input stream at a time, bounded shared image staging, cancellable session ownership and fixed private-error messages. Existing good files are not replaced on failure. This image artifact owner is a dependency of the reading queue/UI; it does not add external archive import, novel resources or claim the complete offline feature yet.",
+    "Adapt the pinned chapter-download metadata/status/progress/copy/round-trip and interrupted-job behavior to a separate device-only account-scoped native database collection. Preserve locator-based download association across volatile raw chapter IDs, additionally binding origin/media/configuration/group evidence without storing raw locators or paths in metadata. Use indexed pagination/counts, atomic batches and explicit bounded startup recovery rather than normalizing active records on every read. Strict typed validation rejects unknown kinds and impossible completion metadata instead of silently treating them as manga. The schema4-to5 upgrade only adds this collection; it does not activate legacy/cloud migration. Owned files, verified archives, queue/UI/offline/export integration remain required separately.",
+    "Adapt pinned landscape spread grouping and its original pairing cases to the native page views, retaining logical source indices and RTL physical side order. Enable only by explicit profile preference in landscape paged modes. Divide the existing reader bitmap allowance across both sides, keep one-next-file staging and require both sides to draw before reporting the highest actual page/fraction. Retain per-side pan/zoom/tap input, whole-spread logical turns, cross-side remote focus, source authority and saved chapter transitions. Partial failures never complete an unseen side; portrait restore uses the actual source page rather than a spread index. Continuous image reading and other remaining reader work are separate.",
+    "Adapt pinned normalized tap zones, per-mode action customization/reset and original hit/mirroring/persistence fixtures to native reader preferences and house controls. Bound JSON bytes/nesting/zone geometry, retain last-zone precedence and unknown-action fallback, distinguish taps from drags/pinches/cancel/long press, and route chapter actions through existing saved transitions. Keep remote and accessible show-controls recovery available independently of touch mappings. Hidden chrome does not stop automatic reading. This does not claim true continuous image reading or the remaining full-reader features.",
+    "Adapt the pinned styled-range novel pagination and all five original test cases to a compact native character-offset index and measured native text layout. Bound probes and index allocation, preserve Unicode and whitespace, cancel retired layouts, and retain exact character anchors across book/scroll modes and typography changes. Keep source text plain and use existing reader controls/settings, including an accessible remote Menu action. Impossible layouts offer settings/scrolling without truncating content. Rich source markup, continuous image reading and offline integration remain separate required work.",
+    "Adapt the pinned novel reader's lazy in-reader chapter choice/current-row anchor to the existing native image and novel readers, retaining the exact source units and tested fractional/group ordering. Use house controls and the existing source transition owner. Serialize final save barriers so newer scroll ticks cannot replace them; retain failed final positions for explicit retry and distinguish retired account scopes. Keep the old reader until a successful save, with explicit retry/unsaved-return recovery after an actual storage failure. These native reliability changes do not claim the remaining pagination/rich/offline/continuous reading features.",
+    "Adapt the pinned automatic-reader pacing into a native monotonic frame clock: retain speed1-10, continuous15-260 logical pixels per second, paged14-1.5 second dwell, fractional carry,400ms touch grace and50ms delayed-frame clamp. Make the0.3-second ramp independent of refresh rate and never advance a paged view during touch pause. Use native frame/lifecycle ownership, house start/stop controls and persisted speed/control visibility; running is never persisted. Pause for actual reader loading/settings/touch, preserve normal progress ownership, stop at content end and resume with a fresh clock after foreground return. No draggable predecessor UI or Flutter ticker is copied.",
+    "Adapt opt-in reader volume-key dispatch from the pinned native dispatchKeyEvent/onPause and Dart lifecycle bridge to the actual native reader window, including dialog windows. Preserve press/repeat/release behavior, inversion and immediate pause/disposal release without intercepting mute or unrelated keys. Restore the actual previous callback and never overwrite a newer wrapper. Image page turns use their existing flush owner; novel reading scrolls the existing text viewport. TV retains remote controls and never captures volume keys. No Flutter channel, app-wide singleton or default-enabled interception is introduced.",
+    "Adapt the single-fetch page queue to a one-adjacent-file native window using the existing guarded private image staging owner. Complete an already-started read-ahead before a waiting foreground load, transfer matching bytes exactly once and discard obsolete adjacent bytes. Revalidate cached authority before use, retain cancellation/error cleanup and retry failed read-ahead through the normal page path. Stage only after a visible frame, stop/cancel/clear at the reader lifecycle boundary and do not enlarge bitmap caches. Multi-adjacent preload preferences and continuous-reader scheduling remain separate required work.",
+    "Extend the independent profile/title override behavior to LTR, RTL and vertically paged reading, retaining source page identities and fit overrides. Native swipe and remote-key handling advances only from the relevant pan boundary and excludes pinch gestures. Continuous webtoon scrolling and automatic tall-page detection remain separate required work; vertically paged reading is not presented as continuous mode.",
+    "Port the display/comfort subset of reader defaults, numeric coercion, background migration, independent title fit overrides, native fit geometry and standard colour matrices into existing profile-local storage and house controls. Restore the actual prior window brightness, awake flag, system bars and phone orientation on stop/disposal; TV does not lock orientation. Keep text anchors intact through word-spacing spans, style reflow and bounded large-font text subdivision. Retain current bitmap ownership and display loading truthfully. Remaining modes, auto-webtoon, double-page, custom tint, tap/volume/auto-scroll, pagination, translation and backup/cloud integration continue with their original cases; these subset ports do not claim the full preference/reader implementation.",
+    "Adapt the pinned page painter and non-restarting refinement throttle to a physical-pixel native viewport with counted displayed frame ownership. Finish an in-flight tile before catching up to the newest viewport; batch cached tile publication and keep gesture geometry immediate. Expose native fit/zoom/pan and keyboard page/scroll controls through house reader chrome. Opaque image anchors retain duplicate occurrence and exact within-page progress without exporting URLs or headers; whole-chapter fractions and legacy page resumes remain compatible. Reject delayed reading saves/manual marks transactionally after guest/account/profile changes. RTL/webtoon modes, preferences, prefetch/offline/history integration continue separately.",
+    "Adapt coarse-first tiled page ownership and physical-pixel viewport sampling to native bitmap leases, serialized byte-bounded detail caching and a bounded raster fallback. Preserve in-use frame references across eviction, close staging/decoder/cache owners deterministically and reject invalid dimensions/allocations. Keep the existing RAM policy and global image cache unchanged. Native reader/controller integration and the remaining scroll/prefetch cases are separate work; these primitives alone do not provide a reader.",
+    "Port chapter navigation and its test cases with exact decimal ordinals and normalized visible scanlator groups. Keep the selected group and hand over only to a further chapter number; labels count chapter ordinals rather than duplicate release rows. Sort fully numbered inputs stably before navigation; unnumbered extras retain explicit source order.",
+    "Adapt the pinned per-profile/source/title/chapter reading positions and manual-read behavior to the existing native transactional database, retaining private-session autosave suppression and the95% completion rule. Commit exact local position/manual flags with the existing portable summary fields; never export raw chapter locators. Use explicit media kind for novel permille and reset the count when unmarking so one-page chapters can be unread.",
+    "Bind native image resources to their invocation's current installation/profile/configuration authority. Stream private image staging through the same guarded source-only redirect/credential policy, bound bytes/files and validate sampled decoding before use. Preserve cancellation and remove partial files.",
+    "Adapt the pinned native BitmapRegionDecoder path directly, replacing Flutter channels and RGBA copies with leased native bitmap results. Clamp edge tiles with overflow-safe coordinates and bound decoded pixel allocations; page/file owners close deterministically. Full reader UI/progress/settings/offline integration continues separately.",
+    "Route message channels through bounded native host Promises with fixed failure messages.",
+    "Use per-source VM namespaces with prototype-free source/settings maps.",
+    "Release native timer work when clearing JavaScript timers.",
+    "Keep legacy browser/responseType hints within bounded HTTP text and discard source console messages.",
+    "Use standard JVM SHA256/AES-CTR and retained predecessor test vectors with bounded validated inputs.",
+    "Extract plain text using the bounded Jsoup parser with one entity decoding pass and optional paragraph boundaries; never render the result as HTML.",
+    "Decode ordered reading page/header references and chapter text off main with bounded URL/header/content validation; preserve literal text and structural legacy HTML extraction, ignore source-local filesystem paths and redact validation failures.",
+    "Retain the four source settings types and coercion/default rules with bounded forms, explicit unsupported-row notices and ambiguity rejection. Native Anilife controls save edits atomically to encrypted origin/profile-bound settings and preserve unknown fields.",
+    "Adapt source media/detail/unit contracts to typed native identities, retaining optional metadata, independent source paging and fractional/grouped chapter order. Source claims do not grant tracker identity. Guard exact origin/profile before source invocation and reject retired invocation receipts after decoding; raw locators/headers remain private and outside portable references. This bounded initial adapter does not claim every richer metadata/reader/video field yet.",
+    "Retain legacy getText precedence and raw HTML-string responses, structurally sanitizing legacy HTML while preserving explicit text payloads verbatim. Forward category hints and fall back between episode/chapter methods only when the primary is absent.",
+    "Adapt installed-source updates through the same verified installer as manual updates, preserving selected origins and failed working versions. A bounded unique WorkManager job yields to foreground work, checkpoints an opaque owner cursor for fairness and skips the exact package rejected by a manual rollback. Native ecosystem updates follow their respective adapters."
+  ]
+}

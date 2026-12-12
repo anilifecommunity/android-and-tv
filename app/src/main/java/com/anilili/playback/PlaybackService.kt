@@ -281,7 +281,11 @@ class PlaybackService : MediaSessionService() {
         // it, and it only rewrites one that is unmistakably Kwik's — see its own notes for why an
         // implicit IV is wrong there and how quietly it fails.
         val playbackDataSource = DataSource.Factory {
-            KwikPlaylistDataSource(
+            val sourceKey = activeSourceProxyKey
+            if (sourceKey != null) SourceProxyDataSource(
+                DefaultDataSource.Factory(this, OkHttpDataSource.Factory(LocalStreamProxy.sourceCalls(sourceKey))
+                    .setUserAgent(activeUserAgent)).createDataSource(), sourceKey,
+            ) else KwikPlaylistDataSource(
                 UniqueStreamKeyDataSource(
                     FlixcloudPlaylistDataSource(localAwareDataSource.createDataSource()) {
                         activePlaylistKey
@@ -372,6 +376,26 @@ class PlaybackService : MediaSessionService() {
             .setBitmapLoader(ArtworkBitmapLoader.default(this))
             .setSessionActivity(sessionActivity(null))
             .setCallback(object : MediaSession.Callback {
+                override fun onSetMediaItems(
+                    session: MediaSession,
+                    controllerInfo: MediaSession.ControllerInfo,
+                    mediaItems: List<MediaItem>,
+                    startIndex: Int,
+                    startPositionMs: Long,
+                ): com.google.common.util.concurrent.ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                    val remote = castRoute?.player
+                    if (remote != null && activePlayer === remote && mediaItems.isNotEmpty() &&
+                        !CastStreamRouting.canCastQueue(mediaItems, activePlaylistKey, activeSourceProxyKey)
+                    ) {
+                        // An already connected receiver must not see a newly opened local URI.
+                        remote.stop()
+                        remote.clearMediaItems()
+                        switchPlaybackPlayer(remote, player, localEpisodeAwarePlayer)
+                        castRoute?.endSession()
+                    }
+                    return super.onSetMediaItems(session, controllerInfo, mediaItems, startIndex, startPositionMs)
+                }
+
                 // A paused-but-loaded session normally resumes on any KEYCODE_MEDIA_PLAY —
                 // including ones a Bluetooth headset or car fires on reconnect, which made
                 // paused audio restart in the background "by itself". While the app is
@@ -515,6 +539,8 @@ class PlaybackService : MediaSessionService() {
 
                     override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                         if (activePlayer !== source) return
+                        if (mediaItem == null && activeSourceProxyKey != null)
+                            com.anilili.data.AppGraph.sourceVideoPlayback.releaseOtherThan(null)
                         DiagnosticsLog.event(
                             "PlaybackService media transition reason=$reason " +
                                 "mediaId=${mediaItem?.mediaId?.take(120) ?: "none"}",
@@ -594,7 +620,7 @@ class PlaybackService : MediaSessionService() {
      */
     private fun handOverToReceiver(from: Player, to: Player, sessionPlayer: Player) {
         val outgoing = List(from.mediaItemCount) { from.getMediaItemAt(it) }
-        if (!CastStreamRouting.canCastQueue(outgoing, activePlaylistKey)) {
+        if (!CastStreamRouting.canCastQueue(outgoing, activePlaylistKey, activeSourceProxyKey)) {
             declineCast("items=${outgoing.size} keyedPlaylist=${activePlaylistKey != null}")
             return
         }
@@ -633,7 +659,7 @@ class PlaybackService : MediaSessionService() {
         DiagnosticsLog.event(
             "PlaybackService cast declined $reason receiver=${castRoute?.receiverDescription ?: "none"}",
         )
-        CastRouteStatus.reportPlayingHere("This server can't play on a TV. Try a different one.")
+        CastRouteStatus.reportPlayingHere("This media can't be cast. Continue here or use screen mirroring.")
         castRoute?.endSession()
     }
 
@@ -680,6 +706,11 @@ class PlaybackService : MediaSessionService() {
         if (activePlayer === to) return
         val outgoing = List(from.mediaItemCount) { from.getMediaItemAt(it) }
         val toRemote = to === castRoute?.player
+        // A delayed Cast probe must not transfer a source session opened while that probe was running.
+        if (toRemote && activeSourceProxyKey != null) {
+            declineCast("source-owned playback")
+            return
+        }
         // A receiver fetches these URLs itself and carries none of our headers, so the queue it is
         // handed is not the queue this device plays; see [CastStreamRouting].
         val mediaItems = if (toRemote) {
@@ -861,6 +892,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         DiagnosticsLog.event("PlaybackService.onDestroy")
+        if (activeSourceProxyKey != null) com.anilili.data.AppGraph.sourceVideoPlayback.releaseOtherThan(null)
         val closeCronet = synchronized(transportLock) {
             transportDestroyed = true
             shutdownCronet.also { shutdownCronet = null }
@@ -944,6 +976,9 @@ class PlaybackService : MediaSessionService() {
         @Volatile
         private var activeAvoidCronet: Boolean = false
 
+        @Volatile
+        private var activeSourceProxyKey: String? = null
+
         /**
          * Whether the current source is one long file rather than a list of segments.
          *
@@ -989,6 +1024,19 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        /** Main-thread snapshot before a source window closes or changes server. */
+        internal fun sourcePosition(key: String): Triple<String, Long, Long>? = activePlayer?.takeIf {
+            activeSourceProxyKey == key
+        }?.let { player -> player.currentMediaItem?.mediaId?.let { Triple(it,
+            player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L)) } }
+
+        internal fun stopSourcePlayback(key: String) {
+            if (activeSourceProxyKey == key) {
+                stopActivePlayback()
+                activeSourceProxyKey = null
+            }
+        }
+
         @Volatile
         private var suppressMediaButtonResume = false
 
@@ -1012,6 +1060,7 @@ class PlaybackService : MediaSessionService() {
         fun pauseActivePlayback() {
             DiagnosticsLog.event("PlaybackService.pauseActivePlayback")
             val active = activePlayer ?: return
+            if (activeSourceProxyKey != null) com.anilili.data.AppGraph.sourceVideoPlayback.run { capture(); flush() }
             if (active.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) {
                 DiagnosticsLog.event("PlaybackService.pauseActivePlayback skipped remote route")
                 return
@@ -1049,7 +1098,11 @@ class PlaybackService : MediaSessionService() {
             extraHeaders: Map<String, String> = emptyMap(),
             avoidCronet: Boolean = false,
             progressive: Boolean = false,
+            sourceProxyKey: String? = null,
         ) {
+            if (activeSourceProxyKey != null && activeSourceProxyKey != sourceProxyKey)
+                com.anilili.data.AppGraph.sourceVideoPlayback.releaseOtherThan(sourceProxyKey)
+            activeSourceProxyKey = sourceProxyKey
             activePlaylistKey = playlistKey
             activeAvoidCronet = avoidCronet
             activeProgressive = progressive

@@ -2,7 +2,7 @@ name: Dependency review
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, sd/2.0.0]
 
 permissions:
   contents: read

@@ -11,6 +11,8 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.anilili.data.AppGraph
+import com.anilili.data.device.hasConservativeMemoryBudget
+import com.anilili.data.device.imageMemoryCacheBytes
 import com.anilili.data.auth.AuthManager
 import com.anilili.data.auth.MalAuthManager
 import com.anilili.diagnostics.CrashReporter
@@ -119,6 +121,7 @@ class MiruroApp : Application(), ImageLoaderFactory {
         // First of the stores: a profile switch moves the account files into place, and nothing may
         // have opened them yet (Profiles.init).
         diagnosticsStep("Profiles.init") { com.anilili.data.profiles.Profiles.init(this) }
+        diagnosticsStep("IncognitoMode.init") { com.anilili.data.privacy.IncognitoMode.init(this) }
         // Warmed on a background thread; the first challenged request is many seconds away and a
         // request that arrives before this lands simply finds no stored clearance and asks again.
         diagnosticsStep("CloudflareClearanceStore.init") {
@@ -159,6 +162,7 @@ class MiruroApp : Application(), ImageLoaderFactory {
         // After SettingsStore, whose switch the check consults before it fetches anything.
         diagnosticsStep("AnnouncementManager.init") { AnnouncementManager.init(this) }
         diagnosticsStep("AnnouncementScheduler.schedule") { AnnouncementScheduler.schedule(this) }
+        diagnosticsStep("SourceUpdateScheduler.schedule") { com.anilili.data.extensions.SourceUpdateScheduler.schedule(this) }
         // The launcher icon follows the accent, but only switches once the app is out of sight:
         // some launchers redraw or drop the icon when its entry moves (AppIcon).
         diagnosticsStep("AppIcon observer") {
@@ -198,7 +202,7 @@ class MiruroApp : Application(), ImageLoaderFactory {
         .okHttpClient { AppGraph.httpClient.newBuilder().cache(null).build() }
         .memoryCache {
             MemoryCache.Builder(this)
-                .maxSizePercent(if (AppGraph.isTv) 0.12 else 0.25)
+                .maxSizeBytes(imageMemoryCacheBytes(Runtime.getRuntime().maxMemory(), AppGraph.isTv, hasConservativeMemoryBudget(this)))
                 .build()
         }
         .diskCache {

@@ -4,9 +4,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class TvFocusHandoffTest {
+    @Test
+    fun focusElementEqualityKeepsTheSameTargetAndDistinguishesReplacementTargets() {
+        val target = TvFocusTarget()
+        val first = Modifier.tvFocusTarget(target)
+        val repeated = Modifier.tvFocusTarget(target)
+        assertEquals(first, repeated)
+        assertEquals(first.hashCode(), repeated.hashCode())
+        assertNotEquals(first, Modifier.tvFocusTarget(TvFocusTarget()))
+    }
+
     @Test
     fun noTargetLeavesTheChainAlone() {
         // Phones and the routes with nowhere named to go pass null through the same parameter.

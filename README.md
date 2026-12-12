@@ -13,6 +13,12 @@ Anilife is a community-maintained Kotlin and Jetpack Compose anime client for ph
 Android TV, Google TV, and Fire TV. The project supports Android 5.1 / Fire OS 5 (`minSdk 22`),
 including 32-bit ARM devices.
 
+The 2.0 development reader includes optional, explicit translation with Google Translate,
+Gemini or Groq. [Google Translate](https://cloud.google.com/translate) powers its Google
+translation options. On-device recognition requires supported Android and Google Play services;
+offline text translation is available only on eligible personal devices. Online text is sent only
+after the viewer selects and acknowledges a provider. Original pages remain available.
+
 > [!IMPORTANT]
 > Download APKs only from this repository's GitHub Releases page. Prereleases are tester builds;
 > verify the published checksums and signing information before installing them.
@@ -104,10 +110,10 @@ and the [post-candidate milestone](https://github.com/anilifecommunity/android-a
 
 ## Licence and content boundary
 
-Anilife is source-available under the [Anilife Source-Available License 1.0](LICENSE). Personal,
-non-commercial use and contribution forks are permitted; redistribution, sale, commercial use,
-independent releases, and hosted copies are not. This is not an OSI-approved open-source licence.
-Earlier commits and releases keep the licence under which they were originally published.
+The Anilife 2.0.0 development source is licensed under [GNU GPL version 3](LICENSE)
+(`GPL-3.0-only`). You may use, modify and redistribute it under those terms, including providing
+the corresponding source when distributing binaries. Earlier commits and releases retain the
+licence under which they were published; this does not change the terms of the existing 0.1.x APKs.
 
 Third-party anime, artwork, subtitles, streams, libraries, trademarks, and provider APIs remain
 under their own terms. The repository licence grants no rights to that material.

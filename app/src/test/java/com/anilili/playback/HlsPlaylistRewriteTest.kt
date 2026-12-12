@@ -3,7 +3,9 @@ package com.anilili.playback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import com.anilili.data.extensions.SourceVideoResource
 
 class LooksLikeHlsPlaylistTest {
     @Test
@@ -43,6 +45,45 @@ class RewriteHlsPlaylistTest {
     private val register: (String) -> String = { url ->
         registered += url
         "http://127.0.0.1:9000/t${registered.size}"
+    }
+
+    @Test fun strictSourceManifestsValidateEveryReferenceBeforeRegisteringAnyResource() {
+        val unsafe = listOf("file:///private/key", "content://private/key", "data:text/plain,key", "http://cdn.example/key", "https://127.0.0.1/key",
+            "https://user:private@cdn.example/key")
+        for (address in unsafe) {
+            val playlist = "#EXTM3U\nfirst.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"$address\"\nlast.ts"
+            try { rewriteHlsPlaylist(playlist, "https://cdn.example/master.m3u8", register, strict = true); fail("Unsafe source reference escaped") }
+            catch (_: IllegalArgumentException) { }
+            assertTrue(registered.isEmpty())
+        }
+    }
+
+    @Test fun strictSourceManifestsRejectUnknownAndMalformedUriAttributes() {
+        val tags = listOf("#EXT-X-CONTENT-STEERING:SERVER-URI=\"https://cdn.example/steer\"", "#EXT-X-KEY:URI=file:///private/key",
+            "#EXT-X-KEY:URI=\"\"", "#EXT-X-KEY:URI=\"unfinished", "#EXT-X-KEY:URI=\"one.key\",URI=\"two.key\"")
+        for (tag in tags) {
+            try { rewriteHlsPlaylist("#EXTM3U\nfirst.ts\n$tag", "https://cdn.example/master.m3u8", register, strict = true); fail("Unsupported source URI tag escaped") }
+            catch (_: IllegalArgumentException) { }
+            assertTrue(registered.isEmpty())
+        }
+    }
+
+    @Test fun strictSourceManifestsRetainClosedCaptionsAndRewriteAllSupportedFetches() {
+        val text = "#EXTM3U\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",INSTREAM-ID=\"CC1\"\n#EXT-X-KEY:URI=\"key.bin\",METHOD=AES-128\nsegment.ts"
+        val rewritten = rewriteHlsPlaylist(text, "https://cdn.example/folder/master.m3u8", register, strict = true)
+        assertEquals(listOf("https://cdn.example/folder/key.bin", "https://cdn.example/folder/segment.ts"), registered)
+        assertTrue(rewritten.contains("INSTREAM-ID=\"CC1\"")); assertFalse(rewritten.contains("key.bin")); assertFalse(rewritten.contains("segment.ts"))
+    }
+
+    @Test fun sourceResourceRolesDistinguishVariantSubtitleKeyAndMediaFetches() {
+        val roles = mutableListOf<Pair<String, SourceVideoResource>>()
+        val playlist = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n\nvariant.m3u8\n" +
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,URI=\"sub.m3u8\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n" +
+            "#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\nseg.ts"
+        rewriteHlsPlaylist(playlist, "https://cdn.example/master.m3u8", { error("Source role omitted") }, strict = true,
+            registerResource = { address, role -> roles += address.substringAfterLast('/') to role; "http://127.0.0.1/token" })
+        assertEquals(listOf("variant.m3u8" to SourceVideoResource.MANIFEST, "sub.m3u8" to SourceVideoResource.SUBTITLE_MANIFEST,
+            "key" to SourceVideoResource.KEY, "init.mp4" to SourceVideoResource.MEDIA, "seg.ts" to SourceVideoResource.MEDIA), roles)
     }
 
     @Test

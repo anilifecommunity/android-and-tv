@@ -318,6 +318,7 @@ private enum class SettingsPicker {
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
+    onSourcesClick: () -> Unit,
     modifier: Modifier = Modifier,
     vm: ProfileViewModel = viewModel(),
 ) {
@@ -406,6 +407,9 @@ fun SettingsScreen(
     val releaseNotifications by SettingsStore.releaseNotifications.collectAsState()
     val announcements by SettingsStore.announcements.collectAsState()
     val automaticDiagnostics by DiagnosticsUploadManager.automatic.collectAsState()
+    val incognito by com.anilili.data.privacy.IncognitoMode.active.collectAsState()
+    var incognitoBusy by remember { mutableStateOf(false) }
+    var incognitoError by remember { mutableStateOf(false) }
     val diagnosticDetail by SettingsStore.diagnosticDetail.collectAsState()
     val diagnosticsUploadStatus by DiagnosticsUploadManager.status.collectAsState()
     val hideAdultContent by SettingsStore.hideAdultContent.collectAsState()
@@ -1431,8 +1435,8 @@ fun SettingsScreen(
         SettingsPicker.DEFAULT_QUALITY -> MidnightChoicePicker(
             kicker = "Player",
             title = "Default quality",
-            explanation = "Picked automatically when an episode starts. Data Saver caps playback " +
-                "at 360p when possible and otherwise uses the closest available low resolution.",
+            explanation = "Resolution choices select that quality when each episode or movie starts, using the closest available quality when needed. " +
+                "Auto and Highest adapt to the connection. Data Saver adapts up to 360p when possible.",
             options = DefaultQuality.entries,
             selected = defaultQuality,
             label = { it.label },
@@ -2191,7 +2195,7 @@ fun SettingsScreen(
                 item(key = "Skip button") {
                     MidnightSettingSwitchRow(
                         title = "Skip button",
-                        description = "A one-press jump on the controls when a show has no skip timings",
+                        description = "Show the fixed +${skipButtonSeconds}s jump when no timed skip applies",
                         checked = showSkipButton,
                         onCheckedChange = SettingsStore::setShowSkipButton,
                     )
@@ -2453,6 +2457,10 @@ fun SettingsScreen(
             }
 
             settingsSection("servers", openSectionId) {
+                item(key = "Sources and repositories") {
+                    MidnightSettingRow(title = "Sources and repositories", description = "Installed sources, signed repositories and source choices",
+                        value = "Manage", onClick = onSourcesClick)
+                }
                 item(key = "Enabled servers") {
                     MidnightSettingRow(
                         title = "Enabled servers",
@@ -3052,6 +3060,22 @@ fun SettingsScreen(
             }
 
             settingsSection("data", openSectionId) {
+                item(key = "Incognito") {
+                    MidnightSettingSwitchRow(
+                        title = "Incognito",
+                        description = "Pause automatic search, viewing and reading history, progress, tracker updates and presence. Manual edits and diagnostics choices stay available.",
+                        checked = incognito,
+                        enabled = !incognitoBusy,
+                        onCheckedChange = { value -> scope.launch {
+                            incognitoBusy = true
+                            try { incognitoError = !com.anilili.data.privacy.IncognitoMode.set(value) }
+                            finally { incognitoBusy = false }
+                        } },
+                    )
+                }
+                if (incognitoError) item {
+                    MidnightInlineNotice("The privacy choice could not be saved. Incognito remains on. Check storage and try again.")
+                }
                 item(key = "Back up to a file") {
                     MidnightSettingRow(
                         title = "Back up to a file",

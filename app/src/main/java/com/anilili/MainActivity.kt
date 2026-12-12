@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
@@ -231,11 +233,15 @@ import com.anilili.errors.AnililiError
 import com.anilili.errors.report
 import com.anilili.ui.nav.AnililiLink
 import com.anilili.ui.nav.Routes
+import com.anilili.ui.nav.intentDataForDiagnostics
+import com.anilili.ui.nav.localVideoUri
+import com.anilili.ui.nav.routeForDiagnostics
 import com.anilili.ui.notifications.NotificationsScreen
 import com.anilili.ui.profile.ProfileScreen
 import com.anilili.ui.schedule.ScheduleScreen
 import com.anilili.ui.search.SearchScreen
 import com.anilili.ui.settings.SettingsScreen
+import com.anilili.ui.sources.SourcesScreen
 import com.anilili.ui.settings.UpdatePromptHost
 import com.anilili.ui.theme.MiruroTheme
 import com.anilili.ui.watch.DownloadedEpisodeScreen
@@ -252,6 +258,7 @@ class MainActivity : FragmentActivity() {
     private var inPictureInPicture by mutableStateOf(false)
     private var pendingRoute by mutableStateOf<String?>(null)
     private var pendingLink by mutableStateOf<AnililiLink?>(null)
+    private var pendingLocalVideo by mutableStateOf<String?>(null)
     private var pictureInPictureReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -271,8 +278,8 @@ class MainActivity : FragmentActivity() {
         DiagnosticsLog.snapshot(this, "MainActivity.afterSuper")
         DiagnosticsLog.event(
             "MainActivity intent action=${intent.action ?: "none"} " +
-                "data=${intent.dataString ?: "none"} categories=${intent.categories?.joinToString() ?: "none"} " +
-                "routeExtra=${intent.getStringExtra(Routes.EXTRA_ROUTE) ?: "none"}",
+                "data=${intentDataForDiagnostics(intent)} categories=${intent.categories?.joinToString() ?: "none"} " +
+                "routeExtra=${routeForDiagnostics(intent.getStringExtra(Routes.EXTRA_ROUTE))}",
         )
         // A launch from a television home screen is the one signal that reaches boxes running a
         // leanback launcher over a stock handheld image, where the ui mode says NORMAL forever.
@@ -286,6 +293,7 @@ class MainActivity : FragmentActivity() {
         pendingRoute = intent.getStringExtra(Routes.EXTRA_ROUTE)
         // Only a fresh activity: a recreated one was already taken where the link pointed.
         if (savedInstanceState == null) readLink(intent)
+        else pendingLocalVideo = localVideoUri(this, savedInstanceState.getString("pendingLocalVideo"), "video/*")
         // A fresh activity always opens on the splash, even in a process an earlier one left behind.
         if (savedInstanceState == null) com.anilili.ui.profiles.ProfilesUi.resetLaunchIntro()
         // "Who's watching?" on every launch, once there is more than one profile to choose from —
@@ -299,7 +307,7 @@ class MainActivity : FragmentActivity() {
         ) {
             com.anilili.ui.profiles.ProfilesUi.showPicker(atLaunch = true)
         }
-        DiagnosticsLog.event("MainActivity pendingRoute=${pendingRoute ?: "none"}")
+        DiagnosticsLog.event("MainActivity pendingRoute=${routeForDiagnostics(pendingRoute)}")
         openAnnouncement(intent)
         applyBenchmarkPin(intent)
         handleAuthRedirect(intent)
@@ -348,9 +356,14 @@ class MainActivity : FragmentActivity() {
                                 inPictureInPicture = inPictureInPicture,
                                 onPictureInPictureReadyChanged = ::setPictureInPictureReady,
                                 pendingRoute = pendingRoute,
-                                onRouteConsumed = { pendingRoute = null },
+                                onRouteConsumed = {
+                                    if (pendingRoute?.startsWith("local-video/") == true) intent.removeExtra(Routes.EXTRA_ROUTE)
+                                    pendingRoute = null
+                                },
                                 pendingLink = pendingLink,
                                 onLinkConsumed = { pendingLink = null },
+                                pendingLocalVideo = pendingLocalVideo,
+                                onLocalVideoConsumed = { pendingLocalVideo = null },
                             )
                             AllAnimeCaptchaHost()
                             CloudflareChallengeHost()
@@ -418,6 +431,9 @@ class MainActivity : FragmentActivity() {
                                     false -> AppLaunchSplash(onFinished = { showLaunchSplash = false })
                                 }
                             }
+                            if (launchSplashGone && !inPictureInPicture) com.anilili.ui.components.IncognitoIndicator(
+                                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
+                            )
                         }
                     }
                 } }
@@ -479,6 +495,11 @@ class MainActivity : FragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pendingLocalVideo", pendingLocalVideo)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -491,8 +512,8 @@ class MainActivity : FragmentActivity() {
         if (isLeanbackLaunch(intent.categories)) SettingsStore.recordLeanbackLaunch()
         openAnnouncement(intent)
         DiagnosticsLog.event(
-            "MainActivity.onNewIntent pendingRoute=${pendingRoute ?: "none"} " +
-                "action=${intent.action ?: "none"} data=${intent.dataString ?: "none"}",
+            "MainActivity.onNewIntent pendingRoute=${routeForDiagnostics(pendingRoute)} " +
+                "action=${intent.action ?: "none"} data=${intentDataForDiagnostics(intent)}",
         )
         handleAuthRedirect(intent)
     }
@@ -503,6 +524,14 @@ class MainActivity : FragmentActivity() {
      * left alone: the sign-in redirects arrive here as data too.
      */
     private fun readLink(intent: Intent?) {
+        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            localVideoUri(this, intent)?.let { uri ->
+                pendingRoute = null
+                pendingLink = null
+                pendingLocalVideo = uri
+                return
+            }
+        }
         val text = intent?.dataString ?: return
         if (!intent.data?.scheme.equals(AnililiLink.SCHEME, ignoreCase = true)) return
         // Reopening the app from Recents replays the intent that first started its task. That
@@ -515,6 +544,7 @@ class MainActivity : FragmentActivity() {
                     ?: reading.link.toUrl()
                 DiagnosticsLog.event("Link received $logged")
                 pendingLink = reading.link
+                pendingLocalVideo = null
             }
             is AnililiLink.Reading.Refused -> {
                 val failure = AnililiError.LINK_UNKNOWN.report(detail = reading.why)
@@ -710,39 +740,27 @@ internal enum class Tab(
     // it is watchlist statuses and progress, not a collection of things owned.
     MORE(Routes.MORE, "My List", "Mi lista", Icons.Default.CollectionsBookmark),
     DOWNLOADS(Routes.DOWNLOADS, "Downloads", "Descargas", Icons.Default.Download),
+    SOURCES(Routes.SOURCES, "Sources", "Fuentes", Icons.Default.Extension),
     SETTINGS(Routes.SETTINGS, "Settings", "Ajustes", Icons.Default.Settings),
     ;
 
     fun label(language: MenuLanguage): String = if (language.usesSpanish()) spanishLabel else englishLabel
 }
 
-/** Search is launched from Home's top action on phones; TV keeps it in the navigation rail. */
-/**
- * The destinations in the capsule, in the order they sit in it.
- *
- * Search sits second, beside Home, which is where the reference this bar is modelled on puts it.
- * It was last for a while for a reason that had since expired: Search used to be a disc of its own
- * off the right-hand end of the bar, and when it joined the capsule it kept the far edge so the
- * thumb would still find it where it had always been. That habit belonged to people who had used
- * the disc, and browsing pairs with searching far more often than it pairs with Settings, which is
- * what Search was sitting next to.
- *
- * Schedule is not here: it belongs to Home, whose top bar is where it sits. Five destinations is
- * what the icon-only bar holds with comfortable touch targets on narrow phones.
- */
-internal val phoneTabs = listOf(Tab.HOME, Tab.SEARCH, Tab.DOWNLOADS, Tab.MORE, Tab.SETTINGS)
-internal val cinemaTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.SCHEDULE, Tab.SETTINGS)
-internal val cinemaPhoneTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.DOWNLOADS, Tab.SETTINGS)
+/** Search, downloads and schedule stay reachable through Home; Sources sits before Profile. */
+internal val phoneTabs = listOf(Tab.HOME, Tab.MORE, Tab.SOURCES, Tab.SETTINGS)
+internal val cinemaTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.SCHEDULE, Tab.SOURCES, Tab.SETTINGS)
+internal val cinemaPhoneTabs = phoneTabs
 
 internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean): String = when {
+    this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
     !cinema -> label(language)
     this == Tab.SEARCH -> if (language.usesSpanish()) "Explorar" else "Browse"
-    this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
     else -> label(language)
 }
 
 private fun Tab.navigationIcon(cinema: Boolean): ImageVector =
-    if (cinema && this == Tab.SETTINGS) Icons.Default.Person else icon
+    if (this == Tab.SETTINGS) Icons.Default.Person else icon
 
 /**
  * Room the floating phone navigation capsule occupies above the system navigation inset — the
@@ -765,6 +783,8 @@ private fun MiruroRoot(
     onRouteConsumed: () -> Unit,
     pendingLink: AnililiLink?,
     onLinkConsumed: () -> Unit,
+    pendingLocalVideo: String?,
+    onLocalVideoConsumed: () -> Unit,
 ) {
     val deviceProfile = rememberAppDeviceProfile()
     val nav = rememberNavController()
@@ -868,7 +888,7 @@ private fun MiruroRoot(
 
     LaunchedEffect(pendingRoute) {
         pendingRoute?.takeIf { it.isNotBlank() }?.let { route ->
-            DiagnosticsLog.event("Consuming pending route=$route")
+            DiagnosticsLog.event("Consuming pending route=${routeForDiagnostics(route)}")
             // Tabs must go through navigateTab: a plain navigate pushes the tab on top of the
             // start destination, and the next Home tap then restores that entry as Home's state.
             if (route in Routes.tabRoutes) nav.navigateTab(route) else nav.navigate(route) { launchSingleTop = true }
@@ -889,6 +909,14 @@ private fun MiruroRoot(
         DiagnosticsLog.event("Opening link route=$route")
         nav.navigate(route) { launchSingleTop = true }
         onLinkConsumed()
+    }
+
+    LaunchedEffect(pendingLocalVideo) {
+        val uri = pendingLocalVideo ?: return@LaunchedEffect
+        com.anilili.ui.profiles.ProfilesUi.overlay.first { it == null }
+        SettingsStore.awaitLoaded()
+        nav.navigate(Routes.localVideo(uri))
+        onLocalVideoConsumed()
     }
 
     val context = LocalContext.current
@@ -1880,6 +1908,7 @@ private fun AppNavHost(
                         else nav.navigate(Routes.genreSearch(genre)) { launchSingleTop = true }
                     },
                     onNotificationsClick = { nav.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true } },
+                    onDownloadsClick = { nav.navigateTab(Routes.DOWNLOADS) },
                     tvPrimaryFocusTarget = tvHomePrimaryFocusTarget,
                     tvRefreshRequest = tvHomeRefresh,
                 )
@@ -1937,6 +1966,7 @@ private fun AppNavHost(
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route MORE content entered") }
                 TvTopNavigationInset {
                     ProfileScreen(
+                        onSourceVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
                         onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
                         onResume = { e ->
                             nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel))
@@ -1958,7 +1988,19 @@ private fun AppNavHost(
             }
             composable(Routes.SETTINGS) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route SETTINGS content entered") }
-                TvTopNavigationInset { SettingsScreen() }
+                TvTopNavigationInset { SettingsScreen(onSourcesClick = { nav.navigateTab(Routes.SOURCES) }) }
+            }
+            composable(Routes.SOURCES) {
+                TvTopNavigationInset { SourcesScreen(onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } }) }
+            }
+            composable(Routes.SOURCE_VIDEO) {
+                UnscaledUi {
+                    com.anilili.ui.sources.SourceVideoRoute(
+                        onBack = { if (!nav.popBackStack()) nav.navigateTab(Routes.SOURCES) },
+                        inPictureInPicture = inPictureInPicture,
+                        onPictureInPictureReadyChanged = onPictureInPictureReadyChanged,
+                    )
+                }
             }
 
             composable(
@@ -1976,6 +2018,18 @@ private fun AppNavHost(
                         downloadId = downloadId,
                         onBack = { nav.popBackStack() },
                     )
+                }
+            }
+
+            composable(
+                route = Routes.LOCAL_VIDEO,
+                arguments = listOf(navArgument(Routes.Arg.LOCAL_URI) { type = NavType.StringType }),
+            ) { entry ->
+                val uri = entry.arguments?.getString(Routes.Arg.LOCAL_URI) ?: return@composable
+                UnscaledUi {
+                    androidx.compose.runtime.key(uri) {
+                        com.anilili.ui.watch.LocalVideoScreen(uri = uri, onBack = { nav.popBackStack() })
+                    }
                 }
             }
 
