@@ -37,6 +37,8 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
     private val closed = AtomicBoolean(false)
     private val references: AtomicInteger = owner?.references ?: AtomicInteger(1)
 
+    fun isRetired(): Boolean = references.get() == 0
+
     /** The strip may retain live shared resources through an already retired view's handle. */
     fun retainShared(): SourceTiledPage? {
         val root = owner ?: this
