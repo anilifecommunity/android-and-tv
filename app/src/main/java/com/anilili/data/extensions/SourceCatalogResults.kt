@@ -133,7 +133,8 @@ internal suspend fun decodeSourceMediaDetail(origin: SourceCatalogOrigin, value:
 
 internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: MediaRef, value: JsonElement): List<SourceMediaUnit> = decodeCatalog {
     origin.requireOwned(media)
-    value.extensionArray(20_000).map { raw ->
+    val video = media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV)
+    val units = value.extensionArray(20_000).map { raw ->
         val row = raw as? JsonObject ?: error("Invalid source unit")
         val locator = row.locator()
         val id = row.sourceText("id", 8192)?.takeIf { it.isNotBlank() } ?: locator
@@ -142,9 +143,22 @@ internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: 
             val primitive = it as? JsonPrimitive ?: error("Invalid source ordinal")
             primitive.content.also { text -> require(text.length <= 64 && SOURCE_ORDINAL.matches(text)) }
         }
-        val unitId = "u-" + extensionSha256(extensionCanonical(JsonArray(listOf(JsonPrimitive(id), JsonPrimitive(locator), scanlator?.let(::JsonPrimitive) ?: JsonNull))))
+        val season = row.sourceCount("season")
+        val identity = if (video) listOf(JsonPrimitive("video-unit-v1"), JsonPrimitive(id),
+            season?.let(::JsonPrimitive) ?: JsonNull, ordinal?.let(::JsonPrimitive) ?: JsonNull, scanlator?.let(::JsonPrimitive) ?: JsonNull)
+        else listOf(JsonPrimitive(id), JsonPrimitive(locator), scanlator?.let(::JsonPrimitive) ?: JsonNull)
+        val unitId = "u-" + extensionSha256(extensionCanonical(JsonArray(identity)))
         SourceMediaUnit(origin.profileId, origin.configurationSha256, media, unitId, locator, row.sourceText("title")?.takeIf { it.isNotBlank() } ?: "Untitled unit", ordinal,
-            row.sourceCount("season"), scanlator, row.sourceText("date", 256), row.artwork("thumbnail", "thumbnailHeaders", origin.resourceAuthority),
+            season, scanlator, row.sourceText("date", 256), row.artwork("thumbnail", "thumbnailHeaders", origin.resourceAuthority),
             row.sourceText("description", 128 * 1024), row.sourceBoolean("filler"), row.sourceText("unavailable", 1024))
+    }
+    // Reused IDs with different locators are ambiguous; keep them separate rather than guessing a resume match.
+    val ambiguous = if (video) units.groupBy { it.unitId }.filterValues { group -> group.map { it.locator }.distinct().size > 1 }.keys else emptySet()
+    units.map { unit ->
+        if (unit.unitId !in ambiguous) unit else {
+            val id = "u-" + extensionSha256(extensionCanonical(JsonArray(listOf(JsonPrimitive(unit.unitId), JsonPrimitive(unit.locator)))))
+            SourceMediaUnit(unit.profileId, unit.configurationSha256, unit.media, id, unit.locator, unit.title, unit.ordinal,
+                unit.season, unit.scanlator, unit.date, unit.thumbnail, unit.description, unit.filler, unit.unavailable)
+        }
     }.distinctBy { it.unitId }
 }
