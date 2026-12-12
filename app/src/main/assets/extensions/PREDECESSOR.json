@@ -46,21 +46,21 @@
       "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
       "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "36e2b23c00091ec7996778f99956d6ab010a7c58f3279906f1f18eecd4d8ff22"
+      "adaptedSha256": "1a57310b52d91b94b047ccec9bd7808981682466d780bbd915830a9535e5a0f3"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL2VwaXNvZGUuZGFydA==",
       "upstreamBlob": "ee1e8d1d32317b04e5654748891ad78d08facc2d",
       "originalSha256": "6c4befe5b3bca403b0bec462cb5f8c1317ad00d29586bd1ce3e88d5f179ed94f",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "36e2b23c00091ec7996778f99956d6ab010a7c58f3279906f1f18eecd4d8ff22"
+      "adaptedSha256": "1a57310b52d91b94b047ccec9bd7808981682466d780bbd915830a9535e5a0f3"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2RldGFpbC5kYXJ0",
       "upstreamBlob": "200bf182618c295a9c8df5abcb196f7ab0e0f629",
       "originalSha256": "b49bfc8a50e87bca439bdad3b40070eef8709d10e267a2ed2d3a6f125b5095fc",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "36e2b23c00091ec7996778f99956d6ab010a7c58f3279906f1f18eecd4d8ff22"
+      "adaptedSha256": "1a57310b52d91b94b047ccec9bd7808981682466d780bbd915830a9535e5a0f3"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvYmFzZV9wcm92aWRlci5kYXJ0",
@@ -246,7 +246,7 @@
       "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
       "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
       "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterPicker.kt",
-      "adaptedSha256": "69ab9b2a4c62c9aab4773ab1ce2212ef307a3e538436287c3cf9296fb1c58e27"
+      "adaptedSha256": "3f0002accdc66d22af186b8907d63b7a870375980e128e69b8f4ce02b4d2d866"
     }
   ],
   "novelPaginationPorts": [

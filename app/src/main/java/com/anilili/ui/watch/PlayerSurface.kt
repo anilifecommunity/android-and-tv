@@ -337,6 +337,7 @@ fun PlayerSurface(
     /** The FILLER tag and its skip; null when this episode is not filler. */
     fillerSkip: PlayerFillerSkip? = null,
     sourceProxyKey: String? = null,
+    onShowEpisodePicker: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
@@ -2288,12 +2289,12 @@ fun PlayerSurface(
                 // Labelled pills rather than bare glyphs: which of these opens subtitles and which
                 // opens audio was previously something you found out by pressing one. The label is
                 // dropped again on the narrow tiers, where the row really has no room for it.
-                if (episodes.isNotEmpty() && onSelectEpisode != null) {
+                if (onShowEpisodePicker != null || episodes.isNotEmpty() && onSelectEpisode != null) {
                     PlayerActionPill(
                         label = "Episodes",
                         icon = Icons.AutoMirrored.Filled.ViewList,
                         onClick = {
-                            episodeDrawerExpanded = true
+                            if (onShowEpisodePicker != null) onShowEpisodePicker() else episodeDrawerExpanded = true
                             phoneControlsInteraction++
                         },
                     )
@@ -2779,7 +2780,7 @@ fun PlayerSurface(
                     DiagnosticsLog.event("PlayerSurface TV control captions")
                     captionsExpanded = true
                 },
-                onEpisodes = if (episodes.isNotEmpty() && onSelectEpisode != null) {
+                onEpisodes = onShowEpisodePicker ?: if (episodes.isNotEmpty() && onSelectEpisode != null) {
                     {
                         DiagnosticsLog.event("PlayerSurface TV control episodes")
                         episodeDrawerExpanded = true

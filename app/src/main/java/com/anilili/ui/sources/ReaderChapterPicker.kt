@@ -15,14 +15,15 @@ import com.anilili.ui.dialogs.*
 
 @Composable
 internal fun ReaderChapterPicker(chapters: List<SourceMediaUnit>, current: SourceMediaUnit,
-    onSelect: (SourceMediaUnit) -> Unit, onClose: () -> Unit) {
+    onSelect: (SourceMediaUnit) -> Unit, onClose: () -> Unit, title: String = "Chapters") {
     val scroll = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, chapters.indexOf(current) - 2))
     MidnightPage(onDismiss = onClose) {
-        Text("Chapters", style = MaterialTheme.typography.headlineSmall)
+        Text(title, style = MaterialTheme.typography.headlineSmall)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = scroll, contentPadding = PaddingValues(vertical = 12.dp)) {
             items(chapters, key = { it.unitId }) { chapter ->
                 MidnightSettingRow(chapter.title, value = if (chapter === current) "Current" else null,
-                    description = listOfNotNull(chapter.ordinal, chapter.scanlatorLabel, chapter.unavailable).distinct().joinToString(" · ").ifEmpty { null },
+                    description = listOfNotNull(chapter.season?.takeIf { chapter.media.kind in setOf(com.anilili.data.model.MediaKind.ANIME, com.anilili.data.model.MediaKind.TV) }?.let { "Season $it" },
+                        chapter.ordinal, chapter.scanlatorLabel, chapter.unavailable).distinct().joinToString(" · ").ifEmpty { null },
                     enabled = chapter.unavailable == null, onClick = { if (chapter === current) onClose() else onSelect(chapter) })
             }
         }
