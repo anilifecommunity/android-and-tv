@@ -21,12 +21,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /** Construct separately per source. Injected transports are for trusted test routing, never AppGraph's account client. */
 internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors().dns(AppDns).build()) : java.io.Closeable {
     @Volatile private var closed = false
-    private val client = transport.newBuilder()
-        .cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
-        .proxy(Proxy.NO_PROXY).dns(SourceNetworkGuard(transport.dns)).connectionPool(ConnectionPool())
-        .dispatcher(Dispatcher().apply { maxRequests = 2; maxRequestsPerHost = 2 })
-        .eventListener(EventListener.NONE).cache(null).followRedirects(false).followSslRedirects(false)
-        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
+    private val client = sourceHttpClient(transport)
 
     suspend fun fetch(payload: JsonObject): JsonElement = withContext(Dispatchers.IO) {
         check(!closed) { "Source HTTP broker is closed" }
@@ -93,9 +88,7 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
                     }
                     if (result.url.host != url.host) {
                         require(method in setOf("GET", "HEAD")) { "Cross-origin source body redirect refused" }
-                        headers = headers.newBuilder().apply {
-                            headers.names().filter { it.lowercase() !in REDIRECT_HEADERS }.forEach { removeAll(it) }
-                        }.build()
+                        headers = sourceCrossOriginHeaders(headers)
                     }
                     url = result.url
                 }
@@ -150,9 +143,21 @@ internal class SourceHttpBroker(transport: OkHttpClient = OkHttpClient.Builder()
 
     companion object {
         private const val MAX_RESPONSE = 4 * 1024 * 1024
-        private val REDIRECT_HEADERS = setOf("accept", "accept-language", "user-agent", "range")
     }
 }
+
+internal fun sourceHttpClient(transport: OkHttpClient): OkHttpClient = transport.newBuilder()
+    .cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
+    .proxy(Proxy.NO_PROXY).dns(SourceNetworkGuard(transport.dns)).connectionPool(ConnectionPool())
+    .dispatcher(Dispatcher().apply { maxRequests = 2; maxRequestsPerHost = 2 })
+    .eventListener(EventListener.NONE).cache(null).followRedirects(false).followSslRedirects(false)
+    .connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
+
+internal fun sourceCrossOriginHeaders(headers: Headers): Headers = headers.newBuilder().apply {
+    headers.names().filter { it.lowercase() !in SOURCE_CROSS_ORIGIN_HEADERS }.forEach { removeAll(it) }
+}.build()
+
+private val SOURCE_CROSS_ORIGIN_HEADERS = setOf("accept", "accept-language", "user-agent", "range")
 
 /** Shared request boundary for script fetches and native image/page references. */
 internal fun sourceRequestHeaders(values: JsonObject): Headers {
