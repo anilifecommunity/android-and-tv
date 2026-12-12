@@ -20,6 +20,7 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
     private val _saveFailed = MutableStateFlow(false)
     val saveFailed = _saveFailed.asStateFlow()
     private class Mark(val video: SourceVideoState, val position: Long, val duration: Long, val privateSession: Boolean)
+    private var lastMark: Mark? = null
     private val writer = ReadingProgressWriter<Mark>(scope, accept = { it.video.stamp == stamp() }, save = {
         save(it.video, it.position, it.duration, it.privateSession)
         _saveFailed.value = false
@@ -54,12 +55,19 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
 
     fun adopt(video: SourceVideoState, detail: SourceMediaDetail?, units: List<SourceMediaUnit>) {
         _state.value?.video?.takeUnless { it === video }?.let { release(it) }
+        lastMark = null
         _state.value = SourceVideoResume(video, detail, units)
     }
 
     fun position(video: SourceVideoState, url: String, position: Long, duration: Long, final: Boolean = false) {
         if (_state.value?.video !== video || video.stamp != stamp() || url != video.media.stream.url || position < 0 || duration < 0) return
-        writer.position(Mark(video, position, duration, video.privateSession || incognito()))
+        val hidden = video.privateSession || incognito()
+        val previous = lastMark
+        if (previous == null || previous.video !== video || previous.position != position || previous.duration != duration || previous.privateSession != hidden) {
+            val mark = Mark(video, position, duration, hidden)
+            lastMark = mark
+            writer.position(mark)
+        }
         if (final) writer.flush()
     }
 
@@ -77,6 +85,7 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
         if (_state.value?.video !== video) return
         if (savePosition) { capture(); writer.flush() }
         _state.value = null
+        lastMark = null
         dispose(video)
     }
 

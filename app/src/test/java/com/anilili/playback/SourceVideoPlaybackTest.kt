@@ -45,6 +45,9 @@ class SourceVideoPlaybackTest {
         owner.adopt(video, null, listOf(video.unit))
         runCurrent()
         assertEquals(Triple(1234L, 9876L, false), saved.last())
+        val pausedWrites = saved.size
+        advanceTimeBy(5_000); runCurrent()
+        assertEquals(pausedWrites, saved.size)
         assertNull(owner.restore("f".repeat(64)))
         assertSame(video, owner.restore(installation.ownerKey)?.video)
         privateMode = true
