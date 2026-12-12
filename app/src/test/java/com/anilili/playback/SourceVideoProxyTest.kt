@@ -1,6 +1,12 @@
 package com.anilili.playback
 
 import android.app.Application
+import android.net.Uri
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
+import java.io.File
 import com.anilili.data.extensions.*
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -11,6 +17,7 @@ import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -22,7 +29,7 @@ class SourceVideoProxyTest {
     private val player = OkHttpClient.Builder().retryOnConnectionFailure(false).readTimeout(3, TimeUnit.SECONDS).build()
     @Before fun start() { LocalStreamProxy.shutdown(); server = MockWebServer().apply { start() } }
     @After fun stop() { sessions.forEach { it.close() }; LocalStreamProxy.shutdown(); player.connectionPool.evictAll(); player.dispatcher.executorService.shutdownNow(); server.shutdown() }
-    private fun session(): LocalStreamProxy.SourceSession {
+    private fun session(verify: suspend () -> Unit = {}): LocalStreamProxy.SourceSession {
         val source = SourceVideoSource("https://video.example/master?token=private", null, null, SourceVideoContainer.HLS,
             Headers.Builder().add("Cookie", "private-cookie").build(), SourceVideoAudio.SUB, "ja", emptyList(), null, null)
         val fixture = OkHttpClient.Builder().addInterceptor { chain ->
@@ -31,7 +38,7 @@ class SourceVideoProxyTest {
             val local = server.url(original.url.encodedPath).newBuilder().host("127.0.0.1").build()
             chain.proceed(original.newBuilder().url(local).build()).newBuilder().request(original).build()
         }.build()
-        val transport = SourceVideoTransport(source, {}, fixture)
+        val transport = SourceVideoTransport(source, verify, fixture)
         return LocalStreamProxy.publishSource(source.url, SourceVideoResource.MANIFEST, transport).also(sessions::add)
     }
     private fun get(url: String): String = player.newCall(Request.Builder().url(url).build()).execute().use {
@@ -88,5 +95,70 @@ class SourceVideoProxyTest {
         val limit = TimeUnit.HOURS.toMillis(6)
         assertFalse(streamProxyIsIdle(1, limit * 2)); assertFalse(streamProxyIsIdle(0, limit - 1))
         assertFalse(streamProxyIsIdle(0, -1)); assertTrue(streamProxyIsIdle(0, limit))
+    }
+
+    private class CountingSource : DataSource {
+        var opens = 0
+        var reads = 0
+        var afterRead: () -> Unit = {}
+        override fun open(dataSpec: DataSpec): Long { opens++; return 1 }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int { reads++; afterRead(); return -1 }
+        override fun close() = Unit
+        override fun getUri(): Uri? = null
+        override fun addTransferListener(transferListener: TransferListener) = Unit
+    }
+    private fun blocked(action: () -> Unit) {
+        try { action(); fail("Unowned source resource opened") }
+        catch (error: IOException) { assertEquals("Source playback resource unavailable", error.message); assertNull(error.cause) }
+    }
+
+    @Test fun nativeDispatchRejectsForeignAndLocalUrisBeforeOpeningAnyDelegate() {
+        val first = session(); val second = session(); val delegate = CountingSource()
+        val guard = SourceProxyDataSource(delegate, first.key)
+        for (address in listOf(second.url, first.url + "?private", "https://video.example/master", "file:///private",
+            "content://private/video", "data:text/plain,private", first.url + "/../"))
+            blocked { guard.open(DataSpec(Uri.parse(address))) }
+        assertEquals(0, delegate.opens)
+        assertEquals(1L, guard.open(DataSpec(Uri.parse(first.url))))
+        assertEquals(-1, guard.read(ByteArray(1), 0, 1)); assertEquals(1, delegate.reads)
+        first.close(); blocked { guard.read(ByteArray(1), 0, 1) }
+        assertEquals(1, delegate.reads); guard.close()
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun exactNativeCaptionGrantsDoNotGrantDirectoriesAndExpireWithTheSession() {
+        val app = RuntimeEnvironment.getApplication()
+        val directory = File(app.cacheDir, "external-subtitles").apply { mkdirs() }
+        val caption = File(directory, "native-caption.srt").apply { writeText("1\n00:00:00,000 --> 00:00:01,000\nHello\n") }
+        val other = File(directory, "ungranted.srt").apply { writeText("private") }
+        val source = session(); val address = Uri.fromFile(caption).toString()
+        val delegate = DefaultDataSource.Factory(app).createDataSource()
+        val guard = SourceProxyDataSource(delegate, source.key)
+        try {
+            blocked { guard.open(DataSpec(Uri.parse(address))) }
+            LocalStreamProxy.grantSourceSubtitle(source.key, app, address)
+            assertEquals(caption.length(), guard.open(DataSpec(Uri.parse(address))))
+            val buffer = ByteArray(256); val count = guard.read(buffer, 0, buffer.size)
+            assertTrue(String(buffer, 0, count).contains("Hello")); guard.close()
+            blocked { guard.open(DataSpec(Uri.fromFile(other))) }
+            val foreign = session()
+            blocked { SourceProxyDataSource(CountingSource(), foreign.key).open(DataSpec(Uri.parse(address))) }
+            for (bad in listOf("file:///private/caption.srt", address + "?private", source.url, "content://private/caption.srt")) {
+                try { LocalStreamProxy.grantSourceSubtitle(source.key, app, bad); fail("Unsafe caption grant") }
+                catch (error: IOException) { assertEquals("Source playback subtitle unavailable", error.message) }
+            }
+            source.close(); blocked { guard.open(DataSpec(Uri.parse(address))) }
+        } finally { guard.close(); caption.delete(); other.delete() }
+    }
+
+    @Test fun accountRetirementAndRetirementDuringAReadCannotExposeDelegateBytes() {
+        var current = true
+        val source = session { check(current) { "private account identity" } }
+        val delegate = CountingSource(); val guard = SourceProxyDataSource(delegate, source.key)
+        current = false; blocked { guard.open(DataSpec(Uri.parse(source.url))) }; assertEquals(0, delegate.opens)
+        current = true; guard.open(DataSpec(Uri.parse(source.url)))
+        delegate.afterRead = { source.close() }
+        blocked { guard.read(ByteArray(1), 0, 1) }; assertEquals(1, delegate.reads)
+        guard.close()
     }
 }

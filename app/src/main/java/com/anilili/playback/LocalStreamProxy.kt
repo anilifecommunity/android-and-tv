@@ -62,6 +62,7 @@ internal object LocalStreamProxy {
         @Volatile internal var retired = false
         internal var references = 0
         internal var characters = 0L
+        internal val subtitles = mutableSetOf<String>()
         val url = registerReference(remote, resource)
         fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA): String {
             val address = try { remote.toHttpUrl().also(::requireSourceUrl).toString() }
@@ -71,6 +72,8 @@ internal object LocalStreamProxy {
         override fun close() = synchronized(this) {
             if (!retired) {
                 retired = true
+                sourceSessions.remove(key, this)
+                subtitles.clear()
                 entries.entries.filter { it.value.source === this }.forEach { (token, entry) ->
                     entries.remove(token, entry); tokens.remove(entry, token)
                 }
@@ -82,6 +85,7 @@ internal object LocalStreamProxy {
 
     private val entries = ConcurrentHashMap<String, Entry>()
     private val tokens = ConcurrentHashMap<Entry, String>()
+    private val sourceSessions = ConcurrentHashMap<String, SourceSession>()
     private val random = SecureRandom()
     private val lastRequestAt = AtomicLong(0L)
     private val activeRequests = AtomicInteger()
@@ -142,7 +146,7 @@ internal object LocalStreamProxy {
         try {
             require(resource in setOf(SourceVideoResource.MEDIA, SourceVideoResource.MANIFEST))
             requireSourceUrl(url.toHttpUrl())
-            return SourceSession(url, resource, transport, ensureRunning())
+            return SourceSession(url, resource, transport, ensureRunning()).also { sourceSessions[it.key] = it }
         } catch (_: Exception) { transport.close(); throw IOException("Source playback relay unavailable") }
     }
 
@@ -155,8 +159,33 @@ internal object LocalStreamProxy {
 
     internal fun ownsSourceUri(key: String, address: String): Boolean = sourceEntry(key, address) != null
     internal fun requireSourceUri(key: String, address: String) {
-        val session = sourceEntry(key, address)?.source ?: throw IOException("Source playback resource unavailable")
+        val session = sourceSessions[key] ?: throw IOException("Source playback resource unavailable")
+        if (sourceEntry(key, address)?.source !== session && synchronized(session) { address !in session.subtitles })
+            throw IOException("Source playback resource unavailable")
         session.upstream.requireCurrent()
+    }
+
+    internal fun checkSourceSession(key: String) {
+        val session = sourceSessions[key] ?: throw IOException("Source playback resource unavailable")
+        session.upstream.checkCurrent()
+    }
+
+    /** Only native attachment actions may grant an exact private caption, never a directory. */
+    internal fun grantSourceSubtitle(key: String, context: Context, address: String) {
+        try {
+            val session = sourceSessions[key] ?: throw IOException()
+            val uri = URI(address)
+            require(uri.scheme == "file" && uri.rawAuthority == null && uri.rawQuery == null && uri.rawFragment == null)
+            val file = java.io.File(uri).canonicalFile
+            require(file.parentFile == java.io.File(context.cacheDir, "external-subtitles").canonicalFile)
+            require(file.isFile && file.length() in 1L..8L * 1024 * 1024)
+            require(file.extension.lowercase() in setOf("srt", "vtt", "ass", "ssa", "ttml", "xml"))
+            session.upstream.requireCurrent()
+            synchronized(session) {
+                require(!session.retired && (address in session.subtitles || session.subtitles.size < 64))
+                session.subtitles += address
+            }
+        } catch (_: Exception) { throw IOException("Source playback subtitle unavailable") }
     }
 
     /** Registers one URL and returns its loopback address, reusing an identical entry's token. */
@@ -243,7 +272,7 @@ internal object LocalStreamProxy {
             val reaped = synchronized(this) {
                 if (serverSocket !== socket) return
                 if (!streamProxyIsIdle(activeRequests.get(), System.currentTimeMillis() - lastRequestAt.get())) false else {
-                    entries.values.mapNotNull { it.source }.distinct().forEach { it.close() }
+                    sourceSessions.values.toList().forEach { it.close() }
                     entries.clear()
                     tokens.clear()
                     serverSocket = null
@@ -333,7 +362,7 @@ internal object LocalStreamProxy {
 
     @Synchronized
     fun shutdown() {
-        entries.values.mapNotNull { it.source }.distinct().forEach { it.close() }
+        sourceSessions.values.toList().forEach { it.close() }
         entries.clear()
         tokens.clear()
         serverSocket?.let { runCatching { it.close() } }

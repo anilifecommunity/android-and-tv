@@ -336,6 +336,7 @@ fun PlayerSurface(
     nextEpisodeIndex: Int? = currentIndex + 1,
     /** The FILLER tag and its skip; null when this episode is not filler. */
     fillerSkip: PlayerFillerSkip? = null,
+    sourceProxyKey: String? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
@@ -925,9 +926,25 @@ fun PlayerSurface(
         allSubtitles,
         selectedAttachedSubtitleUrl,
         defaultSignsMergePending,
+        sourceProxyKey,
     ) {
         val activeController = controller ?: return@LaunchedEffect
         SettingsStore.awaitLoaded()
+        if (sourceProxyKey != null) {
+            try {
+                withContext(Dispatchers.IO) {
+                    com.anilili.playback.LocalStreamProxy.requireSourceUri(sourceProxyKey, activeStream.url)
+                    attachedSubtitles.forEach { attached ->
+                        com.anilili.playback.LocalStreamProxy.grantSourceSubtitle(sourceProxyKey, context, attached.url)
+                    }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                activeController.stop()
+                Toast.makeText(context, "Source playback resource unavailable", Toast.LENGTH_LONG).show()
+                return@LaunchedEffect
+            }
+        }
         // A dub about to open with its signs merged in waits for the merged file (briefly; see
         // the effect above) rather than starting on one track and re-preparing onto the other. An
         // item the player already holds is never held back.
@@ -999,6 +1016,7 @@ fun PlayerSurface(
             activeStream.headers,
             activeStream.avoidCronet,
             activeStream.isProgressive,
+            sourceProxyKey,
         )
         val watchRoute = notificationRoute ?: animeId?.let { Routes.watch(it, provider, category, episode) }
         val metadata = MediaMetadata.Builder()
