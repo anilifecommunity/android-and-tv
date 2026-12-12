@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SourceTileViewportTest {
+    @Test fun croppedContentControlsFitPanZoomFractionAndTilesWithoutChangingImageCoordinates() {
+        val content = SourceContentRect(100, 200, 900, 1800)
+        val view = SourceTileViewport(1000, 2000, 400, 400, 0.5, content = content)
+        assertEquals(100.0, view.left, 0.0); assertEquals(200.0, view.top, 0.0)
+        assertEquals(0.0, view.fraction, 0.0)
+        assertEquals(1000.0, view.maxTop, 0.0)
+        val bottom = view.shift(0.0, -10_000.0)
+        assertEquals(content, bottom.content); assertEquals(1.0, bottom.fraction, 0.0)
+        assertEquals(1800.0, bottom.bottom, 0.0)
+        val zoomed = view.rescale(1.0, 100.0, 100.0)
+        assertEquals(content, zoomed.content)
+        assertEquals(300.0, zoomed.left + 100 / zoomed.scale, 0.0)
+        assertTrue(zoomed.tiles(SourceTilePyramid(1000, 2000), 1024 * 1024).isNotEmpty())
+        val fitted = SourceTileViewport(1000, 2000, 1000, 1000, 0.5, content = content)
+        assertEquals(300.0, fitted.screenLeft, 0.0); assertEquals(100.0, fitted.screenTop, 0.0)
+        assertEquals(1.0, fitted.fraction, 0.0)
+        try { SourceTileViewport(1000, 2000, 400, 400, 1.0, content = SourceContentRect(0, 0, 1001, 1)); fail("Crop escapes image") }
+        catch (_: IllegalArgumentException) { }
+    }
     @Test fun sourceBandClampsAndCentersWithoutAnotherDensityConversion() {
         val page = SourceTileViewport(1000, 2000, 500, 800, 0.5, -20.0, 5000.0)
         assertEquals(0.0, page.left, 0.0); assertEquals(400.0, page.top, 0.0)

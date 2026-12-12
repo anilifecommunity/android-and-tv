@@ -23,6 +23,7 @@ internal fun sampledSourceRaster(width: Int, height: Int, maximumBytes: Int): So
 /** An immutable frame transfers its leases to the native view, which clears it before releasing it. */
 internal class SourceTileFrame internal constructor(val tiles: List<Pair<SourceTileBounds, SourceBitmapLease>>) : AutoCloseable {
     private val closed = AtomicBoolean(false)
+
     override fun close() { if (closed.compareAndSet(false, true)) tiles.forEach { it.second.close() } }
     override fun toString() = "SourceTileFrame"
 }
@@ -33,6 +34,16 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
     private val detailBytes: Int) {
     val pyramid = SourceTilePyramid(width, height, 256)
     private val closed = AtomicBoolean(false)
+
+    suspend fun contentBounds(): SourceContentRect = withContext(Dispatchers.IO) {
+        check(!closed.get()) { "Source page is closed" }
+        preview.acquire().use { lease ->
+            val bitmap = lease.bitmap
+            val bounds = findSourceContentRect(bitmap.width, bitmap.height, bitmap::getPixel)
+            currentCoroutineContext().ensureActive()
+            bounds.originalCoordinates(bitmap.width, bitmap.height, width, height)
+        }
+    }
 
     fun wanted(viewport: SourceTileViewport): List<SourceTileBounds> {
         check(!closed.get()) { "Source page is closed" }

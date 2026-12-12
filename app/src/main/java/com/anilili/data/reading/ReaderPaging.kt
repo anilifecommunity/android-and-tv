@@ -10,14 +10,14 @@ internal fun readerSwipeStep(mode: String, start: SourceTileViewport, dx: Double
         when {
             kotlin.math.abs(dy) < threshold || kotlin.math.abs(dy) < kotlin.math.abs(dx) * 1.5 -> null
             dy < 0 && start.top >= start.maxTop - 0.5 -> 1
-            dy > 0 && start.top <= 0.5 -> -1
+            dy > 0 && start.top <= start.content.top + 0.5 -> -1
             else -> null
         }
     } else {
         when {
             kotlin.math.abs(dx) < threshold || kotlin.math.abs(dx) < kotlin.math.abs(dy) * 1.5 -> null
             dx < 0 && start.left >= start.maxLeft - 0.5 -> readerHorizontalPageStep(mode, true)
-            dx > 0 && start.left <= 0.5 -> readerHorizontalPageStep(mode, false)
+            dx > 0 && start.left <= start.content.left + 0.5 -> readerHorizontalPageStep(mode, false)
             else -> null
         }
     }

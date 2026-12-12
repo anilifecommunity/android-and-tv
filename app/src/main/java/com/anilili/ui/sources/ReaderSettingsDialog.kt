@@ -20,7 +20,7 @@ import kotlinx.serialization.json.*
 private val readerLabels = linkedMapOf("fontSize" to "Text size", "lineHeight" to "Line spacing", "marginWidth" to "Side margins",
     "theme" to "Page theme", "fontFamily" to "Font", "textAlignJustify" to "Justify text", "paragraphSpacing" to "Paragraph spacing",
     "letterSpacing" to "Letter spacing", "wordSpacing" to "Word spacing", "novelBgOpacity" to "Background tone",
-    "fitMode" to "Default page fit", "readingMode" to "Page direction", "mangaBackground" to "Page background", "colorFilter" to "Colour filter",
+    "fitMode" to "Default page fit", "readingMode" to "Page direction", "mangaBackground" to "Page background", "colorFilter" to "Colour filter", "cropBorders" to "Crop flat image borders",
     "keepScreenOn" to "Keep screen awake", "fullscreen" to "Hide system bars", "brightness" to "Brightness", "orientation" to "Orientation",
     "volumeKeys" to "Use volume keys to read", "invertVolumeKeys" to "Reverse volume reading keys",
     "autoScrollSpeed" to "Auto-scroll speed", "autoScrollButton" to "Show auto-scroll control",
@@ -64,7 +64,7 @@ internal fun ReaderSettingsDialog(unit: SourceMediaUnit, state: ReaderPreference
     val scope = rememberCoroutineScope()
     val novel = unit.media.kind == MediaKind.NOVEL
     val fields = (if (novel) readerLabels.keys.filter { it !in setOf("fitMode", "readingMode", "mangaBackground", "colorFilter", "doublePageLandscape") }
-        else listOf("fitMode", "readingMode", "doublePageLandscape", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation", "volumeKeys", "invertVolumeKeys", "autoScrollSpeed", "autoScrollButton"))
+        else listOf("fitMode", "readingMode", "doublePageLandscape", "cropBorders", "mangaBackground", "colorFilter", "keepScreenOn", "fullscreen", "brightness", "orientation", "volumeKeys", "invertVolumeKeys", "autoScrollSpeed", "autoScrollButton"))
         .filter { it !in setOf("orientation", "volumeKeys", "invertVolumeKeys") || !AppGraph.isTv }
     fun save(field: String, value: JsonPrimitive) {
         if ((Profiles.activeId.value ?: "default") != unit.profileId || saving) return

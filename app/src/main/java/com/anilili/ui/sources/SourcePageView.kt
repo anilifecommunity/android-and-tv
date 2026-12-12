@@ -22,6 +22,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private val crossPage: (Boolean) -> Boolean = { false }) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
+    private var closing: Job? = null
     private var requests: Channel<SourceTileViewport>? = null
     private var epoch = 0L
     private var disposed = false
@@ -30,6 +31,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private var frame: SourceTileFrame? = null
     private var viewport: SourceTileViewport? = null
     private var fitMode = initialPreferences.text("fitMode")
+    private var cropBorders = initialPreferences.flag("cropBorders")
+    private var resumeFraction = initialFraction.coerceIn(0.0, 1.0)
     private var preferences: ReaderPreferences? = null
     private var background = Color.BLACK
     private var drawnFraction: Double? = null
@@ -61,22 +64,28 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         val channel = Channel<SourceTileViewport>(Channel.CONFLATED)
         requests = channel
         val windowWidth = width; val windowHeight = height
+        val crop = cropBorders
+        val previous = closing
         loading(true)
         worker = scope.launch {
             var page: SourceTiledPage? = null
             var presented = false
             try {
+                // Wait for retired decoder leases before a crop/lifecycle restart opens another page.
+                withContext(NonCancellable) { previous?.join() }
+                currentCoroutineContext().ensureActive()
                 withContext(Dispatchers.IO) {
                     val opened = open(windowWidth, windowHeight).also { page = it }
+                    val content = if (crop) opened.contentBounds() else SourceContentRect(0, 0, opened.width, opened.height)
                     verify()
                     withContext(Dispatchers.Main.immediate) {
                         if (number != epoch) throw CancellationException()
                         val before = viewport
-                        val scale = fitScale(opened.width, opened.height)
-                        viewport = if (before != null && before.imageWidth == opened.width && before.imageHeight == opened.height)
-                            SourceTileViewport(opened.width, opened.height, width, height, before.scale, before.left, before.top)
+                        val scale = fitScale(content)
+                        viewport = if (before != null && before.imageWidth == opened.width && before.imageHeight == opened.height && before.content == content)
+                            SourceTileViewport(opened.width, opened.height, width, height, before.scale, before.left, before.top, content)
                         else SourceTileViewport(opened.width, opened.height, width, height, scale,
-                            top = maxOf(0.0, opened.height - height / scale) * initialFraction.coerceIn(0.0, 1.0))
+                            top = content.top + maxOf(0.0, content.height - height / scale) * resumeFraction, content = content)
                         channel.trySend(requireNotNull(viewport)); invalidate()
                     }
                     refineSourceViewports(channel, opened::wanted, opened::refine) { _, specs ->
@@ -111,7 +120,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         gestureStart = null; tap.cancel()
         touching(false)
         epoch++; requests?.close(); requests = null
-        worker?.cancel(); worker = null
+        worker?.let { closing = it; it.cancel() }; worker = null
         replaceFrame(null)
         loading(false)
     }
@@ -133,29 +142,35 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         gestureStart = null; tap.cancel()
         if (w <= 0 || h <= 0) { stop(); return }
         viewport?.let { before ->
-            update(SourceTileViewport(before.imageWidth, before.imageHeight, w, h, before.scale, before.left, before.top))
+            update(SourceTileViewport(before.imageWidth, before.imageHeight, w, h, before.scale, before.left, before.top, before.content))
         }
         start()
     }
 
-    private fun fitScale(imageWidth: Int, imageHeight: Int): Double = readerFitScale(fitMode, imageWidth, imageHeight, width, height)
+    private fun fitScale(content: SourceContentRect): Double = readerFitScale(fitMode, content.width, content.height, width, height)
     fun fit(width: Boolean) {
         fitMode = if (width) "width" else "contain"
-        viewport?.let { update(it.rescale(fitScale(it.imageWidth, it.imageHeight), this.width / 2.0, height / 2.0)) }
+        viewport?.let { update(it.rescale(fitScale(it.content), this.width / 2.0, height / 2.0)) }
     }
     fun configure(next: ReaderPreferences, backgroundColor: Int) {
         if (next == preferences && backgroundColor == background) return
         val fitChanged = next.text("fitMode") != preferences?.text("fitMode")
+        val cropChanged = next.flag("cropBorders") != cropBorders
         if (next.text("readingMode") != preferences?.text("readingMode")) { gestureStart = null; tap.cancel() }
         preferences = next; background = backgroundColor
         paint.colorFilter = readerColorMatrix(next.text("colorFilter"))?.let(::ColorMatrixColorFilter)
         setBackgroundColor(backgroundColor)
-        if (fitChanged) {
+        if (cropChanged) {
+            resumeFraction = viewport?.fraction ?: resumeFraction
+            cropBorders = next.flag("cropBorders"); fitMode = next.text("fitMode")
+            stop(); viewport = null; drawnFraction = null; start()
+        } else if (fitChanged) {
             fitMode = next.text("fitMode")
             viewport?.let { before ->
-                val fraction = if (before.maxTop > 0) before.top / before.maxTop else 0.0
-                val fitted = SourceTileViewport(before.imageWidth, before.imageHeight, width, height, fitScale(before.imageWidth, before.imageHeight))
-                update(SourceTileViewport(before.imageWidth, before.imageHeight, width, height, fitted.scale, top = fitted.maxTop * fraction))
+                val fraction = if (before.maxTop > before.content.top) before.fraction else 0.0
+                val fitted = SourceTileViewport(before.imageWidth, before.imageHeight, width, height, fitScale(before.content), content = before.content)
+                update(SourceTileViewport(before.imageWidth, before.imageHeight, width, height, fitted.scale,
+                    top = before.content.top + (fitted.maxTop - before.content.top) * fraction, content = before.content))
             }
         }
         invalidate()
@@ -163,7 +178,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     fun zoom(factor: Double, x: Double = width / 2.0, y: Double = height / 2.0) {
         if (!factor.isFinite() || factor <= 0 || !x.isFinite() || !y.isFinite()) return
         val before = viewport ?: return
-        val minimum = min(width.toDouble() / before.imageWidth, height.toDouble() / before.imageHeight)
+        val minimum = min(width.toDouble() / before.content.width, height.toDouble() / before.content.height)
         update(before.rescale((before.scale * factor).coerceIn(minimum, maxOf(minimum, 8.0)), x, y))
     }
     private fun update(next: SourceTileViewport) { viewport = next; requests?.trySend(next); invalidate() }
@@ -175,6 +190,9 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         val saved = canvas.save()
         try {
             canvas.clipRect(0, 0, width, height)
+            canvas.clipRect(band.screenLeft.toFloat(), band.screenTop.toFloat(),
+                (band.screenLeft + (band.right - band.left) * band.scale).toFloat(),
+                (band.screenTop + (band.bottom - band.top) * band.scale).toFloat())
             current.tiles.forEach { (spec, lease) ->
                 fun x(value: Int) = (band.screenLeft + (value - band.left) * band.scale).toFloat()
                 fun y(value: Int) = (band.screenTop + (value - band.top) * band.scale).toFloat()
@@ -184,7 +202,8 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         if (isFocused) {
             canvas.drawRect(2f, 2f, width - 2f, height - 2f, focusPaint)
         }
-        val fraction = if (band.maxTop == 0.0) 1.0 else band.top / band.maxTop
+        val fraction = band.fraction
+        resumeFraction = fraction
         if (fraction != drawnFraction) { drawnFraction = fraction; position(fraction) }
     }
 

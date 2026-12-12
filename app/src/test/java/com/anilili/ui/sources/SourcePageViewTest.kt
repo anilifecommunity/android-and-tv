@@ -18,10 +18,42 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
+    @Test fun cropRestartWaitsForTheRetiredPageBeforeOpeningAnotherDecoder() = runBlocking<Unit> {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup()
+        val started = CompletableDeferred<Unit>()
+        val closing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val view = SourcePageView(activity.get(), open = { _, _ ->
+            if (calls.incrementAndGet() == 1) {
+                started.complete(Unit)
+                try { awaitCancellation() }
+                finally { withContext(NonCancellable) { closing.complete(Unit); release.await() } }
+            } else throw CancellationException("Fixture complete")
+        }, verify = {}, initialFraction = 0.0, position = {}, turn = { false }, failed = { fail("Cancellation became an image error") })
+        try {
+            activity.get().setContentView(view, ViewGroup.LayoutParams(300, 400))
+            view.layout(0, 0, 300, 400)
+            shadowOf(Looper.getMainLooper()).idle()
+            withTimeout(5000) { started.await() }
+            view.configure(ReaderPreferences(buildJsonObject { put("cropBorders", true) }), android.graphics.Color.BLACK)
+            withTimeout(5000) { closing.await() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, calls.get())
+            release.complete(Unit)
+            withTimeout(5000) {
+                while (calls.get() < 2) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
+            }
+            assertEquals(2, calls.get())
+        } finally { release.complete(Unit); view.dispose(); activity.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle() }
+    }
     @Test fun horizontalEdgesOfferTheOtherSpreadSideBeforeTurningButPageKeysStillTurn() {
         val crossed = mutableListOf<Boolean>()
         val turns = mutableListOf<Int>()

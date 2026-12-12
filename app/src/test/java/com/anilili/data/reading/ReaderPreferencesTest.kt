@@ -15,6 +15,15 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class ReaderPreferencesTest {
+    @Test fun borderCroppingIsOptInAndSurvivesProfileReopen() = runBlocking<Unit> {
+        assertFalse(ReaderPreferences().flag("cropBorders"))
+        store.set("profile1", "cropBorders", JsonPrimitive(true))
+        database.close(); database = MediaDatabase(context, "reader-prefs.db"); store = ReaderPreferencesStore(database)
+        assertTrue(store.load("profile1").effective.flag("cropBorders"))
+        assertFalse(store.load("profile2").effective.flag("cropBorders"))
+        store.set("profile1", "cropBorders", null)
+        assertFalse(store.load("profile1").effective.flag("cropBorders"))
+    }
     private val context: Application get() = RuntimeEnvironment.getApplication()
     private lateinit var database: MediaDatabase
     private lateinit var store: ReaderPreferencesStore
