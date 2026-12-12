@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import com.anilili.data.reading.*
+import com.anilili.data.model.NovelInlineStyle
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -56,5 +57,21 @@ class NovelPageLayoutTest {
         val anchor = small.start(minOf(3, small.size - 1)) + 2
         val target = large.pageAt(anchor)
         assertTrue(anchor in large.start(target) until large.end(target))
+    }
+
+    @Test fun formattedPagesFitTheSameInlineTypographyThatTheReaderPaints() = runBlocking {
+        val text = "Wide bold headings change how many words fit on each line. ".repeat(60)
+        val document = novelDocument(text, listOf(NovelInlineStyle(0, text.length, bold = true)))
+        val measurer = measurer(); val proportional = style.copy(fontFamily = FontFamily.Default)
+        val pages = layoutNovelPages(document, measurer, proportional, 180, 180, 0, 0.0, 1.0)
+        assertTrue(pages.size > 1)
+        assertEquals(text, (0 until pages.size).joinToString("") { text.substring(pages.start(it), pages.end(it)) })
+        for (page in 0 until pages.size) {
+            val height = document.sliceBlocks(pages.start(page), pages.end(page)).sumOf { block ->
+                measurer.measure(novelWordSpacing(block.text, 0.0, 1.0, document.styles, block.start), proportional,
+                    constraints = Constraints(maxWidth = 180), skipCache = true).size.height
+            }
+            assertTrue("Formatted page $page exceeds the viewport", height <= 180)
+        }
     }
 }

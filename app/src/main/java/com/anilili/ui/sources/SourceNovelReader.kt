@@ -223,7 +223,7 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, preferen
     }.focusable(), state = list, userScrollEnabled = !paused, contentPadding = PaddingValues(horizontal = margin, vertical = 16.dp)) {
         itemsIndexed(document.blocks, key = { _, block -> block.start }) { index, block ->
             DisposableEffect(index) { onDispose { layouts.remove(index) } }
-            val text = remember(block, letter, word) { novelWordSpacing(block.text, letter, word) }
+            val text = remember(document, block, letter, word) { novelWordSpacing(block.text, letter, word, document.styles, block.start) }
             val paragraph = if (block.paragraphEnd) preferences.number("paragraphSpacing").dp else 0.dp
             Text(text, Modifier.padding(bottom = paragraph), style = style, onTextLayout = {
                 layouts[index] = it; layoutRevision++

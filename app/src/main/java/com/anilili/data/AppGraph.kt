@@ -101,7 +101,7 @@ object AppGraph {
         if (record.ref.kind == MediaKind.NOVEL) {
             requireSpace(2L * MAX_CHAPTER_TEXT_BYTES + 65557)
             val chapter = sourceCatalog.text(record.sourceOwnerKey, job.route, unit, background = true)
-            val text = readingChapterFiles.saveText(account, record, chapter.text)
+            val text = readingChapterFiles.saveText(account, record, chapter.text, chapter.styles)
             sourceSessions.requireCurrent(requireNotNull(chapter.authority))
             progress(record.copy(bytes = text.bytes))
             requireSpace(text.bytes + 65557)

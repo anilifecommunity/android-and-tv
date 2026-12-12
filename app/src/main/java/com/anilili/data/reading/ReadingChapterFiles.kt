@@ -38,8 +38,14 @@ internal data class ReadingChapterPage(val pageId: String, val name: String, val
 }
 
 @Serializable
-internal data class ReadingChapterTextResource(val bytes: Long, val sha256: String, val crc32: Long, val name: String = "chapter.txt") {
-    init { require(name == "chapter.txt" && bytes in 1..MAX_CHAPTER_TEXT_BYTES.toLong() && READING_DOWNLOAD_HASH.matches(sha256) && crc32 in 0..0xffffffffL) }
+internal data class ReadingChapterTextResource(val bytes: Long, val sha256: String, val crc32: Long, val name: String = "chapter.txt",
+    val styles: List<NovelInlineStyle> = emptyList()) {
+    init {
+        require(name == "chapter.txt" && bytes in 1..MAX_CHAPTER_TEXT_BYTES.toLong() && READING_DOWNLOAD_HASH.matches(sha256) && crc32 in 0..0xffffffffL)
+        require(styles.size <= 20_000)
+        var previous = 0
+        for (style in styles) { require(style.start >= previous && style.end <= bytes); previous = style.end }
+    }
 }
 
 @Serializable
@@ -161,9 +167,10 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
             page
         } }
 
-    suspend fun saveText(account: AccountScope, record: ReadingDownload, text: String): ReadingChapterTextResource = guarded(account) { writes.withLock {
+    suspend fun saveText(account: AccountScope, record: ReadingDownload, text: String, styles: List<NovelInlineStyle> = emptyList()): ReadingChapterTextResource = guarded(account) { writes.withLock {
         require(record.ref.kind == MediaKind.NOVEL && record.status != ReadingDownloadStatus.DONE)
         require(text.isNotBlank() && text.length <= MAX_CHAPTER_TEXT_BYTES && Charsets.UTF_8.newEncoder().canEncode(text))
+        validateNovelStyles(text, styles)
         val bytes = text.toByteArray(Charsets.UTF_8)
         require(bytes.size <= MAX_CHAPTER_TEXT_BYTES)
         val directory = directory(account, record)
@@ -177,7 +184,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
             val existing = try { if (target.isFile) inspect(target, MAX_CHAPTER_TEXT_BYTES.toLong()) else null }
                 catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
             if (existing != copied) check(partial.renameTo(target))
-            ReadingChapterTextResource(copied.bytes, copied.sha256, copied.crc32)
+            ReadingChapterTextResource(copied.bytes, copied.sha256, copied.crc32, styles = styles)
         } finally { partial.delete() }
     } }
 
@@ -362,7 +369,7 @@ internal class ReadingArchiveSession internal constructor(private val zip: ZipFi
             validate()
             Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                .decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString()
+                .decode(java.nio.ByteBuffer.wrap(output.toByteArray())).toString().also { validateNovelStyles(it, text.styles) }
         } }
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (_: Exception) { throw IOException("Downloaded chapter text is unavailable") }

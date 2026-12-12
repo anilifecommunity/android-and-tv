@@ -1,6 +1,8 @@
 package com.anilili.data.reading
 
 import android.util.Xml
+import com.anilili.data.model.NovelInlineStyle
+import com.anilili.data.model.validateNovelStyles
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -18,6 +20,9 @@ import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlSerializer
 
 internal data class EpubChapter(val title: String, val number: String? = null)
+internal class EpubText(val text: String, val styles: List<NovelInlineStyle> = emptyList()) {
+    override fun toString() = "EpubText"
+}
 
 internal fun epubChapterTitle(chapter: EpubChapter, includeNumber: Boolean): String {
     val number = chapter.number?.takeIf { it.length <= 64 && Regex("[0-9]+(?:\\.[0-9]+)?").matches(it) }
@@ -37,7 +42,7 @@ internal object NovelEpub {
     private const val CONTAINER = "urn:oasis:names:tc:opendocument:xmlns:container"
 
     suspend fun write(output: File, title: String, chapters: List<EpubChapter>, includeNumber: Boolean,
-        verify: suspend () -> Unit, load: suspend (Int) -> String) = withContext(Dispatchers.IO) {
+        verify: suspend () -> Unit, load: suspend (Int) -> EpubText) = withContext(Dispatchers.IO) {
         require(chapters.size in 1..20_000 && title.length in 1..1024 && chapters.all { it.title.length in 1..1024 })
         check(!output.exists())
         val identifier = "urn:uuid:${UUID.randomUUID()}"
@@ -106,15 +111,30 @@ internal object NovelEpub {
                 }
                 for (index in chapters.indices) {
                     currentCoroutineContext().ensureActive(); verify()
-                    val body = load(index)
+                    val content = load(index)
+                    val body = content.text
                     require(body.isNotBlank() && body.length <= MAX_CHAPTER_TEXT_BYTES && body.toByteArray(Charsets.UTF_8).size <= MAX_CHAPTER_TEXT_BYTES)
+                    validateNovelStyles(body, content.styles)
                     val safeBody = xmlText(body)
                     require(safeBody.isNotBlank())
                     zip.xml("OEBPS/${chapterFile(index)}", XHTML, "html") {
                         element(XHTML, "head") { element(XHTML, "title") { text(xmlText(titles[index])) } }
                         element(XHTML, "body") {
                             element(XHTML, "h1") { text(xmlText(titles[index])) }
-                            element(XHTML, "pre") { attribute(null, "style", "white-space: pre-wrap; font-family: inherit"); text(safeBody) }
+                            element(XHTML, "pre") {
+                                attribute(null, "style", "white-space: pre-wrap; font-family: inherit")
+                                var offset = 0
+                                for (range in content.styles) {
+                                    text(xmlText(body.substring(offset, range.start)))
+                                    if (range.bold) startTag(XHTML, "strong")
+                                    if (range.italic) startTag(XHTML, "em")
+                                    text(xmlText(body.substring(range.start, range.end)))
+                                    if (range.italic) endTag(XHTML, "em")
+                                    if (range.bold) endTag(XHTML, "strong")
+                                    offset = range.end
+                                }
+                                text(if (content.styles.isEmpty()) safeBody else xmlText(body.substring(offset)))
+                            }
                         }
                     }
                     currentCoroutineContext().ensureActive(); verify()

@@ -191,7 +191,7 @@ internal class ReadingDownloadsViewModel(
                 val label = "Saved chapter ${index + 1} of ${units.size}"
                 if (current.ref.kind == MediaKind.NOVEL) {
                     val text = session.text()
-                    val document = withContext(Dispatchers.Default) { novelDocument(text) }
+                    val document = withContext(Dispatchers.Default) { novelDocument(text, requireNotNull(session.manifest.text).styles) }
                     val (permille, offset) = progress.novelResume(account.profileId, current.ref, current.unitId, document.revision)
                     val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
                     requireOwner(account, mark); session.validate(); session.closeAndJoin()

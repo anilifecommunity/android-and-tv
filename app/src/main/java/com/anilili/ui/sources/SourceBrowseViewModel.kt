@@ -214,7 +214,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             val text = catalogue.text(owner, route, unit)
             val account = AppGraph.mediaDatabase.accountScope(unit.profileId)
             val reader = withContext(Dispatchers.Default) {
-                val document = novelDocument(text.text)
+                val document = novelDocument(text.text, text.styles)
                 val ordered = ascendingReadingChapters(chapters)
                 val index = ordered.indexOf(unit)
                 SourceNovelReaderState(unit, preview, document,
