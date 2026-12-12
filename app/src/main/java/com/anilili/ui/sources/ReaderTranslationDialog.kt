@@ -24,15 +24,16 @@ import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: ReadingPageTranslationService, onClose: () -> Unit) {
+internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: ReadingPageTranslationService,
+    saved: ReaderPageTranslation? = null, onApply: (ReaderPageTranslation) -> Unit, onClose: () -> Unit) {
     val native = AppGraph.readingTranslation
     val online = AppGraph.readingOnlineTranslation
     val offline = remember(page) { native.supportsOfflineTranslation() }
     val scope = rememberCoroutineScope()
-    var engine by remember(page) { mutableStateOf(if (offline) ReadingTranslationEngine.OFFLINE else ReadingTranslationEngine.ONLINE) }
-    var provider by remember(page) { mutableStateOf(ReadingOnlineTranslationProvider.GOOGLE) }
-    var source by remember(page) { mutableStateOf("ja") }
-    var target by remember(page) { mutableStateOf("en") }
+    var engine by remember(page) { mutableStateOf(saved?.key?.engine ?: if (offline) ReadingTranslationEngine.OFFLINE else ReadingTranslationEngine.ONLINE) }
+    var provider by remember(page) { mutableStateOf(saved?.key?.provider ?: ReadingOnlineTranslationProvider.GOOGLE) }
+    var source by remember(page) { mutableStateOf(saved?.key?.source ?: "ja") }
+    var target by remember(page) { mutableStateOf(saved?.key?.target ?: "en") }
     var nativeConsent by remember(page) { mutableStateOf(false) }
     var onlineConsent by remember(page) { mutableStateOf(false) }
     var choose by remember { mutableStateOf<String?>(null) }
@@ -42,7 +43,7 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
     var installed by remember { mutableStateOf<List<String>?>(null) }
     var supported by remember { mutableStateOf<List<String>>(emptyList()) }
     var confirm by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf<ReadingPageTranslationResult?>(null) }
+    var result by remember { mutableStateOf<ReadingPageTranslationResult?>(saved?.result) }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var operation by remember { mutableIntStateOf(0) }
@@ -134,6 +135,7 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
                 message?.let { MidnightInlineNotice(it) }
                 MidnightFilledAction(if (engine == ReadingTranslationEngine.OFFLINE || provider == ReadingOnlineTranslationProvider.GOOGLE) "Translate with Google" else "Translate with ${providerName(provider)}", {
                     run {
+                        if (!nativeConsent) throw ReadingTranslationException("recognition_consent_required")
                         val key = ReadingPageTranslationKey(page.pageId, source, target, engine, provider, page.crop)
                         result = service.translate(key, recognize = {
                             native.recognize(source, page.crop, load = page::load, verify = page::verify)
@@ -146,6 +148,12 @@ internal fun ReaderTranslationDialog(page: ReaderTranslationPage, service: Readi
                 }, enabled = !busy && nativeConsent && (engine == ReadingTranslationEngine.OFFLINE || onlineConsent))
             }
             result?.let { translated ->
+                item {
+                    MidnightQuietAction("Show translation on page", { run {
+                        page.verify()
+                        onApply(ReaderPageTranslation(page, ReadingPageTranslationKey(page.pageId, source, target, engine, provider, page.crop), translated))
+                    } }, enabled = !busy && translated.regions.isNotEmpty())
+                }
                 item {
                     if (engine == ReadingTranslationEngine.OFFLINE || provider == ReadingOnlineTranslationProvider.GOOGLE) {
                         Image(painterResource(R.drawable.google_translate_attribution), "Powered by Google Translate", Modifier.width(264.dp).height(24.dp))
@@ -215,6 +223,7 @@ private fun ReaderTranslationLanguagePicker(languages: List<ReadingTranslationLa
 }
 
 internal fun readingTranslationMessage(error: Exception): String = when ((error as? ReadingTranslationException)?.code) {
+    "recognition_consent_required" -> "Enable optional on-device recognition after reviewing its privacy details."
     "image_revision_changed" -> "The page bytes changed. Return to chapters and reopen this chapter before translating again."
     "unsupported_android_version" -> "On-device recognition needs Android 6 or newer. Original reading remains available."
     "offline_translation_unavailable" -> "Offline translation is unavailable on this device. Choose online explicitly to send text."

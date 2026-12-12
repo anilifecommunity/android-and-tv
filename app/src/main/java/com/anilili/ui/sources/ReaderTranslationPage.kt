@@ -9,8 +9,8 @@ import kotlinx.coroutines.ensureActive
 
 /** The actual chapter/page owning the visible pixels, including adjacent strip chapters. */
 internal class ReaderTranslationPage(val root: SourceImageReaderState, val owner: SourceImageReaderState,
-    val page: Int, val crop: SourceContentRect?, private val revision: String) {
-    init { require(page in 0 until owner.pageCount && revision.matches(Regex("[0-9a-f]{64}"))) }
+    val page: Int, val crop: SourceContentRect?, val revision: String, val displayScale: Double = 1.0) {
+    init { require(page in 0 until owner.pageCount && revision.matches(Regex("[0-9a-f]{64}")) && displayScale.isFinite() && displayScale > 0) }
     val pageId = "image-sha256-" + extensionSha256((sourceStripPageIds(owner.unit, listOf(owner.pageIds[page])).single() + ":" + revision).toByteArray(Charsets.UTF_8))
 
     suspend fun load(): SourceImageFile {
@@ -31,6 +31,11 @@ internal class ReaderTranslationPage(val root: SourceImageReaderState, val owner
         check(if (root.strip == null) root === owner else root.strip!!.contains(owner)) { "Reading page retired" }
         currentCoroutineContext().ensureActive()
     }
+}
+
+internal class ReaderPageTranslation(val page: ReaderTranslationPage, val key: ReadingPageTranslationKey,
+    val result: ReadingPageTranslationResult) {
+    val google: Boolean get() = key.engine == ReadingTranslationEngine.OFFLINE || key.provider == ReadingOnlineTranslationProvider.GOOGLE
 }
 
 /** A changed reload must release its staging/cache lease before a caller can retry. */
