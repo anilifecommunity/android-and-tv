@@ -4,13 +4,15 @@ import android.content.Context
 import android.net.Uri
 import androidx.media3.common.MimeTypes
 import com.anilili.data.model.SubtitleItem
+import com.anilili.data.reading.ReadingTranslationException
 import com.anilili.util.cached
 import java.io.IOException
 import java.util.Locale
 import kotlin.math.roundToLong
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicInteger
 
 /*
  * Signs and dialogue on screen at once.
@@ -123,6 +125,78 @@ internal suspend fun buildSignsMerge(context: Context, pairing: SignsPairing): S
 
 /** A merged subtitle file and the format it came out in. */
 internal data class MergedSubtitle(val text: String, val mimeType: String)
+
+internal class TranslatedSubtitle(val text: String, val translated: Int, val failed: Int) {
+    override fun toString() = "TranslatedSubtitle"
+}
+
+/** Playback-owned text only; repeated lines share a bounded cache, never a global subtitle history. */
+internal class SubtitleTranslation(private val translateLine: suspend (String, String, suspend () -> Unit) -> String) : AutoCloseable {
+    private val operation = Mutex()
+    private val lock = Any()
+    private var closed = false
+    private var characters = 0
+    private val cache = LinkedHashMap<Pair<String, String>, String>(16, .75f, true)
+
+    suspend fun translate(content: String, target: String, consent: Boolean, verify: suspend () -> Unit,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }): TranslatedSubtitle = withContext(Dispatchers.Default) { operation.withLock {
+        if (!consent) throw ReadingTranslationException("online_consent_required")
+        require(Regex("[a-z]{2,8}(?:-[a-z0-9]{1,8}){0,3}").matches(target))
+        require(content.length <= MAX_SUBTITLE_BYTES && Charsets.UTF_8.newEncoder().canEncode(content))
+        suspend fun current() { currentCoroutineContext().ensureActive(); check(synchronized(lock) { !closed }); verify() }
+        current()
+        val source = parseSubtitleDocument(content) as? TextCueDocument ?: throw ReadingTranslationException("unsupported_subtitle_format")
+        require(source.cues.size in 1..20_000 && source.cues.all { it.startMs >= 0 && it.endMs >= it.startMs })
+        val plain = source.cues.map { decodeEntities(it.text.replace(Regex.cached("\\{[^}]*\\}"), "").replace(Regex.cached("<[^>]*>"), "")).trim() }
+        require(plain.all { it.length <= 16_384 })
+        val unique = plain.filter(String::isNotEmpty).distinct()
+        val values = mutableMapOf<String, String>(); val next = AtomicInteger()
+        var completed = 0; var failed = 0; var outputCharacters = 0
+        onProgress(0, unique.size)
+        coroutineScope {
+            List(minOf(2, unique.size)) { async {
+                while (true) {
+                    val index = next.getAndIncrement(); if (index >= unique.size) break
+                    current()
+                    val text = unique[index]; val key = target to text
+                    val cached = synchronized(lock) { cache[key] }
+                    val result = cached ?: try {
+                        val raw = translateLine(text, target, ::current)
+                        current()
+                        require(raw.length in 1..32_768 && Charsets.UTF_8.newEncoder().canEncode(raw) &&
+                            raw.none { it.code < 32 && it != '\n' && it != '\r' && it != '\t' } && "-->" !in raw)
+                        val safe = raw.replace("\r\n", "\n").replace('\r', '\n').lineSequence().filter(String::isNotBlank).joinToString("\n")
+                            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                        require(safe.isNotEmpty() && safe.length <= 32_768)
+                        synchronized(lock) {
+                            check(!closed)
+                            cache.put(key, safe)?.let { characters -= text.length + it.length }
+                            characters += text.length + safe.length
+                            while (cache.size > 512 || characters > 500_000) {
+                                val entry = cache.entries.iterator(); val old = entry.next()
+                                characters -= old.key.second.length + old.value.length; entry.remove()
+                            }
+                        }
+                        safe
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (provider: ReadingTranslationException) { throw provider }
+                    catch (_: Exception) { current(); null }
+                    current()
+                    synchronized(lock) {
+                        if (result == null) failed++ else { outputCharacters += result.length; require(outputCharacters <= MAX_SUBTITLE_BYTES); values[text] = result }
+                        onProgress(++completed, unique.size)
+                    }
+                }
+            } }.awaitAll()
+        }
+        current()
+        val output = writeSubRip(source.cues.mapIndexed { index, cue -> cue.copy(text = values[plain[index]] ?: cue.text) })
+        require(output.length <= MAX_SUBTITLE_BYTES)
+        TranslatedSubtitle(output, values.size, failed)
+    } }
+
+    override fun close() { synchronized(lock) { closed = true; cache.clear(); characters = 0 } }
+}
 
 /**
  * Two subtitle files as one, in whichever of ASS, WebVTT or SubRip keeps the most of both.

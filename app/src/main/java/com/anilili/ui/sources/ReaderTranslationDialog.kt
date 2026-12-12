@@ -234,7 +234,7 @@ private fun providerName(provider: ReadingOnlineTranslationProvider) = when (pro
 private fun languageName(code: String) = ReadingTranslationLanguages.online.firstOrNull { it.code == code }?.englishName ?: code
 
 @Composable
-private fun ReaderTranslationLanguagePicker(languages: List<ReadingTranslationLanguage>, selected: String,
+internal fun ReaderTranslationLanguagePicker(languages: List<ReadingTranslationLanguage>, selected: String,
     onSelect: (String) -> Unit, onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     MidnightPage(onDismiss = onClose) {
