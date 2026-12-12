@@ -31,6 +31,23 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ReadingDownloadsViewModelTest {
+    @Test fun privateImageAndNovelMarksCannotBeFlushedAfterIncognitoIsDisabled() {
+        val privacy = com.anilili.data.privacy.IncognitoMode
+        privacy.init(context)
+        try {
+            for (kind in listOf(MediaKind.MANGA, MediaKind.NOVEL)) {
+                val record = saved(if (kind == MediaKind.MANGA) 1 else 2, kind = kind)
+                waitFor { vm.state.value.rows.any { it.id == record.id } }
+                vm.open(record); waitFor { !vm.state.value.busy && (vm.state.value.reader != null || vm.state.value.novel != null) }
+                assertTrue(runBlocking { privacy.set(true) })
+                if (kind == MediaKind.MANGA) vm.position(vm.state.value.reader!!.unit, 0, 0.7)
+                else vm.novelPosition(vm.state.value.novel!!.unit, 5, 700)
+                assertTrue(runBlocking { privacy.set(false) })
+                vm.back(); waitFor { !vm.state.value.busy && vm.state.value.reader == null && vm.state.value.novel == null }
+                assertNull(runBlocking { progress.get(account.profileId, record.ref, record.unitId) })
+            }
+        } finally { runBlocking { privacy.set(false) } }
+    }
     private fun append(strip: SourceImageStrip, count: Int) {
         strip.prepare(strip.snapshot.value.pages.last())
         waitFor { strip.snapshot.value.chapters.size == count && !strip.preparing.value }

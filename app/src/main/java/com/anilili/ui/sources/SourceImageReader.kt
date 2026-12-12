@@ -126,6 +126,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
         }
     }
     MidnightPage(onDismiss = onClose) {
+        com.anilili.ui.components.IncognitoNotice()
         if (preferences != null) ReaderComfort(preferences)
         if (preferences != null && mode !in setOf("vertical", "webtoon") && !busy && reader.pageCount > 0) ReaderVolumeKeys(preferences) { turn(it) }
         if (controlsVisible) {

@@ -58,7 +58,7 @@ internal class ReadingDownloadsViewModel(
     private val writer = ReadingProgressWriter<ImageProgressMark>(viewModelScope,
         accept = { it.stamp == stamp() && it.account == owner },
         save = {
-            progress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = false,
+            progress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = it.privateSession,
                 pageFraction = it.fraction, pageId = it.pageId, account = it.account)
             _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
         },
@@ -66,7 +66,7 @@ internal class ReadingDownloadsViewModel(
     private val novelWriter = ReadingProgressWriter<NovelProgressMark>(viewModelScope,
         accept = { it.stamp == stamp() && it.account == owner },
         save = {
-            progress.save(it.profileId, it.media, it.unitId, it.permille, 1000, privateSession = false,
+            progress.save(it.profileId, it.media, it.unitId, it.permille, 1000, privateSession = it.privateSession,
                 textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor)
             _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
         },
@@ -274,7 +274,8 @@ internal class ReadingDownloadsViewModel(
         val reader = if (root.unit === unit) root else root.strip?.snapshot?.value?.chapters?.singleOrNull { it.unit === unit } ?: return
         val account = reader.account ?: return
         if (state.value.busy || root.strip?.contains(reader) == false || page !in 0 until reader.pageCount || !fraction.isFinite() || fraction !in 0.0..1.0) return
-        writer.position(ImageProgressMark(account.profileId, unit.media, unit.unitId, page, reader.pageCount, reader.pageIds[page], fraction, stamp(), account))
+        writer.position(ImageProgressMark(account.profileId, unit.media, unit.unitId, page, reader.pageCount, reader.pageIds[page], fraction, stamp(), account,
+            privateSession = com.anilili.data.privacy.IncognitoMode.on))
     }
     fun novelPosition(unit: SourceMediaUnit, offset: Int, permille: Int, imageAnchor: String? = null) {
         val reader = state.value.novel ?: return
@@ -283,7 +284,8 @@ internal class ReadingDownloadsViewModel(
         if (state.value.busy || reader.unit !== unit || !document.hasContent) return
         if (imageAnchor != null && parseImageReadingAnchor(imageAnchor)?.first !in reader.images?.pageIds.orEmpty()) return
         novelWriter.position(NovelProgressMark(account.profileId, unit.media, unit.unitId, document.revision,
-            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), account, imageAnchor))
+            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), account, imageAnchor,
+            privateSession = com.anilili.data.privacy.IncognitoMode.on))
     }
     private fun pendingSaves() = listOfNotNull(writer.flush(), novelWriter.flush())
     suspend fun flush() { pendingSaves().awaitAll() }

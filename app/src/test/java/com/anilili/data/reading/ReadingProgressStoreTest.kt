@@ -17,6 +17,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class ReadingProgressStoreTest {
+    @Test fun globalIncognitoBlocksAutomaticTransactionsButManualMarksAndExistingPositionsRemain() = runBlocking<Unit> {
+        val privacy = com.anilili.data.privacy.IncognitoMode
+        privacy.init(context)
+        try {
+            privacy.set(false)
+            store.save("profile1", ref(), "chapter1", 3, 20, privateSession = false)
+            assertTrue(privacy.set(true))
+            store.save("profile1", ref(), "chapter1", 9, 20, privateSession = false)
+            store.save("profile1", ref(), "private", 9, 20, privateSession = false)
+            assertEquals(3, store.get("profile1", ref(), "chapter1")!!.position)
+            assertNull(store.get("profile1", ref(), "private"))
+            store.setRead("profile1", ref(), "chapter1", true)
+            assertTrue(store.isRead("profile1", ref(), "chapter1"))
+            assertTrue(privacy.set(false))
+            store.save("profile1", ref(), "late-private", 9, 20, privateSession = true)
+            assertNull(store.get("profile1", ref(), "late-private"))
+            assertEquals(3, store.get("profile1", ref(), "chapter1")!!.position)
+        } finally { privacy.set(false) }
+    }
     private lateinit var database: MediaDatabase
     private lateinit var store: ReadingProgressStore
     private val context get() = RuntimeEnvironment.getApplication()

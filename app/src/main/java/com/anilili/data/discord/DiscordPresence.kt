@@ -13,6 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -95,7 +96,7 @@ object DiscordPresence {
     fun init(context: Context) {
         appName = context.getString(R.string.app_name)
         scope.launch {
-            SettingsStore.discordRichPresence.collectLatest { on ->
+            combine(SettingsStore.discordRichPresence, com.anilili.data.privacy.IncognitoMode.active) { on, private -> on && !private }.collectLatest { on ->
                 enabled = on
                 if (!on) stop()
             }
@@ -124,7 +125,7 @@ object DiscordPresence {
      * refresh the pause watchdog and return without touching the network or a lock.
      */
     fun watching(watching: DiscordWatching) {
-        if (!enabled || !DiscordAuthManager.isLoggedIn) return
+        if (!enabled || com.anilili.data.privacy.IncognitoMode.on || !DiscordAuthManager.isLoggedIn) return
         lastTickAtMs = SystemClock.elapsedRealtime()
         current = watching
         ensureWatchdog()
@@ -230,12 +231,16 @@ object DiscordPresence {
 
     /** Runs under [publishMutex]. */
     private suspend fun publish(watching: DiscordWatching) {
+        if (!enabled || com.anilili.data.privacy.IncognitoMode.on || current == null) return
         val token = DiscordAuthManager.freshAccessToken() ?: return
+        if (!enabled || com.anilili.data.privacy.IncognitoMode.on || current == null) return
         val largeImage = DiscordAssets.resolve(token, watching.artworkUrl, AppGraph.httpClient)
+        if (!enabled || com.anilili.data.privacy.IncognitoMode.on || current == null) return
         // Both keys resolve out of one listing, and the ids are cached for the process, so a binge
         // pays a single request no matter how often the badge swaps between the two.
         val smallImageKey = if (watching.paused) PAUSED_ASSET_KEY else APP_ICON_ASSET_KEY
         val smallImage = DiscordAssets.applicationAssetId(smallImageKey, AppGraph.httpClient)
+        if (!enabled || com.anilili.data.privacy.IncognitoMode.on || current == null) return
         val status = SettingsStore.discordStatus.value.storedValue
         val nowMs = System.currentTimeMillis()
         val payload = buildPresencePayload(
@@ -250,7 +255,9 @@ object DiscordPresence {
         // One retry, because the failure this covers is a socket that died quietly between
         // updates: the send returns false, and a fresh connection is exactly what fixes it.
         repeat(2) { attempt ->
+            if (!enabled || com.anilili.data.privacy.IncognitoMode.on || current == null) return
             val connection = connect(token, replace = attempt > 0) ?: return
+            if (!enabled || com.anilili.data.privacy.IncognitoMode.on || current == null) return
             if (connection.sendPresence(payload)) {
                 publishedIdentity = watching.cardIdentity
                 publishedPositionMs = watching.positionMs

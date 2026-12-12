@@ -407,6 +407,9 @@ fun SettingsScreen(
     val releaseNotifications by SettingsStore.releaseNotifications.collectAsState()
     val announcements by SettingsStore.announcements.collectAsState()
     val automaticDiagnostics by DiagnosticsUploadManager.automatic.collectAsState()
+    val incognito by com.anilili.data.privacy.IncognitoMode.active.collectAsState()
+    var incognitoBusy by remember { mutableStateOf(false) }
+    var incognitoError by remember { mutableStateOf(false) }
     val diagnosticDetail by SettingsStore.diagnosticDetail.collectAsState()
     val diagnosticsUploadStatus by DiagnosticsUploadManager.status.collectAsState()
     val hideAdultContent by SettingsStore.hideAdultContent.collectAsState()
@@ -3057,6 +3060,22 @@ fun SettingsScreen(
             }
 
             settingsSection("data", openSectionId) {
+                item(key = "Incognito") {
+                    MidnightSettingSwitchRow(
+                        title = "Incognito",
+                        description = "Pause automatic search, viewing and reading history, progress, tracker updates and presence. Manual edits and diagnostics choices stay available.",
+                        checked = incognito,
+                        enabled = !incognitoBusy,
+                        onCheckedChange = { value -> scope.launch {
+                            incognitoBusy = true
+                            try { incognitoError = !com.anilili.data.privacy.IncognitoMode.set(value) }
+                            finally { incognitoBusy = false }
+                        } },
+                    )
+                }
+                if (incognitoError) item {
+                    MidnightInlineNotice("The privacy choice could not be saved. Incognito remains on. Check storage and try again.")
+                }
                 item(key = "Back up to a file") {
                     MidnightSettingRow(
                         title = "Back up to a file",

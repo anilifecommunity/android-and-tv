@@ -69,11 +69,11 @@ internal class SourceBrowseViewModel(private val owner: String,
     private val route = "source-browse:$owner"
     private val progress = ReadingProgressWriter<NovelProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
         AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000,
-            privateSession = false, textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor)
+            privateSession = it.privateSession, textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor)
         clearSaveFailure(it.stamp)
     }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.", saveFailed = true) } })
     private val imageProgress = ReadingProgressWriter<ImageProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
-        AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = false,
+        AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = it.privateSession,
             pageFraction = it.fraction, pageId = it.pageId, account = it.account)
         clearSaveFailure(it.stamp)
     }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.", saveFailed = true) } })
@@ -262,7 +262,8 @@ internal class SourceBrowseViewModel(private val owner: String,
         if (_state.value.busy || reader.unit !== unit || reader.preview || !document.hasContent || !visible.value || resultStamp != stamp()) return
         if (imageAnchor != null && parseImageReadingAnchor(imageAnchor)?.first !in reader.images?.pageIds.orEmpty()) return
         progress.position(NovelProgressMark(unit.profileId, unit.media, unit.unitId, document.revision,
-            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), reader.account, imageAnchor))
+            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), reader.account, imageAnchor,
+            privateSession = com.anilili.data.privacy.IncognitoMode.on))
     }
 
     fun readImages(unit: SourceMediaUnit, preview: Boolean = false) {
@@ -309,7 +310,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             !fraction.isFinite() || fraction !in 0.0..1.0) return
         val account = reader.account ?: return
         imageProgress.position(ImageProgressMark(unit.profileId, unit.media, unit.unitId, page, reader.pages.size,
-            reader.pageIds[page], fraction, stamp(), account))
+            reader.pageIds[page], fraction, stamp(), account, privateSession = com.anilili.data.privacy.IncognitoMode.on))
     }
 
     suspend fun flushImagePosition() { imageProgress.flush()?.await() }

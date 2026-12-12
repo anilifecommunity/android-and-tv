@@ -315,7 +315,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
-      "adaptedSha256": "60b454b33907be83fb0557d737f893bd0a07e86d7c549692e7621682d40422c1"
+      "adaptedSha256": "8f27bc6436f8afcd9dd577d9de529c93caf010d1d2dc3fc59af37c19ef48be6e"
     }
   ],
   "cropPorts": [
@@ -339,6 +339,15 @@
       "originalSha256": "4291d6b63e0d20aded1645cd630235e97a0ccfc6a36228aeac7d486e717d64a0",
       "target": "app/src/test/java/com/anilili/data/reading/SourceCropBitmapTest.kt",
       "adaptedSha256": "5a71819c2977bf154f7a77471aa5abc4b205aae4447907c929498cce08caf7fc"
+    }
+  ],
+  "incognitoPorts": [
+    {
+      "sourcePathB64": "bGliL2NvcmUvcHJpdmFjeS9pbmNvZ25pdG9fbW9kZS5kYXJ0",
+      "upstreamBlob": "0042f10c4e14d099557f75d47ca43deae24e88df",
+      "originalSha256": "4924ba735d321e8f5bb624e7dc908f0163c9cd2356dc3e1304a762d64a8fb5d5",
+      "target": "app/src/main/java/com/anilili/data/privacy/IncognitoMode.kt",
+      "adaptedSha256": "4dcc88550f564bb695151cadd78ab3efc759fd55a72c263e87fe652ccf717a1a"
     }
   ],
   "continuousReaderPorts": [
@@ -400,7 +409,7 @@
       "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
       "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceNovelReader.kt",
-      "adaptedSha256": "772c0c75170ee7cecda2b0d510425692e335da39710a904e6168951d04969917"
+      "adaptedSha256": "c9123ce476a3531f58e5801b8b3b02ea7ead8996db045bf58301e29791203cfb"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL3JlYWRlci9ub3ZlbF9yZWFkZXJfc2NyZWVuLmRhcnQ=",
@@ -642,14 +651,14 @@
       "upstreamBlob": "7dd63735cd7e16913a28f0b24ce5da364db4a719",
       "originalSha256": "594b2556e69b7ded472b8e6498246716b098c90e58694143b220ab4d76b5e794",
       "target": "app/src/main/java/com/anilili/data/reading/ReadingProgressStore.kt",
-      "adaptedSha256": "0b90475d680b95285385d6eb0a7cefb17a4da67b54198a9d22a17d03005a2553"
+      "adaptedSha256": "46d26dab84d96316332f938e63b1a7a55f49db76796e7b3d14047abba6f84065"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcmVhZF9zdG9yZV90ZXN0LmRhcnQ=",
       "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
       "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
-      "adaptedSha256": "10fb03b0ee680ecdfa8aec891fdc843d22200de89175a7e75abfb235db373ad5"
+      "adaptedSha256": "b51ac7821e3bd0e99529c9c946a438d569e4111d3973c9279611ae5c933e2fa4"
     }
   ],
   "chapterNavigationPorts": [
