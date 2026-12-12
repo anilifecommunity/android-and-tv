@@ -136,6 +136,10 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, restored
     val letter = preferences.number("letterSpacing")
     val word = preferences.number("wordSpacing")
     val list = rememberLazyListState()
+    val visibleIllustrations by remember(document, list) { derivedStateOf {
+        list.layoutInfo.visibleItemsInfo.asSequence().map { it.index }
+            .filter { document.blocks.getOrNull(it)?.illustration != null }.take(2).toSet()
+    } }
     val layouts = remember { mutableMapOf<Int, TextLayoutResult>() }
     val imagePositions = remember { mutableStateMapOf<Int, Double>() }
     var layoutRevision by remember { mutableIntStateOf(0) }
@@ -249,7 +253,7 @@ private fun NovelTextList(document: NovelDocument, restoredOffset: Int, restored
                     }
                 } else {
                     val initial = parseImageReadingAnchor(restoredImageAnchor)?.takeIf { it.first == illustration.pageId }?.second ?: 0.0
-                    NovelIllustrationView(images, page, illustration.alt, initial, preferences, paused, controlsVisible,
+                    NovelIllustrationView(images, page, illustration.alt, initial, preferences, paused || !restored || index !in visibleIllustrations, controlsVisible,
                         AppGraph.isTv && restored && list.firstVisibleItemIndex == index,
                         Modifier.fillMaxWidth().height(imageHeight), onPosition = { fraction ->
                             if (fraction == null) imagePositions.remove(index) else imagePositions[index] = fraction

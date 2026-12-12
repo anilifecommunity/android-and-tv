@@ -35,7 +35,7 @@ internal fun NovelIllustrationView(images: SourceImageReaderState, page: Int, al
             if (!paused) key(images, page, retry) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
                     SourcePageView(context, open = { width, height ->
-                        // Four source-file permits bound the combined inline image allowance.
+                        // Reserve transition headroom within the existing reader allowance.
                         val budget = sourceTileMemoryBudget(Runtime.getRuntime().maxMemory(), AppGraph.isTv,
                             hasConservativeMemoryBudget(context), width, height, slots = 2) / 2
                         SourceTiledPage.open(images.loadPage(page), budget)
