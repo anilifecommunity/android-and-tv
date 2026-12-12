@@ -30,6 +30,7 @@ import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
 import com.anilili.data.reading.*
 import com.anilili.data.model.ReadingDownload
+import com.anilili.data.model.withoutCleanupReceipt
 import com.anilili.data.model.ReadingDownloadFailure
 import com.anilili.data.model.MediaKind
 import com.anilili.data.storage.AccountScope
@@ -64,7 +65,8 @@ object AppGraph {
     internal val readingChapterFiles by lazy { ReadingChapterFiles(applicationContext, sourceImages, ::requireReadingAccount) }
     internal val readingNovelExport by lazy { ReadingNovelExport(applicationContext, readingChapterFiles) { account, record ->
         requireReadingAccount(account)
-        check(readingDownloads.get(account, record.id) == record && !(SettingsStore.hideAdultContent.value && record.isAdult == true))
+        check(readingDownloads.get(account, record.id)?.withoutCleanupReceipt() == record.withoutCleanupReceipt() &&
+            !(SettingsStore.hideAdultContent.value && record.isAdult == true))
     } }
     private val readingDownloadJobs by lazy { ReadingDownloadJobs(applicationContext, ::requireReadingAccount) }
     private val readingDownloadInvalidations by lazy {

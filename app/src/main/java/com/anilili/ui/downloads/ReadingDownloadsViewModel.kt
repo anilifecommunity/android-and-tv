@@ -268,6 +268,3 @@ internal class ReadingDownloadsViewModel(
     fun stop() { pendingSaves(); retireReader(); visible.value = false }
     override fun onCleared() { stop() }
 }
-
-/** Cleanup receipts leave the chapter's bytes and access identity unchanged. */
-private fun ReadingDownload.withoutCleanupReceipt() = copy(cleanupPending = true, cleanupAttemptedAt = 0)
