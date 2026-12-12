@@ -390,6 +390,48 @@
       "originalSha256": "19f3dc82a5bb0d77f9b8562df87db9f8af9d77630d52e729b052a9919cc0e24b",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingTranslationTest.kt",
       "adaptedSha256": "c1ab89f2d81a8b90668f0d5157f9441dd12601c0fd60ed6e29601e210814524f"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV9vbmxpbmVfdHJhbnNsYXRpb25fc2VydmljZS5kYXJ0",
+      "upstreamBlob": "02baae2e230d7ef16e7645a3557a537c29f817e4",
+      "originalSha256": "cf527e4c95e5e6699cdf85b3af44d8e1a59b8acca4d923a9d141f9273079143e",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingOnlineTranslation.kt",
+      "adaptedSha256": "2ae5e8b0547c865ca8800a548e2f887a777b21155f289be423e2c18b719a3b6d"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy9tYW5nYV90cmFuc2xhdGlvbi9tYW5nYV90cmFuc2xhdGlvbl9jcmVkZW50aWFsX3N0b3JlLmRhcnQ=",
+      "upstreamBlob": "111f2531a9e42344f65e1e90dfbc29b608339b0a",
+      "originalSha256": "0508d359b16f64250ddce77c6d638ab62234a0d17e0efece392500ae0376c1f3",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingTranslationCredentials.kt",
+      "adaptedSha256": "c5a047763e9ac0a1ba4c04f6425c3de49a85f383ade13e3cfd009be388a9378f"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvbWFuZ2FfdHJhbnNsYXRpb24vbWFuZ2Ffb25saW5lX3RyYW5zbGF0aW9uX3NlcnZpY2VfdGVzdC5kYXJ0",
+      "upstreamBlob": "13448d0e2e9febebef2c705ac656f8288c1a30a1",
+      "originalSha256": "00678e61d32cb87b490e63f00155746e2e72f9f0adce81dd2025c231c96d406e",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingOnlineTranslationTest.kt",
+      "adaptedSha256": "4c9ae16545ce8c631ee7ecfd5cb920b00723afd366a76996c261b3fcf4745e2d"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvbWFuZ2FfdHJhbnNsYXRpb24vbWFuZ2FfdHJhbnNsYXRpb25fY3JlZGVudGlhbF9zdG9yZV90ZXN0LmRhcnQ=",
+      "upstreamBlob": "ba560ad8496454d909946bb987d4fa15c5500575",
+      "originalSha256": "7f1a9acaee197574ae026214dbd1753229680a736abe65c161fab7b5ab2f2358",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingOnlineTranslationTest.kt",
+      "adaptedSha256": "4c9ae16545ce8c631ee7ecfd5cb920b00723afd366a76996c261b3fcf4745e2d"
+    },
+    {
+      "sourcePathB64": "bGliL2NvcmUvdHJhbnNsYXRpb24vcGxhaW5fdGV4dF90cmFuc2xhdGlvbl9zZXJ2aWNlLmRhcnQ=",
+      "upstreamBlob": "dd639a79ccbc04dff94755af73f2efd3e93f12e2",
+      "originalSha256": "a1fa83ff277ba8d7347d1863e1cede3883a42e3b19365f5a264725698bc8046f",
+      "target": "app/src/main/java/com/anilili/data/reading/ReadingOnlineTranslation.kt",
+      "adaptedSha256": "2ae5e8b0547c865ca8800a548e2f887a777b21155f289be423e2c18b719a3b6d"
+    },
+    {
+      "sourcePathB64": "dGVzdC9jb3JlL3RyYW5zbGF0aW9uL3BsYWluX3RleHRfdHJhbnNsYXRpb25fc2VydmljZV90ZXN0LmRhcnQ=",
+      "upstreamBlob": "a83b9bb57892c16e56ba9613a6d6a5ba9f38d8fa",
+      "originalSha256": "1a8058a829d00097f8ae00c80841943690df5d0159f36ffce4c701d10732855c",
+      "target": "app/src/test/java/com/anilili/data/reading/ReadingOnlineTranslationTest.kt",
+      "adaptedSha256": "4c9ae16545ce8c631ee7ecfd5cb920b00723afd366a76996c261b3fcf4745e2d"
     }
   ],
   "readingTranslationServicePorts": [
@@ -559,7 +601,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "7e349237c79dd57ce23b5175f6c806a8de56768fa70e770a56f8c3baee66dacb"
+      "adaptedSha256": "cc3fcd7cc4c7b8929ef8af9332e35c5af93d47935e6932b622ad28cd283dc3ec"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
