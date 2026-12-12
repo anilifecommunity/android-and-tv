@@ -49,12 +49,12 @@ private suspend fun <T> decodeCatalog(block: suspend () -> T): T = withContext(D
     catch (_: Exception) { throw InvalidSourceCatalogResult() }
 }
 
-private fun JsonObject.sourceText(key: String, max: Int = 1024): String? = get(key)?.takeUnless { it == JsonNull }?.let { value ->
+internal fun JsonObject.sourceText(key: String, max: Int = 1024): String? = get(key)?.takeUnless { it == JsonNull }?.let { value ->
     val primitive = value as? JsonPrimitive ?: error("Invalid source text")
     require(primitive.isString && primitive.content.length <= max && Charsets.UTF_8.newEncoder().canEncode(primitive.content))
     primitive.content
 }
-private fun JsonObject.sourceBoolean(key: String): Boolean? = get(key)?.takeUnless { it == JsonNull }?.let { value ->
+internal fun JsonObject.sourceBoolean(key: String): Boolean? = get(key)?.takeUnless { it == JsonNull }?.let { value ->
     val primitive = value as? JsonPrimitive ?: error("Invalid source boolean")
     require(!primitive.isString); requireNotNull(primitive.booleanOrNull)
 }

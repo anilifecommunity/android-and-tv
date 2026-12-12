@@ -12,6 +12,8 @@ internal class FixtureExtensionPublisher(
     scalar: Int = 3,
     private val sourceId: String = "fixture-source",
     private val languages: List<String> = listOf("en"),
+    private val contentKinds: List<String> = listOf("NOVEL"),
+    private val capabilities: List<String> = listOf("search", "detail", "chapters", "text"),
 ) {
     private val fixtureKey = ByteArray(32).apply { this[31] = scalar.toByte() }
     private val publicKey = Secp256k1.pubkeyCreate(fixtureKey).copyOfRange(1, 33)
@@ -35,8 +37,8 @@ internal class FixtureExtensionPublisher(
         val entry = buildJsonObject {
             put("engine", "quickjs"); put("language", "javascript"); put("sourceId", sourceId); put("name", "Fixture source")
             put("version", "$version.0.0"); put("versionCode", version); put("hostApi", 1); put("minAppVersionCode", 7); put("minAndroidApi", 22)
-            put("abis", JsonArray(emptyList())); put("capabilities", JsonArray(listOf("search", "detail", "chapters", "text").map(::JsonPrimitive)))
-            put("contentKinds", JsonArray(listOf(JsonPrimitive("NOVEL")))); put("humanLanguages", JsonArray(languages.map(::JsonPrimitive)))
+            put("abis", JsonArray(emptyList())); put("capabilities", JsonArray(capabilities.map(::JsonPrimitive)))
+            put("contentKinds", JsonArray(contentKinds.map(::JsonPrimitive))); put("humanLanguages", JsonArray(languages.map(::JsonPrimitive)))
             put("visibility", "general"); put("package", artifact("packages", ".js", code))
             put("licence", buildJsonObject { put("id", "MIT-0"); put("artifact", artifact("licences", ".txt", licence)) })
             put("provenance", artifact("provenance", ".json", provenance)); put("sourceRevision", "a".repeat(40))

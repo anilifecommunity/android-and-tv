@@ -55,6 +55,10 @@ class SourceSessionControllerTest {
         function getDetail(url, opts){if(!opts || opts.category!=='dub') throw new Error('category fixture'); return {id:'book',title:'Book',url:url,type:'novel',chapters:[
             {id:'c1',title:'Chapter',url:'https://books.example/chapter#0',number:1.5}]};}
         function getChapters(url, opts){return getDetail(url, opts).chapters;}
+        function getVideoSources(url, opts){
+            if(url!=='private-video-locator' || opts.category!=='dub') throw new Error('video arguments');
+            return [{url:'https://video.example/master.m3u8',container:'hls',kind:'dub',quality:opts.category,label:'stream-'+(++count)}];
+        }
         function getChapterContent(url){
             if(url.endsWith('/illustrations')) return {html:"<p>Illustrated</p><img src='../image.png'>",title:'Chapter'};
             return {text:__settings['fixture-source'].token,title:'Chapter',nextUrl:''};
@@ -220,6 +224,28 @@ class SourceSessionControllerTest {
         try { catalogue.detail(first.ownerKey, "catalogue", item); fail("Private locator reached another profile") }
         catch (_: IllegalStateException) { }
         assertEquals(before, created.get())
+    }
+
+    @Test fun typedVideoStreamsRetainTheVerifiedInvocationWithoutAnotherRuntimeAndRetireWithConfiguration() = runBlocking<Unit> {
+        val video = install(FixtureExtensionPublisher("https://video-fixture.example/extensions/", scalar = 5,
+            contentKinds = listOf("MOVIE", "TV", "ANIME"), capabilities = listOf("streams")))
+        val runtime = runtime(); val catalogue = SourceCatalogRepository(runtime)
+        val receipt = runtime.callWithReceipt(video.ownerKey, "video", SourceMethod.INFO)
+        val origin = SourceCatalogOrigin(video.baseUrl, receipt.source, profile, receipt.configurationSha256, receipt.resources)
+        val media = origin.ref("movie", com.anilili.data.model.MediaKind.MOVIE, null)
+        val unit = SourceMediaUnit(profile, receipt.configurationSha256, media, "movie-unit", "private-video-locator", "Movie",
+            null, null, null, null, null, null, null, null)
+        val before = created.get()
+        val result = catalogue.streams(video.ownerKey, "video", unit, "dub")
+        assertEquals(before, created.get()); assertEquals(1, result.sources.size)
+        assertEquals("stream-2", result.sources.single().label); assertEquals("dub", result.sources.single().quality)
+        assertEquals(video, result.authority.installation); assertEquals(receipt.configurationSha256, result.authority.configurationSha256)
+        assertEquals(profile, result.authority.profileId); runtime.requireCurrent(result.authority)
+        assertEquals("SourceVideoResult", result.toString())
+        try { catalogue.streams(second.ownerKey, "video", unit, "dub"); fail("Video locator sent to another source") } catch (_: IllegalArgumentException) { }
+        configurations[video.baseUrl] = buildJsonObject { put("token", "private-new-video-account") }
+        try { runtime.requireCurrent(result.authority); fail("Old video authority retained") } catch (_: IllegalStateException) { }
+        try { catalogue.streams(video.ownerKey, "video", unit, "dub"); fail("Old private video locator reused") } catch (_: IllegalStateException) { }
     }
 
     @Test fun conservativeAdmissionWaitsForCloseAndForegroundPreemptsBackground() = runBlocking<Unit>(Dispatchers.Default) {
