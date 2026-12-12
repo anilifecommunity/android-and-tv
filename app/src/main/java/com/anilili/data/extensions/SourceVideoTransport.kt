@@ -19,6 +19,10 @@ import okio.BufferedSource
 import okio.ForwardingSource
 import okio.buffer
 
+internal enum class SourceVideoResource(val limit: Long) {
+    MEDIA(Long.MAX_VALUE), MANIFEST(4L * 1024 * 1024), SUBTITLE_MANIFEST(4L * 1024 * 1024), SUBTITLES(8L * 1024 * 1024), KEY(64)
+}
+
 /** Source-owned streaming only; never give a generic player the original URL or this client's builder. */
 internal class SourceVideoTransport(private val source: SourceVideoSource, private val verify: suspend () -> Unit,
     transport: OkHttpClient = OkHttpClient.Builder().withLegacyTrustAnchors().dns(AppDns).build()) : Call.Factory, AutoCloseable {
@@ -52,6 +56,8 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
     }
 
     override fun newCall(request: Request): Call = client.newCall(request)
+    fun newCall(request: Request, resource: SourceVideoResource): Call = client.newCall(request.newBuilder().tag(SourceVideoResource::class.java, resource).build())
+    internal fun requireCurrent() = current(true)
 
     private fun guarded(chain: Interceptor.Chain): Response {
         var acquired = false
@@ -90,11 +96,12 @@ internal class SourceVideoTransport(private val source: SourceVideoSource, priva
                     if (body == null) { transfers.release(); acquired = false; return response }
                     val type = body.contentType()?.toString().orEmpty().lowercase()
                     val path = response.request.url.encodedPath.lowercase()
-                    val limit = when {
+                    val inferredLimit = when {
                         path.endsWith(".m3u8") || path.endsWith(".mpd") || "mpegurl" in type || "dash+xml" in type || rootManifest -> 4L * 1024 * 1024
                         path.endsWith(".vtt") || path.endsWith(".srt") || "vtt" in type || "subrip" in type -> 8L * 1024 * 1024
                         else -> Long.MAX_VALUE
                     }
+                    val limit = minOf(inferredLimit, request.tag(SourceVideoResource::class.java)?.limit ?: Long.MAX_VALUE)
                     require(body.contentLength() <= limit)
                     val released = AtomicBoolean()
                     fun release() { if (released.compareAndSet(false, true)) transfers.release() }

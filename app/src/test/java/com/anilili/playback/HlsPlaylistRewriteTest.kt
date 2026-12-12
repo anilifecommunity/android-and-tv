@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import com.anilili.data.extensions.SourceVideoResource
 
 class LooksLikeHlsPlaylistTest {
     @Test
@@ -72,6 +73,17 @@ class RewriteHlsPlaylistTest {
         val rewritten = rewriteHlsPlaylist(text, "https://cdn.example/folder/master.m3u8", register, strict = true)
         assertEquals(listOf("https://cdn.example/folder/key.bin", "https://cdn.example/folder/segment.ts"), registered)
         assertTrue(rewritten.contains("INSTREAM-ID=\"CC1\"")); assertFalse(rewritten.contains("key.bin")); assertFalse(rewritten.contains("segment.ts"))
+    }
+
+    @Test fun sourceResourceRolesDistinguishVariantSubtitleKeyAndMediaFetches() {
+        val roles = mutableListOf<Pair<String, SourceVideoResource>>()
+        val playlist = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n\nvariant.m3u8\n" +
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,URI=\"sub.m3u8\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n" +
+            "#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:4,\nseg.ts"
+        rewriteHlsPlaylist(playlist, "https://cdn.example/master.m3u8", { error("Source role omitted") }, strict = true,
+            registerResource = { address, role -> roles += address.substringAfterLast('/') to role; "http://127.0.0.1/token" })
+        assertEquals(listOf("variant.m3u8" to SourceVideoResource.MANIFEST, "sub.m3u8" to SourceVideoResource.SUBTITLE_MANIFEST,
+            "key" to SourceVideoResource.KEY, "init.mp4" to SourceVideoResource.MEDIA, "seg.ts" to SourceVideoResource.MEDIA), roles)
     }
 
     @Test
