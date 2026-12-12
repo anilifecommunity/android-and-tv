@@ -7,7 +7,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
 internal data class NovelProgressMark(val profileId: String, val media: MediaRef, val unitId: String, val revision: String,
-    val offset: Int, val permille: Int, val stamp: Pair<String?, Long>, val account: AccountScope? = null)
+    val offset: Int, val permille: Int, val stamp: Pair<String?, Long>, val account: AccountScope? = null, val imageAnchor: String? = null)
 
 internal data class ImageProgressMark(val profileId: String, val media: MediaRef, val unitId: String, val page: Int,
     val total: Int, val pageId: String, val fraction: Double, val stamp: Pair<String?, Long>, val account: AccountScope)

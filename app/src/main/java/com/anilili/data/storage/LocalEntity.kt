@@ -12,7 +12,7 @@ import kotlinx.serialization.json.*
 internal enum class LocalCollection(val table: String, val fields: Set<String>, val portable: Boolean = true) {
     LIBRARY("library_items", setOf("ref", "title", "poster", "isAdult", "savedAt", "watchedAt", "status", "score", "currentUnitId", "updatedAt", "legacyWatchedBefore")),
     PROGRESS("unit_progress", setOf("ref", "unitId", "displayOrdinal", "sourceOrdinal", "sourceSeason", "absoluteOrdinal", "positionMs", "durationMs", "completed", "readingPage", "readingFraction", "textOffset", "sectionId", "updatedAt")),
-    READING_POSITION("reading_positions", setOf("ref", "unitId", "position", "total", "markedRead", "pageFraction", "updatedAt"), false),
+    READING_POSITION("reading_positions", setOf("ref", "unitId", "position", "total", "markedRead", "pageFraction", "updatedAt", "novelImageAnchor", "novelTextRevision"), false),
     READING_DOWNLOAD("reading_downloads", setOf("id", "ref", "unitId", "sourceOwnerKey", "seriesTitle", "title", "status", "folderId", "createdAt",
         "sourceOrdinal", "pageCount", "pagesDone", "bytes", "artifactSha256", "failure", "isAdult", "groupId", "cleanupPending", "cleanupAttemptedAt"), false),
     LIST("custom_lists", setOf("id", "name", "createdAt", "updatedAt")),
@@ -64,6 +64,13 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
             value["pageFraction"]?.let {
                 require(kind != MediaKind.NOVEL && total.long > 0 && !it.jsonPrimitive.isString &&
                     it.jsonPrimitive.doubleOrNull?.let { n -> n.isFinite() && n in 0.0..1.0 } == true)
+            }
+            require(("novelImageAnchor" in value) == ("novelTextRevision" in value))
+            value["novelImageAnchor"]?.let {
+                require(kind == MediaKind.NOVEL && total.long == 1000L && it.jsonPrimitive.isString &&
+                    com.anilili.data.reading.parseImageReadingAnchor(it.jsonPrimitive.content) != null)
+                val revision = value.getValue("novelTextRevision").jsonPrimitive
+                require(revision.isString && Regex("text-sha256-[0-9a-f]{64}").matches(revision.content))
             }
         }
         value["isAdult"]?.takeUnless { it == JsonNull }?.let { require(!it.jsonPrimitive.isString && it.jsonPrimitive.booleanOrNull != null) }

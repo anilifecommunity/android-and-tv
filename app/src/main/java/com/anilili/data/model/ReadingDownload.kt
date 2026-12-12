@@ -45,5 +45,7 @@ internal data class ReadingDownload(
 }
 
 internal val READING_DOWNLOAD_HASH = Regex("[0-9a-f]{64}")
+/** Cleanup receipts leave the chapter's bytes and access identity unchanged. */
+internal fun ReadingDownload.withoutCleanupReceipt() = copy(cleanupPending = true, cleanupAttemptedAt = 0)
 internal val READING_DOWNLOAD_KINDS = setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL)
 private val READING_DOWNLOAD_FOLDER = Regex("[0-9a-f]{32}")

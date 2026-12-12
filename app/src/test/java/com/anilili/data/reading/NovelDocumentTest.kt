@@ -5,6 +5,54 @@ import org.junit.Test
 import kotlinx.coroutines.runBlocking
 
 class NovelDocumentTest {
+    private fun image(index: Int, offset: Int) = NovelIllustration(offset, "image-sha256-" + index.toString(16).padStart(64, '0'), "Illustration $index")
+
+    @Test fun mixedBlocksKeepExactTextStylesUnicodeAndOrderedDuplicateOffsets() = runBlocking {
+        val text = "ab📚 cd\n\nend"
+        val illustrations = listOf(image(1, 0), image(2, 4), image(3, 4), image(4, text.length))
+        val styles = listOf(com.anilili.data.model.NovelInlineStyle(0, 4, bold = true))
+        val document = novelDocument(text, styles, illustrations)
+        assertEquals(text, document.blocks.joinToString("") { it.text })
+        assertEquals(novelDocument(text, styles).revision, document.revision)
+        assertEquals(illustrations, document.illustrations)
+        assertSame(illustrations[0], document.blocks[document.blockAt(0)!!].illustration)
+        assertSame(illustrations[1], document.blocks[document.blockAt(4)!!].illustration)
+        val narrow = document.withBlockUnits(2)
+        assertEquals(text, narrow.blocks.joinToString("") { it.text })
+        assertEquals(illustrations, narrow.illustrations); assertEquals(styles, narrow.styles)
+        assertTrue(narrow.blocks.all { it.text.length <= 2 && Charsets.UTF_8.newEncoder().canEncode(it.text) })
+        assertEquals(illustrations.subList(1, 3), document.sliceBlocks(1, text.length).mapNotNull { it.illustration })
+        assertEquals("NovelIllustration", illustrations.first().toString())
+    }
+
+    @Test fun mixedProgressIncludesPresentedImagesAndDoesNotCompleteImageOnlyContentOnOpen() {
+        val images = listOf(image(1, 0), image(2, 2), image(3, 4))
+        val document = novelDocument("abcd", illustrations = images)
+        assertEquals(0, document.permille(0, false, images[0].pageId, 0.0))
+        assertEquals(143, document.permille(0, false, images[0].pageId, 1.0))
+        assertEquals(500, document.permille(2, false, images[1].pageId, 0.5))
+        assertEquals(857, document.permille(4, false, images[2].pageId, 0.0))
+        assertEquals(1000, document.permille(4, false, images[2].pageId, 1.0))
+        val only = novelDocument("", illustrations = listOf(image(1, 0), image(2, 0)))
+        assertTrue(only.hasContent); assertEquals(0, only.permille(0, false))
+        assertEquals(250, only.permille(0, false, images[0].pageId, 0.5))
+        assertEquals(500, only.permille(0, false, images[0].pageId, 1.0))
+        assertEquals(1000, only.permille(0, false, images[1].pageId, 1.0))
+        assertEquals(imageReadingAnchor(images[0].pageId!!, 0.5), only.imageAnchorAt(250))
+        assertEquals(imageReadingAnchor(images[1].pageId!!, 0.0), only.imageAnchorAt(500))
+        assertEquals(imageReadingAnchor(images[1].pageId!!, 0.5), only.imageAnchorAt(750))
+        assertEquals(imageReadingAnchor(images[1].pageId!!, 1.0), only.imageAnchorAt(1000))
+        assertNull(document.imageAnchorAt(500))
+    }
+
+    @Test fun invalidPlacementsCannotSplitUnicodeReuseAnIdentityOrExceedBounds() {
+        for (placements in listOf(listOf(image(1, 3)), listOf(image(1, 5)), listOf(image(1, 2), image(2, 0)),
+            listOf(image(1, 0), image(1, 4)), List(2001) { NovelIllustration(0, null, "") })) {
+            try { novelDocument("ab📚", illustrations = placements); fail("Invalid placement accepted") }
+            catch (_: IllegalArgumentException) { }
+        }
+    }
+
     @Test fun hugeParagraphsAreBoundedWithoutLosingUnicodeOrWhitespace() {
         val text = "x".repeat(2047) + "\uD83D\uDE00" + " y\r\n" + "z".repeat(9000) + "\n\n"
         val document = novelDocument(text)
