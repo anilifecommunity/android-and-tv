@@ -55,7 +55,10 @@ class SourceSessionControllerTest {
         function getDetail(url, opts){if(!opts || opts.category!=='dub') throw new Error('category fixture'); return {id:'book',title:'Book',url:url,type:'novel',chapters:[
             {id:'c1',title:'Chapter',url:'https://books.example/chapter#0',number:1.5}]};}
         function getChapters(url, opts){return getDetail(url, opts).chapters;}
-        function getChapterContent(url){return {text:__settings['fixture-source'].token,title:'Chapter',nextUrl:''};}
+        function getChapterContent(url){
+            if(url.endsWith('/illustrations')) return {html:"<p>Illustrated</p><img src='../image.png'>",title:'Chapter'};
+            return {text:__settings['fixture-source'].token,title:'Chapter',nextUrl:''};
+        }
     """.trimIndent()
 
     @Before fun open() = runBlocking<Unit> {
@@ -189,6 +192,17 @@ class SourceSessionControllerTest {
         assertEquals("first-profile:${first.baseUrl}", text.text)
         val textAuthority = requireNotNull(text.authority)
         runtime.requireCurrent(textAuthority)
+        val illustratedUnit = units.single().let { SourceMediaUnit(it.profileId, it.configurationSha256, it.media, it.unitId,
+            "https://books.example/chapters/illustrations", it.title, it.ordinal, it.season, it.scanlator, it.date, it.thumbnail, it.description, it.filler, it.unavailable) }
+        val illustrated = catalogue.text(first.ownerKey, "reader", illustratedUnit)
+        val illustration = requireNotNull(illustrated.illustrations.single().image)
+        assertEquals("https://books.example/image.png", illustration.url)
+        assertSame(illustrated.authority, illustration.authority)
+        val illustrationAuthority = requireNotNull(illustration.authority)
+        assertEquals(profile, illustrationAuthority.profileId)
+        assertEquals(first.ownerKey, illustrationAuthority.installation.ownerKey)
+        assertEquals(illustratedUnit.configurationSha256, illustrationAuthority.configurationSha256)
+        runtime.requireCurrent(illustrationAuthority)
         val before = created.get()
         try { catalogue.detail(second.ownerKey, "catalogue", item); fail("Private locator reached another source") }
         catch (_: IllegalArgumentException) { }
@@ -196,6 +210,7 @@ class SourceSessionControllerTest {
         configurations[first.baseUrl] = buildJsonObject { put("token", "another-source-account") }
         try { runtime.requireCurrent(imageAuthority); fail("Stale image account accepted") } catch (_: IllegalStateException) { }
         try { runtime.requireCurrent(textAuthority); fail("Stale chapter text account accepted") } catch (_: IllegalStateException) { }
+        try { runtime.requireCurrent(illustrationAuthority); fail("Stale illustration account accepted") } catch (_: IllegalStateException) { }
         try { catalogue.detail(first.ownerKey, "catalogue", item); fail("Old locator reached another source account") }
         catch (_: IllegalStateException) { }
         try { catalogue.text(first.ownerKey, "reader", units.single()); fail("Old chapter reached another source account") }

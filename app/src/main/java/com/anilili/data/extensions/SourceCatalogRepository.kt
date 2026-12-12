@@ -54,7 +54,10 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         require(unit.media.kind == MediaKind.NOVEL)
         return read(owner, route, SourceMethod.TEXT, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256, background = background) { origin, value ->
             origin.requireOwned(unit.media)
-            decodeSourceChapterText(value).let { SourceChapterText(it.text, it.title, it.nextChapterLocator, origin.resourceAuthority, it.styles) }
+            decodeSourceChapterText(value, unit.locator).let { chapter -> SourceChapterText(chapter.text, chapter.title,
+                chapter.nextChapterLocator, origin.resourceAuthority, chapter.styles, chapter.illustrations.map {
+                    SourceNovelIllustration(it.offset, it.alt, it.image?.let { image -> SourcePageImage(image.url, image.headers, origin.resourceAuthority) })
+                }) }
         }
     }
 }

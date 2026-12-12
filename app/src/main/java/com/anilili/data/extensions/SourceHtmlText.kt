@@ -44,12 +44,20 @@ internal object SourceHtmlText {
         val document = parse(input)
         val plain = text(document, true)
         val masks = ByteArray(plain.length)
-        var offset = 0; var bold = 0; var italic = 0; var whitespace: Byte? = null
+        val images = mutableListOf<SourceHtmlImage>()
+        var offset = 0; var bold = 0; var italic = 0; var inert = 0; var whitespace: Byte? = null
         NodeTraversor.traverse(object : NodeVisitor {
             override fun head(node: Node, depth: Int) {
                 if (node is Element) {
                     if (node.normalName() in BOLD) bold++
                     if (node.normalName() in ITALIC) italic++
+                    if (node.normalName() in INERT) inert++
+                    if (node.normalName() == "img" && inert == 0) {
+                        require(images.size < 2000) { "Source chapter image limit" }
+                        val locator = node.attr("src").takeIf { it.isNotEmpty() && it.length <= 8192 && it.toByteArray(Charsets.UTF_8).size <= 8192 }
+                        val alt = node.attr("alt").let { it.substring(0, it.offsetByCodePoints(0, minOf(512, it.codePointCount(0, it.length)))) }
+                        images.add(SourceHtmlImage(offset, locator, alt))
+                    }
                 }
                 if (node !is TextNode) return
                 val mask = ((if (bold > 0) 1 else 0) or (if (italic > 0) 2 else 0)).toByte()
@@ -67,6 +75,7 @@ internal object SourceHtmlText {
                 if (node is Element) {
                     if (node.normalName() in BOLD) bold--
                     if (node.normalName() in ITALIC) italic--
+                    if (node.normalName() in INERT) inert--
                 }
             }
         }, document.body())
@@ -82,14 +91,19 @@ internal object SourceHtmlText {
                 add(NovelInlineStyle(start, index, mask and 1 != 0, mask and 2 != 0))
             }
         }
-        return SourceStyledText(plain, styles)
+        return SourceStyledText(plain, styles, images)
     }
 
     private val BLOCKS = setOf("p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "li", "div", "section", "article", "pre")
     private val BOLD = setOf("b", "strong")
     private val ITALIC = setOf("i", "em")
+    private val INERT = setOf("template", "noscript")
 }
 
-internal class SourceStyledText(val text: String, val styles: List<NovelInlineStyle>) {
+internal class SourceStyledText(val text: String, val styles: List<NovelInlineStyle>, val images: List<SourceHtmlImage> = emptyList()) {
     override fun toString() = "SourceStyledText"
+}
+
+internal class SourceHtmlImage(val offset: Int, val locator: String?, val alt: String) {
+    override fun toString() = "SourceHtmlImage"
 }
