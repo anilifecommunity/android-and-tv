@@ -30,7 +30,7 @@ internal fun SubtitleTranslationDialog(subtitles: List<SubtitleItem>, onAttach: 
     val context = LocalContext.current
     val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
-    val profile = remember { Profiles.activeId.value }
+    val profile = remember { Profiles.activeId.value ?: "default" }
     val activeProfile by Profiles.activeId.collectAsState()
     val currentSubtitles by rememberUpdatedState(subtitles)
     val choices = subtitles.filter { it.url.isNotBlank() && subtitleMimeTypeFor(it.url, it.mimeType) !in setOf(MimeTypes.TEXT_SSA, MimeTypes.APPLICATION_TTML) }
@@ -51,12 +51,12 @@ internal fun SubtitleTranslationDialog(subtitles: List<SubtitleItem>, onAttach: 
     fun clear() { pendingFile?.delete(); pendingFile = null; result = null; resultAccount = null; notice = null }
     suspend fun verify(track: SubtitleItem, account: AccountScope) {
         currentCoroutineContext().ensureActive()
-        check(profile == Profiles.activeId.value && track in currentSubtitles)
+        check(profile == (Profiles.activeId.value ?: "default") && track in currentSubtitles)
         AppGraph.requireReadingAccount(account)
         currentCoroutineContext().ensureActive()
     }
     DisposableEffect(Unit) { onDispose { job?.cancel(); service.close(); pendingFile?.delete() } }
-    LaunchedEffect(activeProfile, choices) { if (activeProfile != profile || selected != null && selected !in choices) onClose() }
+    LaunchedEffect(activeProfile, choices) { if ((activeProfile ?: "default") != profile || selected != null && selected !in choices) onClose() }
     MidnightPage(onDismiss = onClose) {
         Text("Translate subtitles", style = MaterialTheme.typography.titleLarge)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -76,7 +76,10 @@ internal fun SubtitleTranslationDialog(subtitles: List<SubtitleItem>, onAttach: 
                     job = scope.launch {
                         var created: File? = null; var retained = false
                         try {
-                            val account = withContext(Dispatchers.IO) { AppGraph.mediaDatabase.accountScope(profile) }
+                            val account = withContext(Dispatchers.IO) {
+                                com.anilili.data.settings.SettingsStore.awaitLoaded()
+                                AppGraph.mediaDatabase.accountScope(profile)
+                            }
                             verify(track, account)
                             val content = withContext(Dispatchers.IO) { loadSubtitleText(context, track) } ?: throw ReadingTranslationException("unsupported_subtitle_format")
                             val translated = service.translate(content, target, consent, { verify(track, account) }, { done, total -> progress = done to total })
@@ -115,7 +118,7 @@ internal fun SubtitleTranslationDialog(subtitles: List<SubtitleItem>, onAttach: 
                     MidnightFilledAction("Use translated captions", { job = scope.launch {
                         try {
                             verify(requireNotNull(selected), requireNotNull(resultAccount))
-                            pendingFile = null; onAttach(attached)
+                            pendingFile = null; onAttach(attached); onClose()
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { clear(); notice = "The episode or account changed. Reopen captions to try again." }
                     } }, enabled = !busy && consent)
