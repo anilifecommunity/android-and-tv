@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -430,6 +431,9 @@ class MainActivity : FragmentActivity() {
                                     false -> AppLaunchSplash(onFinished = { showLaunchSplash = false })
                                 }
                             }
+                            if (launchSplashGone && !inPictureInPicture) com.anilili.ui.components.IncognitoIndicator(
+                                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
+                            )
                         }
                     }
                 } }

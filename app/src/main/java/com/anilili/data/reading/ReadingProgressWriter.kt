@@ -7,10 +7,12 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
 internal data class NovelProgressMark(val profileId: String, val media: MediaRef, val unitId: String, val revision: String,
-    val offset: Int, val permille: Int, val stamp: Pair<String?, Long>, val account: AccountScope? = null, val imageAnchor: String? = null)
+    val offset: Int, val permille: Int, val stamp: Pair<String?, Long>, val account: AccountScope? = null, val imageAnchor: String? = null,
+    val privateSession: Boolean = false)
 
 internal data class ImageProgressMark(val profileId: String, val media: MediaRef, val unitId: String, val page: Int,
-    val total: Int, val pageId: String, val fraction: Double, val stamp: Pair<String?, Long>, val account: AccountScope)
+    val total: Int, val pageId: String, val fraction: Double, val stamp: Pair<String?, Long>, val account: AccountScope,
+    val privateSession: Boolean = false)
 
 /** Coalesce one chapter's scroll ticks; await flush before admitting the next chapter's ticks. */
 internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope, accept: (T) -> Boolean,

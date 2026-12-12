@@ -44,6 +44,7 @@ object SettingsSearchHistory {
      * recent" and never fills with one query typed on five different days.
      */
     fun record(query: String) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         val term = query.trim()
         if (term.isEmpty()) return
         val next = (listOf(term) + _history.value.filterNot { it.equals(term, ignoreCase = true) })

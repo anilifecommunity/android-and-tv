@@ -60,6 +60,7 @@ internal fun SourceNovelReader(reader: SourceNovelReaderState, chapters: List<So
         }
     }
     MidnightPage(onDismiss = onClose) {
+        com.anilili.ui.components.IncognitoNotice()
         if (preferences != null) ReaderComfort(preferences)
         if (controlsVisible) {
             Text(reader.unit.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

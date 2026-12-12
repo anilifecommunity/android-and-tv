@@ -1796,8 +1796,8 @@ class WatchViewModel : ViewModel() {
         val ep = spine.firstOrNull { it.number == number }
         val existing = LibraryStore.historyFor(anilistId)
         val resume = existing?.resumeFor(number)
-        LibraryStore.upsertHistory(
-            HistoryEntry(
+        LibraryStore.upsertHistory(automatic = true,
+            entry = HistoryEntry(
                 anilistId = anilistId,
                 title = seriesTitle,
                 cover = artworkUrl,
@@ -2057,12 +2057,13 @@ class WatchViewModel : ViewModel() {
      * count only moves again on the *next* episode.
      */
     private fun maybeSyncRemoteProgress(episodeNumber: Double, positionMs: Long, durationMs: Long) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         if (!LibraryStore.canSyncProgress(anilistId)) return
         if (!shouldSyncAniListProgress(episodeNumber, positionMs, durationMs)) return
         val episode = episodeNumber.toInt()
         if (!scheduledRemoteProgressEpisodes.add(episode)) return
         runCatching {
-            LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes)
+            LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes, automatic = true)
         }.onFailure { error ->
             scheduledRemoteProgressEpisodes.remove(episode)
             DiagnosticsLog.throwable(
@@ -2094,6 +2095,7 @@ class WatchViewModel : ViewModel() {
      * AniList/MAL syncing is enabled or currently reachable.
      */
     private fun maybeAdvanceContinueWatching(data: WatchData, positionMs: Long, durationMs: Long) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         val watchedNumber = data.current.number
         if (!shouldSyncAniListProgress(watchedNumber, positionMs, durationMs)) return
         val episode = watchedNumber.toInt()

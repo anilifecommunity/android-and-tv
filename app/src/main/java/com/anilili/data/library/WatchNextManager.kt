@@ -28,6 +28,7 @@ object WatchNextManager {
 
     @SuppressLint("RestrictedApi") // tvprovider exposes these builder methods for launcher clients.
     fun publish(context: Context, entry: HistoryEntry) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         if (!AppGraph.isTv) return
         val now = System.currentTimeMillis()
         val last = lastPublished[entry.anilistId] ?: 0L

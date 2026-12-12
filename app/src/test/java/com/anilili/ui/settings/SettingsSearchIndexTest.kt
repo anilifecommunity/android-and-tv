@@ -9,6 +9,10 @@ class SettingsSearchIndexTest {
 
     private val entries = settingsSearchEntries(isTv = true)
 
+    @Test fun privacyChoiceIsDiscoverableOnPhoneAndTv() {
+        for (tv in listOf(false, true)) assertTrue(searchSettings("private", settingsSearchEntries(tv)).any { it.title == "Incognito" && it.sectionId == "data" })
+    }
+
     @Test
     fun `a query finds the setting by its own name`() {
         val hit = searchSettings("clear cache", entries).first()

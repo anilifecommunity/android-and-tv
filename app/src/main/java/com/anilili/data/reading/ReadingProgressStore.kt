@@ -105,7 +105,7 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
     suspend fun save(profileId: String, ref: MediaRef, unitId: String, position: Int, total: Int, privateSession: Boolean,
         textOffset: Int? = null, textRevision: String? = null, pageFraction: Double? = null, pageId: String? = null,
         account: AccountScope? = null, novelImageAnchor: String? = null) {
-        if (privateSession) return
+        if (privateSession || com.anilili.data.privacy.IncognitoMode.on) return
         require((textOffset == null) == (textRevision == null))
         require(textOffset == null || (ref.kind == MediaKind.NOVEL && textOffset >= 0 && Regex("text-sha256-[0-9a-f]{64}").matches(textRevision!!)))
         require((pageFraction == null) == (pageId == null))
@@ -115,6 +115,7 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
             novelImageAnchor = novelImageAnchor, novelTextRevision = if (novelImageAnchor != null) textRevision else null))
         database.transaction(profileId) {
             if (account != null) requireAccountScope(account)
+            if (com.anilili.data.privacy.IncognitoMode.on) return@transaction
             val previous = entity(LocalCollection.READING_POSITION, next.key)?.position()
             persist(ref, unitId, next.position().copy(markedRead = previous?.markedRead == true),
                 textOffset = textOffset, textRevision = textRevision, pageId = pageId)

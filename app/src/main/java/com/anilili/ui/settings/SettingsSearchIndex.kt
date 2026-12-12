@@ -239,6 +239,7 @@ internal fun settingsSearchEntries(isTv: Boolean): List<SettingsSearchEntry> = b
     section(
         "data", "Data",
         listOf(
+            "Incognito" to listOf("privacy", "private", "history", "record", "tracking", "presence"),
             "Back up to a file" to listOf("backup", "export", "save", "transfer"),
             "Restore from a backup" to listOf("restore", "import", "backup", "transfer"),
             "Export MyAnimeList XML" to listOf("export", "mal", "myanimelist", "xml"),
