@@ -12,16 +12,61 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.anilili.data.reading.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.junit.rules.SetSystemPropertyRule
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class SourcePageViewTest {
+    @get:Rule val systemProperties = SetSystemPropertyRule()
+    @Test fun cropRestartWaitsForTheRetiredPageBeforeOpeningAnotherDecoder() = runBlocking<Unit> {
+        systemProperties.set("robolectric.areWindowsMarkedVisible", "true")
+        val activity = Robolectric.buildActivity(Activity::class.java).setup()
+        val started = CompletableDeferred<Unit>()
+        val closing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val view = SourcePageView(activity.get(), open = { _, _ ->
+            if (calls.incrementAndGet() == 1) {
+                started.complete(Unit)
+                try { awaitCancellation() }
+                finally { withContext(NonCancellable) { closing.complete(Unit); release.await() } }
+            } else throw CancellationException("Fixture complete")
+        }, verify = {}, initialFraction = 0.0, position = {}, turn = { false }, failed = { fail("Cancellation became an image error") })
+        try {
+            activity.get().setContentView(view, ViewGroup.LayoutParams(300, 400))
+            activity.windowFocusChanged(true)
+            shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
+            view.layout(0, 0, 300, 400)
+            assertTrue("Reader fixture must be attached", view.isAttachedToWindow)
+            assertTrue("Reader fixture must be shown", view.isShown)
+            assertEquals("Reader fixture window must be visible", View.VISIBLE, view.windowVisibility)
+            withTimeout(5000) {
+                while (!started.isCompleted) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS); delay(10) }
+            }
+            view.configure(ReaderPreferences(buildJsonObject { put("cropBorders", true) }), android.graphics.Color.BLACK)
+            withTimeout(5000) {
+                while (!closing.isCompleted) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS); delay(10) }
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(1, calls.get())
+            release.complete(Unit)
+            withTimeout(5000) {
+                while (calls.get() < 2) { shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS); delay(10) }
+            }
+            assertEquals(2, calls.get())
+        } finally { release.complete(Unit); view.dispose(); activity.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle() }
+    }
     @Test fun horizontalEdgesOfferTheOtherSpreadSideBeforeTurningButPageKeysStillTurn() {
         val crossed = mutableListOf<Boolean>()
         val turns = mutableListOf<Int>()

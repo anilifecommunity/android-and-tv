@@ -46,6 +46,7 @@ internal val READER_PREFERENCE_FIELDS = linkedMapOf(
     "novelPaginated" to flag(false), "novelTextDirection" to choice("auto", "auto", "ltr", "rtl"),
     "tapZonesPaged" to tapZones(), "tapZonesScroll" to tapZones(),
     "doublePageLandscape" to flag(false),
+    "cropBorders" to flag(false),
     "orientation" to choice("system", "system", "portrait", "landscape"),
 )
 

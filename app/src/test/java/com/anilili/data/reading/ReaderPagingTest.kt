@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderPagingTest {
+    @Test fun croppedOriginsAreRealPageEdgesForHorizontalAndVerticalSwipes() {
+        val content = SourceContentRect(100, 200, 900, 1800)
+        val top = SourceTileViewport(1000, 2000, 400, 400, 1.0, content = content)
+        assertEquals(-1, readerSwipeStep("ltr", top, 300.0, 0.0, 150.0))
+        assertEquals(-1, readerSwipeStep("vertical_paged", top, 0.0, 300.0, 150.0))
+        assertNull(readerSwipeStep("vertical_paged", top.shift(0.0, -400.0), 0.0, 300.0, 150.0))
+        val bottom = top.shift(0.0, -10_000.0)
+        assertEquals(1, readerSwipeStep("vertical_paged", bottom, 0.0, -300.0, 150.0))
+    }
     private val wholePage = SourceTileViewport(1000, 1000, 1000, 1000, 1.0)
 
     @Test fun horizontalPagesFollowDirectionWithoutReorderingSourceIdentity() {
