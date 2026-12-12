@@ -40,8 +40,14 @@ class SourcePageViewTest {
         }, verify = {}, initialFraction = 0.0, position = {}, turn = { false }, failed = { fail("Cancellation became an image error") })
         try {
             activity.get().setContentView(view, ViewGroup.LayoutParams(300, 400))
-            view.layout(0, 0, 300, 400)
             shadowOf(Looper.getMainLooper()).idle()
+            activity.windowFocusChanged(true)
+            view.layout(0, 0, 300, 400)
+            assertTrue("Reader fixture must be attached", view.isAttachedToWindow)
+            assertTrue("Reader fixture must be shown", view.isShown)
+            assertEquals("Reader fixture window must be visible", View.VISIBLE, view.windowVisibility)
+            // Attachment/layout callbacks can precede the fixture's final window visibility.
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(view, "start")
             withTimeout(5000) {
                 while (!started.isCompleted) { shadowOf(Looper.getMainLooper()).idle(); delay(10) }
             }
