@@ -50,6 +50,15 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         }
     }
 
+    suspend fun streams(owner: String, route: String, unit: SourceMediaUnit, category: String = "sub"): SourceVideoResult {
+        require(unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null && category in setOf("sub", "dub"))
+        return read(owner, route, SourceMethod.STREAMS, buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
+            unit.media, unit.profileId, unit.configurationSha256) { origin, value ->
+            origin.requireOwned(unit.media)
+            SourceVideoResult(decodeSourceVideoSources(value), requireNotNull(origin.resourceAuthority))
+        }
+    }
+
     suspend fun text(owner: String, route: String, unit: SourceMediaUnit, background: Boolean = false): SourceChapterText {
         require(unit.media.kind == MediaKind.NOVEL)
         return read(owner, route, SourceMethod.TEXT, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256, background = background) { origin, value ->
