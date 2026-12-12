@@ -12,6 +12,7 @@ object Routes {
     const val MORE = "more"
     const val DOWNLOADS = "downloads"
     const val SOURCES = "sources"
+    const val SOURCE_VIDEO = "source-video"
     const val SETTINGS = "settings"
 
     /** Top-level destinations that show the bottom navigation bar. */
@@ -62,7 +63,7 @@ object Routes {
      * for a second or two without the user having left the player.
      */
     fun hostsPlayer(route: String?): Boolean =
-        route != null && (route == tabRoute(WATCH) || route == tabRoute(DOWNLOAD) || route == tabRoute(LOCAL_VIDEO))
+        route != null && (route == tabRoute(WATCH) || route == tabRoute(DOWNLOAD) || route == tabRoute(LOCAL_VIDEO) || route == SOURCE_VIDEO)
 
     /**
      * Home is the graph start destination. Restoring state while returning to it can resurrect a

@@ -1990,7 +1990,16 @@ private fun AppNavHost(
                 TvTopNavigationInset { SettingsScreen(onSourcesClick = { nav.navigateTab(Routes.SOURCES) }) }
             }
             composable(Routes.SOURCES) {
-                TvTopNavigationInset { SourcesScreen() }
+                TvTopNavigationInset { SourcesScreen(onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } }) }
+            }
+            composable(Routes.SOURCE_VIDEO) {
+                UnscaledUi {
+                    com.anilili.ui.sources.SourceVideoRoute(
+                        onBack = { if (!nav.popBackStack()) nav.navigateTab(Routes.SOURCES) },
+                        inPictureInPicture = inPictureInPicture,
+                        onPictureInPictureReadyChanged = onPictureInPictureReadyChanged,
+                    )
+                }
             }
 
             composable(

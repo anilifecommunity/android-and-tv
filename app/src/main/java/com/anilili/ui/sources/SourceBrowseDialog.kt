@@ -22,7 +22,9 @@ import com.anilili.ui.components.PageSearch
 import com.anilili.ui.dialogs.*
 
 @Composable
-internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit) {
+internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit,
+    onVideoReady: (() -> Unit)? = null, playbackOnly: Boolean = false, inPictureInPicture: Boolean = false,
+    onPictureInPictureReadyChanged: (Boolean) -> Unit = {}) {
     val factory = remember(source.ownerKey) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey) as T
@@ -47,10 +49,18 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         onDispose { lifecycle?.removeObserver(observer); stop() }
     }
     state.video?.let { video ->
+        if (onVideoReady != null) { LaunchedEffect(video) { onVideoReady() }; return }
         SourceVideoScreen(video, state.busy, state.message, state.saveFailed,
             { url, position, duration, final -> vm.videoPosition(video, url, position, duration, final) },
             { vm.playVideo(video.unit, it) }, vm::back, { vm.leaveUnsavedVideo(video) },
-            { unit, auto -> vm.playVideo(unit, autoAdvanced = auto) }, state.units.orEmpty())
+            { unit, auto -> vm.playVideo(unit, autoAdvanced = auto) }, state.units.orEmpty(),
+            inPictureInPicture, onPictureInPictureReadyChanged)
+        return
+    }
+    if (playbackOnly) {
+        Box(Modifier.fillMaxSize()) {
+            if (!inPictureInPicture) CircularProgressIndicator(Modifier.align(androidx.compose.ui.Alignment.Center))
+        }
         return
     }
     state.reader?.let { reader ->
