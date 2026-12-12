@@ -14,6 +14,21 @@ class SourceBrowseStateTest {
         ref(id), "https://source.example/$id", title, null, null, null, emptyList(), null,
         adult, null, null, null, null, null, emptyList())
 
+    @Test fun resumeRequiresTheExactUnambiguousSourceUnitAndConfiguration() {
+        val title = item("series")
+        fun unit(id: String = "special-12.5", parent: SourceMediaItem = title, unavailable: String? = null,
+            profile: String = parent.profileId, configuration: String? = parent.configurationSha256) = SourceMediaUnit(profile, configuration,
+            parent.ref, id, "https://source.example/chapter", "Same label", "12.5", null, null, null, null, null, null, unavailable)
+        val exact = unit()
+        assertSame(exact, sourceResumeUnit(listOf(unit("12"), exact, unit("13")), title, exact.unitId))
+        assertNull(sourceResumeUnit(listOf(unit("12.5")), title, exact.unitId))
+        assertNull(sourceResumeUnit(listOf(unit(parent = item("another-edition"))), title, exact.unitId))
+        assertNull(sourceResumeUnit(listOf(exact, unit()), title, exact.unitId))
+        assertNull(sourceResumeUnit(listOf(unit(unavailable = "Unavailable")), title, exact.unitId))
+        assertNull(sourceResumeUnit(listOf(unit(profile = "other")), title, exact.unitId))
+        assertNull(sourceResumeUnit(listOf(unit(configuration = "b".repeat(64))), title, exact.unitId))
+    }
+
     @Test fun filteredPagesKeepSourcePagination() {
         val page = SourceMediaPage(listOf(item("adult", true), item("unknown", null)), true)
         val hidden = SourceBrowseState().withPage(page, 1, true)

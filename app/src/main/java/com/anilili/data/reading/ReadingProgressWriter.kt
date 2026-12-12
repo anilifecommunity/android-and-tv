@@ -3,16 +3,19 @@ package com.anilili.data.reading
 import com.anilili.data.model.MediaRef
 import com.anilili.data.storage.AccountScope
 import com.anilili.data.storage.StaleAccountScopeException
+import com.anilili.data.storage.SourceHistoryWrite
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 internal data class NovelProgressMark(val profileId: String, val media: MediaRef, val unitId: String, val revision: String,
     val offset: Int, val permille: Int, val stamp: Pair<String?, Long>, val account: AccountScope? = null, val imageAnchor: String? = null,
-    val privateSession: Boolean = false)
+    val privateSession: Boolean = false, val history: SourceHistoryWrite? = null)
 
 internal data class ImageProgressMark(val profileId: String, val media: MediaRef, val unitId: String, val page: Int,
     val total: Int, val pageId: String, val fraction: Double, val stamp: Pair<String?, Long>, val account: AccountScope,
-    val privateSession: Boolean = false)
+    val privateSession: Boolean = false, val history: SourceHistoryWrite? = null)
 
 /** Coalesce one chapter's scroll ticks; await flush before admitting the next chapter's ticks. */
 internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope, accept: (T) -> Boolean,
@@ -24,18 +27,21 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
     private var pending: T? = null
     private var barrier: Deferred<Unit>? = null
     private var lastNanos: Long? = null
+    private val _saveFailed = MutableStateFlow(false)
+    val saveFailed = _saveFailed.asStateFlow()
 
     init { scope.launch {
         for (write in queue) {
             try {
                 if (accept(write.mark)) save(write.mark)
+                _saveFailed.value = false
                 write.completion?.complete(Unit)
             } catch (cancelled: CancellationException) { write.completion?.completeExceptionally(cancelled); throw cancelled }
             catch (error: Error) { write.completion?.completeExceptionally(error); throw error }
-            catch (_: StaleAccountScopeException) { write.completion?.complete(Unit) }
+            catch (_: StaleAccountScopeException) { _saveFailed.value = false; write.completion?.complete(Unit) }
             catch (error: Exception) {
                 if (write.completion != null && barrier === write.completion && pending == null) pending = write.mark
-                write.completion?.completeExceptionally(error); failed()
+                _saveFailed.value = true; write.completion?.completeExceptionally(error); failed()
             }
         }
     }.invokeOnCompletion { queue.cancel() } }
@@ -72,5 +78,6 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
     fun discardPending() {
         check(barrier?.isCompleted != false)
         pending = null; barrier = null; lastNanos = null
+        _saveFailed.value = false
     }
 }

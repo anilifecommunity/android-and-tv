@@ -18,7 +18,9 @@ class NovelProgressWriterTest {
             writer.position(1)
             try { withTimeout(5000) { writer.flush()!!.await() }; fail("Failed flush accepted") }
             catch (_: java.io.IOException) { }
+            assertTrue(writer.saveFailed.value)
             writer.discardPending(); assertNull(writer.flush())
+            assertFalse(writer.saveFailed.value)
             writer.position(2); withTimeout(5000) { writer.flush()!!.await() }
             assertEquals(setOf(2), saved.toSet())
         } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
@@ -75,10 +77,12 @@ class NovelProgressWriterTest {
             writer.position(mark("chapter", 1)); val failed = writer.flush()!!
             try { withTimeout(5000) { failed.await() }; fail("Failed flush accepted") } catch (_: java.io.IOException) { }
             assertEquals(1, errors)
+            assertTrue(writer.saveFailed.value)
             writer.position(mark("chapter", 2)); val recovered = writer.flush()!!
             withTimeout(5000) { recovered.await() }
             // A final flush can follow an already committed autosave of the same position.
             assertEquals(setOf(2), saved.toSet())
+            assertFalse(writer.saveFailed.value)
         } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
     }
 

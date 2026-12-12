@@ -27,12 +27,16 @@ import com.anilili.ui.dialogs.*
 internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () -> Unit,
     onVideoReady: (() -> Unit)? = null, playbackOnly: Boolean = false, inPictureInPicture: Boolean = false,
     onPictureInPictureReadyChanged: (Boolean) -> Unit = {}, initialItem: SourceMediaItem? = null,
-    initialAccount: com.anilili.data.storage.AccountScope? = null) {
-    val factory = remember(source.ownerKey, initialItem, initialAccount) { object : ViewModelProvider.Factory {
+    initialAccount: com.anilili.data.storage.AccountScope? = null, initialUnitId: String? = null) {
+    val factory = remember(source.ownerKey, initialItem, initialAccount, initialUnitId) { object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey, initialItem = initialItem, initialAccount = initialAccount) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = SourceBrowseViewModel(source.ownerKey, initialItem = initialItem,
+            initialAccount = initialAccount, initialUnitId = initialUnitId) as T
     } }
-    val vm: SourceBrowseViewModel = viewModel(key = "source-browse:${source.ownerKey}:${initialItem?.ref?.mediaKey.orEmpty()}", factory = factory)
+    val store = remember(source.ownerKey, initialItem, initialAccount, initialUnitId) { ViewModelStore() }
+    val storeOwner = remember(store) { object : ViewModelStoreOwner { override val viewModelStore = store } }
+    val vm: SourceBrowseViewModel = viewModel(viewModelStoreOwner = storeOwner, factory = factory)
+    DisposableEffect(store) { onDispose { vm.stop(keepVideo = true); store.clear() } }
     val state by vm.state.collectAsState()
     val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
