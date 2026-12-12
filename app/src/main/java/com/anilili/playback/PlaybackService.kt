@@ -283,7 +283,7 @@ class PlaybackService : MediaSessionService() {
         val playbackDataSource = DataSource.Factory {
             val sourceKey = activeSourceProxyKey
             if (sourceKey != null) SourceProxyDataSource(
-                DefaultDataSource.Factory(this, DefaultHttpDataSource.Factory()
+                DefaultDataSource.Factory(this, OkHttpDataSource.Factory(LocalStreamProxy.sourceCalls(sourceKey))
                     .setUserAgent(activeUserAgent)).createDataSource(), sourceKey,
             ) else KwikPlaylistDataSource(
                 UniqueStreamKeyDataSource(

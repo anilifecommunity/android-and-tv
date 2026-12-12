@@ -5,12 +5,13 @@ import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.datasource.TransferListener
 import java.io.File
 import com.anilili.data.extensions.*
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import okhttp3.*
 import okhttp3.mockwebserver.*
@@ -173,7 +174,7 @@ class SourceVideoProxyTest {
         assertEquals(expected, get(caption))
         assertEquals("bytes=0-", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Range"))
         val app = RuntimeEnvironment.getApplication()
-        val guard = SourceProxyDataSource(DefaultDataSource.Factory(app, DefaultHttpDataSource.Factory()).createDataSource(), session.key)
+        val guard = SourceProxyDataSource(DefaultDataSource.Factory(app, OkHttpDataSource.Factory(LocalStreamProxy.sourceCalls(session.key))).createDataSource(), session.key)
         server.enqueue(MockResponse().setBody(original))
         try {
             assertEquals(12L, guard.open(DataSpec.Builder().setUri(caption).setPosition(10).setLength(12).build()))
@@ -190,5 +191,48 @@ class SourceVideoProxyTest {
         server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 5-9/20").setBody("small"))
         try { get(caption); fail("Partial caption shifted") } catch (_: IOException) { }
         assertEquals(4, server.requestCount)
+    }
+
+    @Test fun nativeFactoryNeedsNoLoopbackDnsAndPublishesOnlyOwnedUrisAndSafeHeaders() {
+        val source = session()
+        val calls = LocalStreamProxy.sourceCalls(source.key)
+        server.enqueue(MockResponse().setHeader("Set-Cookie", "private-cookie").setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nchild.m3u8"))
+        calls.newCall(Request.Builder().url(source.url).build()).execute().use { response ->
+            assertEquals(source.url, response.request.url.toString()); assertNull(response.networkResponse)
+            assertNull(response.header("Set-Cookie")); assertEquals(1, source.responses.size)
+            val manifest = response.body!!.string()
+            assertFalse(manifest.contains("video.example"))
+            val child = manifest.lineSequence().last { it.isNotBlank() }
+            assertTrue(LocalStreamProxy.ownsSourceUri(source.key, child))
+        }
+        assertTrue(source.responses.isEmpty()); assertTrue(source.nativePending.isEmpty()); assertEquals(1, server.requestCount)
+        val caption = source.registerReference("https://video.example/caption", SourceVideoResource.SUBTITLES)
+        server.enqueue(MockResponse().setBody("caption"))
+        val unread = calls.newCall(Request.Builder().url(caption).build()).execute()
+        assertEquals(1, source.responses.size)
+        source.close(); assertTrue(source.responses.isEmpty())
+        try { unread.body!!.string(); fail("Retired buffered caption exposed") }
+        catch (error: Exception) { assertTrue(error is IOException || error is IllegalStateException); assertFalse(error.toString().contains("private")) }
+        finally { unread.close() }
+        val retired = LocalStreamProxy.sourceCalls(source.key)
+        blocked { retired.newCall(Request.Builder().url(source.url).build()).execute().close() }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun cancellingANativeCallCancelsOnlyItsOwnedPendingHttpsCall() {
+        val source = session()
+        val calls = LocalStreamProxy.sourceCalls(source.key)
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val call = calls.newCall(Request.Builder().url(source.url).build())
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val result = executor.submit<Boolean> { try { call.execute().close(); false } catch (_: IOException) { true } }
+            assertNotNull(server.takeRequest(2, TimeUnit.SECONDS)); call.cancel()
+            assertTrue(result.get(5, TimeUnit.SECONDS)); assertTrue(source.nativePending.isEmpty())
+            assertTrue(source.responses.isEmpty())
+            server.enqueue(MockResponse().setBody("#EXTM3U\n"))
+            calls.newCall(Request.Builder().url(source.url).build()).execute().use { assertTrue(it.body!!.string().contains("#EXTM3U")) }
+            assertEquals(2, server.requestCount)
+        } finally { call.cancel(); executor.shutdownNow() }
     }
 }

@@ -9,6 +9,16 @@ import com.anilili.data.extensions.requireSourceUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.Headers
+import okhttp3.Protocol
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.FilterOutputStream
@@ -30,6 +40,15 @@ import java.util.concurrent.atomic.AtomicInteger
 
 private const val IDLE_SHUTDOWN_MS = 6 * 60 * 60 * 1000L
 internal fun streamProxyIsIdle(active: Int, elapsedMillis: Long): Boolean = active == 0 && elapsedMillis >= IDLE_SHUTDOWN_MS
+
+private val sourceIdentifierSockets = object : javax.net.SocketFactory() {
+    private fun denied(): Nothing = throw IOException("Source identifiers cannot open sockets")
+    override fun createSocket(): Socket = denied()
+    override fun createSocket(host: String?, port: Int): Socket = denied()
+    override fun createSocket(host: String?, port: Int, local: InetAddress?, localPort: Int): Socket = denied()
+    override fun createSocket(host: InetAddress?, port: Int): Socket = denied()
+    override fun createSocket(host: InetAddress?, port: Int, local: InetAddress?, localPort: Int): Socket = denied()
+}
 
 /**
  * A loopback HTTP server that lends this app's request headers to another player.
@@ -63,6 +82,18 @@ internal object LocalStreamProxy {
         internal var references = 0
         internal var characters = 0L
         internal val subtitles = mutableSetOf<String>()
+        internal val responses = Collections.newSetFromMap(ConcurrentHashMap<ResponseBody, Boolean>())
+        internal val nativePending = ConcurrentHashMap<okhttp3.Call, okhttp3.Call>()
+        internal val nativeClient = lazy {
+            OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).followRedirects(false).followSslRedirects(false)
+                .socketFactory(sourceIdentifierSockets)
+                .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 2; maxRequestsPerHost = 2 })
+                .dns { throw IOException("Source native routing unavailable") }
+                .eventListener(object : okhttp3.EventListener() {
+                    override fun canceled(call: okhttp3.Call) { nativePending[call]?.cancel() }
+                })
+                .addInterceptor { chain -> sourceResponse(key, chain.request(), chain.call()) }.build()
+        }
         val url = registerReference(remote, resource)
         fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA, adjustSubtitleTiming: Boolean = false): String {
             val address = try { remote.toHttpUrl().also(::requireSourceUrl).toString() }
@@ -74,10 +105,18 @@ internal object LocalStreamProxy {
                 retired = true
                 sourceSessions.remove(key, this)
                 subtitles.clear()
+                nativePending.values.toList().forEach { it.cancel() }
+                responses.toList().forEach { runCatching { it.close() } }
+                if (nativeClient.isInitialized()) {
+                    nativeClient.value.dispatcher.cancelAll()
+                    nativeClient.value.connectionPool.evictAll()
+                    nativeClient.value.dispatcher.executorService.shutdownNow()
+                }
                 entries.entries.filter { it.value.source === this }.forEach { (token, entry) ->
                     entries.remove(token, entry); tokens.remove(entry, token)
                 }
                 upstream.close()
+                nativePending.clear()
             }
         }
         override fun toString() = "SourceVideoProxySession"
@@ -168,6 +207,112 @@ internal object LocalStreamProxy {
     internal fun checkSourceSession(key: String) {
         val session = sourceSessions[key] ?: throw IOException("Source playback resource unavailable")
         session.upstream.checkCurrent()
+    }
+
+    /** The opaque HTTP URI is an identifier: this factory never connects to loopback or uses cleartext. */
+    internal fun sourceCalls(key: String): okhttp3.Call.Factory = object : okhttp3.Call.Factory {
+        override fun newCall(request: Request): okhttp3.Call =
+            (sourceSessions[key]?.nativeClient?.value ?: retiredSourceClient).newCall(request)
+    }
+
+    private val retiredSourceClient by lazy {
+        OkHttpClient.Builder().addInterceptor { throw IOException("Source playback resource unavailable") }.build()
+    }
+
+    private fun sourceResponse(key: String, request: Request, nativeCall: okhttp3.Call? = null): Response {
+        var pending: Response? = null
+        var leased: ResponseBody? = null
+        var delivered = false
+        var releasePending: () -> Unit = {}
+        try {
+            require(request.method in setOf("GET", "HEAD"))
+            val entry = sourceEntry(key, request.url.toString()) ?: throw IOException()
+            val source = requireNotNull(entry.source)
+            source.upstream.requireCurrent()
+            val whole = entry.adjustSubtitleTiming || entry.resource in setOf(SourceVideoResource.MANIFEST, SourceVideoResource.SUBTITLE_MANIFEST)
+            val builder = Request.Builder().url(entry.url)
+            if (whole) builder.header("Range", "bytes=0-") else {
+                request.headers.forEach { (name, value) -> if (name.lowercase() in FORWARDABLE) builder.header(name, value) }
+                if (request.method == "HEAD") builder.head()
+            }
+            val upstreamCall = source.upstream.newCall(builder.build(), entry.resource)
+            if (nativeCall != null) {
+                source.nativePending[nativeCall] = upstreamCall
+                releasePending = { source.nativePending.remove(nativeCall, upstreamCall) }
+                if (nativeCall.isCanceled()) upstreamCall.cancel()
+            }
+            val remote = upstreamCall.execute().also { pending = it }
+            require(remote.code in 200..299)
+            var body = requireNotNull(remote.body)
+            var rewritten: ByteArray? = null
+            if (entry.adjustSubtitleTiming) {
+                val bytes = body.bytes()
+                if (remote.code == 206) require(remote.header("Content-Range") == "bytes 0-${bytes.size - 1}/${bytes.size}")
+                rewritten = materializeSubtitleSkew(bytes.decodeToString(throwOnInvalidSequence = true),
+                    source.upstream.subtitleSkewSeconds, source.upstream.subtitleSkewAfterSeconds).encodeToByteArray()
+                require(rewritten.size.toLong() <= SourceVideoResource.SUBTITLES.limit)
+            } else if (request.method != "HEAD" || whole) {
+                val hls = entry.resource !in setOf(SourceVideoResource.KEY, SourceVideoResource.SUBTITLES) &&
+                    looksLikeHlsPlaylist(remote.header("Content-Type"), remote.peekBody(PLAYLIST_SNIFF_BYTES.toLong()).bytes())
+                if (hls) {
+                    val buffered = body.byteStream().readBody(ByteArray(0), MAX_PLAYLIST_BYTES)
+                    require(buffered.complete)
+                    if (remote.code == 206) require(remote.header("Content-Range") == "bytes 0-${buffered.bytes.size - 1}/${buffered.bytes.size}")
+                    rewritten = rewriteHlsPlaylist(buffered.bytes.decodeToString(), remote.request.url.toString(),
+                        register = { source.registerReference(it) }, strict = true, registerResource = { address, role ->
+                            source.registerReference(address, if (entry.resource == SourceVideoResource.SUBTITLE_MANIFEST && role == SourceVideoResource.MEDIA)
+                                SourceVideoResource.SUBTITLES else role)
+                        }).encodeToByteArray()
+                } else require(!whole || remote.code == 200)
+            }
+            val headers = Headers.Builder()
+            (PASSTHROUGH + "Content-Type").forEach { name -> remote.header(name)?.let { headers.add(name, it) } }
+            val code = if (rewritten != null) 200 else remote.code
+            if (rewritten != null) {
+                val type = body.contentType()
+                remote.close()
+                body = rewritten.toResponseBody(type)
+                headers.removeAll("Content-Range").removeAll("Accept-Ranges").set("Content-Length", rewritten.size.toString())
+            }
+            source.upstream.requireCurrent()
+            leased = sourceBody(source, body, releasePending)
+            val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message(reason(code))
+                .headers(headers.build()).body(leased).build()
+            delivered = true
+            return response
+        } catch (_: Exception) { throw IOException("Source playback resource unavailable") }
+        finally { if (!delivered) { releasePending(); try { leased?.close() } finally { pending?.close() } } }
+    }
+
+    private fun sourceBody(source: SourceSession, body: ResponseBody, releasePending: () -> Unit): ResponseBody {
+        val released = AtomicBoolean()
+        lateinit var leased: ResponseBody
+        val input = object : ForwardingSource(body.source()) {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                try {
+                    check(!source.retired); source.upstream.checkCurrent()
+                    val count = super.read(sink, byteCount)
+                    check(!source.retired); source.upstream.checkCurrent()
+                    return count
+                } catch (_: Exception) { runCatching { close() }; throw IOException("Source playback resource unavailable") }
+            }
+            override fun close() {
+                try { super.close() } finally {
+                    if (released.compareAndSet(false, true)) {
+                        source.responses.remove(leased)
+                        releasePending()
+                        activeRequests.decrementAndGet(); lastRequestAt.set(System.currentTimeMillis())
+                    }
+                }
+            }
+        }.buffer()
+        leased = object : ResponseBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun source() = input
+        }
+        synchronized(source) { check(!source.retired); source.responses += leased; activeRequests.incrementAndGet() }
+        return leased
     }
 
     /** Only native attachment actions may grant an exact private caption, never a directory. */
@@ -304,36 +449,30 @@ internal object LocalStreamProxy {
     }
 
     private fun relay(request: ProxyRequest, entry: Entry, output: OutputStream) {
+        if (entry.source != null) {
+            val token = tokens[entry] ?: throw IOException("Source playback resource unavailable")
+            val native = Request.Builder().url("http://127.0.0.1:$port/$token").method(request.method, null)
+            request.forwardable.forEach { (name, value) -> native.header(name, value) }
+            sourceResponse(entry.source.key, native.build()).use { response ->
+                val body = requireNotNull(response.body)
+                respondHeaders(output, response.code, response.header("Content-Type"),
+                    if (request.method == "HEAD") null else body.contentLength().takeIf { it >= 0 }, passthroughHeaders(response.headers))
+                if (request.method != "HEAD") body.byteStream().copyTo(output)
+            }
+            return
+        }
         val builder = Request.Builder().url(entry.url)
         entry.headers.forEach { (name, value) -> builder.header(name, value) }
         // The client's own conditional and range headers are the only ones forwarded. Everything
         // else is this app's to state: a Referer echoed back from the other player would overwrite
         // the one that makes the request work.
-        if (entry.adjustSubtitleTiming) builder.header("Range", "bytes=0-")
-        else request.forwardable.forEach { (name, value) -> builder.header(name, value) }
-        if (request.method == "HEAD" && !entry.adjustSubtitleTiming) builder.head()
+        request.forwardable.forEach { (name, value) -> builder.header(name, value) }
+        if (request.method == "HEAD") builder.head()
 
-        val call = entry.source?.upstream?.newCall(builder.build(), entry.resource) ?: client.newCall(builder.build())
+        val call = client.newCall(builder.build())
         call.execute().use { response ->
             val contentType = response.header("Content-Type")
             val passthrough = passthroughHeaders(response.headers)
-            if (entry.adjustSubtitleTiming) {
-                val source = requireNotNull(entry.source)
-                require(response.code == 200 || response.code == 206)
-                val bytes = requireNotNull(response.body).bytes()
-                if (response.code == 206) {
-                    val range = requireNotNull(response.header("Content-Range"))
-                    require(bytes.isNotEmpty() && range == "bytes 0-${bytes.size - 1}/${bytes.size}")
-                }
-                val text = materializeSubtitleSkew(bytes.decodeToString(throwOnInvalidSequence = true),
-                    source.upstream.subtitleSkewSeconds, source.upstream.subtitleSkewAfterSeconds).encodeToByteArray()
-                require(text.size.toLong() <= SourceVideoResource.SUBTITLES.limit)
-                source.upstream.requireCurrent()
-                // A full 200 lets Media3 skip its requested byte offset in the rewritten representation.
-                respondHeaders(output, 200, contentType, text.size.toLong(), emptyList())
-                if (request.method != "HEAD") output.write(text)
-                return
-            }
             if (request.method == "HEAD") {
                 respondHeaders(output, response.code, contentType, null, passthrough)
                 return
@@ -353,17 +492,11 @@ internal object LocalStreamProxy {
             } else {
                 prefix
             }
-            if (entry.source != null && hls && !buffered.complete) throw IOException("Source playlist exceeded its limit")
             if (hls && buffered.complete) {
                 val rewritten = rewriteHlsPlaylist(
                     playlist = buffered.bytes.decodeToString(),
                     playlistUrl = response.request.url.toString(),
                     register = { register(it, entry.headers, port) },
-                    strict = entry.source != null,
-                    registerResource = entry.source?.let { source -> { address, role ->
-                        val resource = if (entry.resource == SourceVideoResource.SUBTITLE_MANIFEST && role == SourceVideoResource.MEDIA) SourceVideoResource.SUBTITLES else role
-                        source.registerReference(address, resource)
-                    } },
                 ).encodeToByteArray()
                 // The rewritten playlist is a different size than the one upstream sent, so its own
                 // length is stated and upstream's is dropped.
