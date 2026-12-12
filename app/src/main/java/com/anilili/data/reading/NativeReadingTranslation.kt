@@ -53,7 +53,8 @@ internal class NativeReadingTranslation(context: Context) {
     suspend fun installedLanguages(): List<String> = withContext(Dispatchers.IO) { initialize(); downloaded().sorted() }
 
     private suspend fun downloaded(): Set<String> = awaitReadingTranslationTask(
-        RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel::class.java)).map { it.language }.toSet()
+        RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel::class.java))
+        .mapNotNull { TranslateLanguage.fromLanguageTag(it.language)?.lowercase(Locale.ROOT) }.toSet()
 
     suspend fun modelStatus(source: String, target: String, engine: ReadingTranslationEngine): ReadingTranslationModelStatus = withContext(Dispatchers.IO) {
         initialize(); requirePlayServices()
@@ -66,7 +67,7 @@ internal class NativeReadingTranslation(context: Context) {
     }
 
     /** Only the confirmed setup action calls this; a translation request never downloads a model. */
-    suspend fun downloadModels(source: String, target: String, engine: ReadingTranslationEngine) = withContext(Dispatchers.IO) {
+    suspend fun downloadModels(source: String, target: String, engine: ReadingTranslationEngine): Unit = withContext(Dispatchers.IO) {
         initialize(); requirePlayServices()
         val client = recognizer(source)
         try {
@@ -81,7 +82,7 @@ internal class NativeReadingTranslation(context: Context) {
     }
 
     /** Plain novel/subtitle translation has no OCR or Google Play services dependency. */
-    suspend fun downloadTextModels(source: String, target: String) = withContext(Dispatchers.IO) {
+    suspend fun downloadTextModels(source: String, target: String): Unit = withContext(Dispatchers.IO) {
         initialize()
         val from = language(source); val to = language(target)
         if (from != to) awaitReadingTranslationModels(15 * 60_000L) {
