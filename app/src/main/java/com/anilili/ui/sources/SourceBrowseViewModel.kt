@@ -5,6 +5,8 @@ import com.anilili.data.AppGraph
 import com.anilili.data.extensions.*
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.model.MediaKind
+import com.anilili.data.model.MediaRef
+import com.anilili.playback.PlaybackService
 import com.anilili.data.reading.*
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.AccountScope
@@ -43,9 +45,13 @@ internal data class SourceBrowseState(
     val detailsOpen: Boolean = false, val detail: SourceMediaDetail? = null, val units: List<SourceMediaUnit>? = null,
     val reader: SourceNovelReaderState? = null,
     val imageReader: SourceImageReaderState? = null,
+    val video: SourceVideoState? = null,
     val message: String? = null,
     val saveFailed: Boolean = false,
 )
+
+private data class SourceVideoProgressMark(val media: MediaRef, val unitId: String, val account: AccountScope,
+    val positionMs: Long, val durationMs: Long, val stamp: Pair<String?, Long>, val privateSession: Boolean)
 
 internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hideAdult: Boolean): SourceBrowseState {
     val visible = result.items.filter { !hideAdult || it.isAdult == false }
@@ -78,7 +84,12 @@ internal class SourceBrowseViewModel(private val owner: String,
         clearSaveFailure(it.stamp)
     }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.", saveFailed = true) } })
 
-    private fun flushProgress() = listOfNotNull(progress.flush(), imageProgress.flush())
+    private val videoProgress = ReadingProgressWriter<SourceVideoProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
+        AppGraph.videoProgress.save(it.account, it.media, it.unitId, it.positionMs, it.durationMs, it.privateSession)
+        clearSaveFailure(it.stamp)
+    }, failed = { _state.update { it.copy(message = "Playback position could not be saved. Check available storage and try again.", saveFailed = true) } })
+
+    private fun flushProgress() = listOfNotNull(progress.flush(), imageProgress.flush(), videoProgress.flush())
 
     private fun clearSaveFailure(snapshot: Pair<String?, Long>) {
         if (snapshot == stamp()) _state.update { if (it.saveFailed) it.copy(saveFailed = false, message = null) else it }
@@ -111,7 +122,9 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun stamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
     fun show() { visible.value = true }
     fun stop() {
+        captureVideoPosition()
         flushProgress()
+        _state.value.video?.close()
         _state.value.imageReader?.close()
         _state.value.reader?.images?.close()
         visible.value = false; generation++; work?.cancel(); work = null; resultStamp = null
@@ -143,11 +156,13 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun load(page: Int, query: String) {
         val number = if (page > 1 && resultStamp != stamp()) 1 else page
         if (number == 1) {
+            captureVideoPosition()
             flushProgress()
+            _state.value.video?.close()
             _state.value.imageReader?.close()
             _state.value.reader?.images?.close()
             _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
-                reader = null, imageReader = null, submittedQuery = query) }
+                reader = null, imageReader = null, video = null, submittedQuery = query) }
         }
         launch("The catalogue could not be loaded. Refresh or return to Sources to review this package and its settings.") { epoch, snapshot ->
             val category = if (SettingsStore.preferDub.value) "dub" else "sub"
@@ -193,6 +208,16 @@ internal class SourceBrowseViewModel(private val owner: String,
         }
     }
     fun back() {
+        if (_state.value.video != null) {
+            captureVideoPosition()
+            launch("The playback position could not be saved. Check available storage and try again.") { epoch, snapshot ->
+                if (saveBeforeNavigation(epoch, snapshot)) {
+                    _state.value.video?.close()
+                    _state.update { it.copy(video = null, message = null) }
+                }
+            }
+            return
+        }
         if (_state.value.reader != null || _state.value.imageReader != null) {
             launch("The current position could not be saved. Check available storage and try again.") { epoch, snapshot ->
                 if (saveBeforeNavigation(epoch, snapshot)) {
@@ -219,6 +244,71 @@ internal class SourceBrowseViewModel(private val owner: String,
         if (before.busy || !before.saveFailed || (before.reader?.unit !== unit && before.imageReader?.unit !== unit) || resultStamp != stamp()) return
         launch("The current position could not be saved. Check available storage and try again.") { epoch, snapshot ->
             saveBeforeNavigation(epoch, snapshot)
+        }
+    }
+
+    private fun captureVideoPosition(): Long? {
+        val video = _state.value.video ?: return null
+        val clock = PlaybackService.sourcePosition(video.media.session.key) ?: return null
+        PlaybackService.pauseActivePlayback()
+        videoPosition(video, clock.first, clock.second, clock.third)
+        return clock.second
+    }
+
+    fun videoPosition(video: SourceVideoState, url: String, positionMs: Long, durationMs: Long, final: Boolean = false) {
+        if (_state.value.video !== video || video.stamp != stamp() || url != video.media.stream.url || positionMs < 0 || durationMs < 0) return
+        videoProgress.position(SourceVideoProgressMark(video.unit.media, video.unit.unitId, video.account,
+            positionMs, durationMs, video.stamp, video.privateSession || com.anilili.data.privacy.IncognitoMode.on))
+        if (final) videoProgress.flush()
+    }
+
+    fun playVideo(unit: SourceMediaUnit, selected: Int? = null) {
+        val before = _state.value
+        if (before.busy || unit.media.kind !in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) ||
+            unit.unavailable != null || unit !in before.units.orEmpty() || resultStamp != stamp()) return
+        val prior = before.video?.takeIf { it.unit === unit }
+        val position = captureVideoPosition()
+        launch("This video source could not be opened. Choose another available source or return to the episode list.") { epoch, snapshot ->
+            if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            val result = prior?.result ?: catalogue.streams(owner, route, unit, if (SettingsStore.preferDub.value) "dub" else "sub")
+            val choice = selected ?: initialSourceVideo(result.sources, SettingsStore.defaultQuality.value, SettingsStore.preferDub.value)
+                ?: error("Unsupported source video")
+            val source = result.sources.getOrNull(choice)?.takeIf(::sourceVideoSupported) ?: error("Unsupported source video")
+            val account = prior?.account ?: AppGraph.mediaDatabase.accountScope(unit.profileId)
+            AppGraph.requireReadingAccount(account)
+            val stored = AppGraph.videoProgress.get(account, unit.media, unit.unitId)
+            val start = if (prior != null && position != null) position else stored?.takeUnless { it.completed }?.positionMs ?: 0L
+            var prepared: SourceVideoMedia? = null
+            try {
+                val media = withContext(Dispatchers.IO) {
+                    sourceVideoMedia(source, SourceVideoTransport(source, {
+                        AppGraph.sourceSessions.requireCurrent(result.authority)
+                        AppGraph.requireReadingAccount(account)
+                    })).also { prepared = it }
+                }
+                if (!current(epoch, snapshot)) return@launch
+                AppGraph.requireReadingAccount(account)
+                AppGraph.sourceSessions.requireCurrent(result.authority)
+                val video = SourceVideoState(unit, result, choice, media, account, snapshot, start,
+                    before.detail?.item?.title ?: unit.title, prior?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on)
+                before.video?.close()
+                _state.update { it.copy(video = video, reader = null, imageReader = null) }
+                prepared = null
+            } finally { prepared?.close() }
+        }
+    }
+
+    fun leaveUnsavedVideo(video: SourceVideoState) {
+        if (_state.value.busy || !_state.value.saveFailed || _state.value.video !== video) return
+        captureVideoPosition()
+        launch("The player could not be closed. Try again.") { epoch, snapshot ->
+            try { videoProgress.flush()?.await() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* The viewer explicitly chose to abandon this failed write. */ }
+            if (!current(epoch, snapshot)) return@launch
+            videoProgress.discardPending()
+            video.close()
+            _state.update { it.copy(video = null, saveFailed = false, message = null) }
         }
     }
 
@@ -315,5 +405,5 @@ internal class SourceBrowseViewModel(private val owner: String,
 
     suspend fun flushImagePosition() { imageProgress.flush()?.await() }
 
-    override fun onCleared() { _state.value.imageReader?.close(); _state.value.reader?.images?.close() }
+    override fun onCleared() { _state.value.video?.close(); _state.value.imageReader?.close(); _state.value.reader?.images?.close() }
 }

@@ -1021,6 +1021,19 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        /** Main-thread snapshot before a source window closes or changes server. */
+        internal fun sourcePosition(key: String): Triple<String, Long, Long>? = activePlayer?.takeIf {
+            activeSourceProxyKey == key
+        }?.let { player -> player.currentMediaItem?.mediaId?.let { Triple(it,
+            player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L)) } }
+
+        internal fun stopSourcePlayback(key: String) {
+            if (activeSourceProxyKey == key) {
+                stopActivePlayback()
+                activeSourceProxyKey = null
+            }
+        }
+
         @Volatile
         private var suppressMediaButtonResume = false
 
