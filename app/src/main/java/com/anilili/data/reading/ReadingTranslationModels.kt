@@ -3,6 +3,7 @@ package com.anilili.data.reading
 import com.anilili.data.extensions.requireSourceImageDimensions
 
 internal enum class ReadingTranslationEngine { ONLINE, OFFLINE }
+internal enum class ReadingOnlineTranslationProvider { GOOGLE, GEMINI, GROQ }
 internal enum class ReadingOcrScript { LATIN, CHINESE, DEVANAGARI, JAPANESE, KOREAN }
 
 internal data class ReadingTextBounds(val left: Double, val top: Double, val right: Double, val bottom: Double) {
@@ -11,6 +12,37 @@ internal data class ReadingTextBounds(val left: Double, val top: Double, val rig
 
 internal data class ReadingOcrRegion(val text: String, val bounds: ReadingTextBounds) {
     init { require(text.length in 1..16_384 && Charsets.UTF_8.newEncoder().canEncode(text)) }
+    override fun toString() = "ReadingOcrRegion"
+}
+
+internal data class ReadingTranslatedRegion(val original: String, val translated: String, val bounds: ReadingTextBounds) {
+    init { require(original.length <= 16_384 && translated.length <= 32_768 &&
+        Charsets.UTF_8.newEncoder().canEncode(original) && Charsets.UTF_8.newEncoder().canEncode(translated)) }
+    override fun toString() = "ReadingTranslatedRegion"
+}
+
+internal class ReadingPageTranslationResult(val width: Int, val height: Int, regions: List<ReadingTranslatedRegion>) {
+    val regions = regions.toList()
+    val characters: Int
+    init {
+        requireSourceImageDimensions(width, height)
+        require(regions.size <= 512 && regions.sumOf { it.original.length.toLong() } <= 100_000 &&
+            regions.sumOf { it.translated.length.toLong() } <= 200_000)
+        characters = regions.sumOf { it.original.length + it.translated.length }
+    }
+    override fun toString() = "ReadingPageTranslationResult"
+}
+
+internal data class ReadingPageTranslationKey(val pageId: String, val source: String, val target: String,
+    val engine: ReadingTranslationEngine, val provider: ReadingOnlineTranslationProvider = ReadingOnlineTranslationProvider.GOOGLE,
+    val crop: SourceContentRect? = null) {
+    init {
+        val language = Regex("[a-z]{2,3}(?:-[a-z0-9]{2,8})*")
+        require(IMAGE_PAGE_ID.matches(pageId) && source.length <= 32 && target.length <= 32 && language.matches(source) && language.matches(target))
+        require(crop == null || crop.left >= 0 && crop.top >= 0 && crop.right <= 100_000 && crop.bottom <= 100_000 && crop.width > 0 && crop.height > 0)
+    }
+    fun canonical() = if (engine == ReadingTranslationEngine.OFFLINE && provider != ReadingOnlineTranslationProvider.GOOGLE)
+        copy(provider = ReadingOnlineTranslationProvider.GOOGLE) else this
 }
 
 internal class ReadingPageOcrResult(val width: Int, val height: Int, regions: List<ReadingOcrRegion>) {
