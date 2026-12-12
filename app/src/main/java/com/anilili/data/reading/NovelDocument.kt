@@ -1,30 +1,53 @@
 package com.anilili.data.reading
 
 import com.anilili.data.extensions.extensionSha256
+import com.anilili.data.extensions.SourceChapterText
 import com.anilili.data.model.NovelInlineStyle
 import com.anilili.data.model.validateNovelStyles
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
+import kotlinx.serialization.Serializable
 
-internal class NovelTextBlock(val start: Int, val text: String, val paragraphEnd: Boolean = text.endsWith("\n\n")) {
+@Serializable
+internal data class NovelIllustration(val offset: Int, val pageId: String?, val alt: String) {
+    init {
+        require(offset in 0..4 * 1024 * 1024 && (pageId == null || IMAGE_PAGE_ID.matches(pageId)))
+        require(alt.codePointCount(0, alt.length) <= 512 && Charsets.UTF_8.newEncoder().canEncode(alt))
+    }
+    override fun toString() = "NovelIllustration"
+}
+
+internal class NovelTextBlock(val start: Int, val text: String, val paragraphEnd: Boolean = text.endsWith("\n\n"),
+    val illustration: NovelIllustration? = null) {
     override fun toString() = "NovelTextBlock"
 }
 
 /** Lazy native text layout; markup has already crossed the source's typed text/style boundary. */
 internal class NovelDocument(val blocks: List<NovelTextBlock>, val length: Int, val revision: String, val hasContent: Boolean,
     val styles: List<NovelInlineStyle> = emptyList()) {
+    val illustrations = blocks.mapNotNull { it.illustration }
     override fun toString() = "NovelDocument"
 
     fun blockAt(offset: Int): Int? {
         if (blocks.isEmpty()) return null
-        val found = blocks.binarySearchBy(offset.coerceIn(0, length)) { it.start }
-        return (if (found >= 0) found else -found - 2).coerceIn(blocks.indices)
+        val target = offset.coerceIn(0, length)
+        var low = 0; var high = blocks.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (blocks[middle].start < target) low = middle + 1 else high = middle
+        }
+        return (if (low < blocks.size && blocks[low].start == target) low else low - 1).coerceIn(blocks.indices)
     }
 
-    fun permille(offset: Int, atEnd: Boolean): Int = when {
-        !hasContent -> 0
-        atEnd -> 1000
-        else -> (offset.coerceIn(0, length).toDouble() / length * 1000).roundToInt()
+    fun permille(offset: Int, atEnd: Boolean, pageId: String? = null, fraction: Double = 0.0): Int {
+        require(fraction.isFinite() && fraction in 0.0..1.0)
+        if (!hasContent) return 0
+        if (atEnd) return 1000
+        val image = pageId?.let { id -> illustrations.indexOfFirst { it.pageId == id }.also { require(it >= 0) } }
+        if (image == null && length == 0) return 0
+        val position = if (image != null) illustrations[image].offset + image + fraction
+            else offset.coerceIn(0, length).toDouble() + illustrations.count { it.offset <= offset }
+        return (position / (length + illustrations.size) * 1000).roundToInt().coerceIn(0, 1000)
     }
 }
 
@@ -72,15 +95,36 @@ internal suspend fun NovelDocument.withBlockUnits(maximum: Int): NovelDocument =
     val shorter = buildList {
         for (block in blocks) {
             currentCoroutineContext().ensureActive()
-            addAll(novelTextBlocks(block.text, maximum, block.start))
+            if (block.illustration != null) add(block) else addAll(novelTextBlocks(block.text, maximum, block.start))
         }
     }
     NovelDocument(shorter, length, revision, hasContent, styles)
 }
 
-internal fun novelDocument(text: String, styles: List<NovelInlineStyle> = emptyList()): NovelDocument {
+internal fun novelDocument(text: String, styles: List<NovelInlineStyle> = emptyList(), illustrations: List<NovelIllustration> = emptyList()): NovelDocument {
     require(text.length <= 4 * 1024 * 1024 && Charsets.UTF_8.newEncoder().canEncode(text))
     validateNovelStyles(text, styles)
-    val blocks = novelTextBlocks(text, 2048)
-    return NovelDocument(blocks, text.length, "text-sha256-" + extensionSha256(text.toByteArray(Charsets.UTF_8)), text.any { !it.isWhitespace() }, styles)
+    require(illustrations.size <= 2000 && illustrations.zipWithNext().all { (left, right) -> left.offset <= right.offset })
+    require(illustrations.all { it.offset in 0..text.length && (it.offset == text.length || !text[it.offset].isLowSurrogate()) })
+    val ids = illustrations.mapNotNull { it.pageId }
+    require(ids.distinct().size == ids.size)
+    val blocks = buildList {
+        var offset = 0
+        for (image in illustrations) {
+            addAll(novelTextBlocks(text.substring(offset, image.offset), 2048, offset))
+            add(NovelTextBlock(image.offset, "", paragraphEnd = false, illustration = image))
+            offset = image.offset
+        }
+        addAll(novelTextBlocks(text.substring(offset), 2048, offset))
+    }
+    return NovelDocument(blocks, text.length, "text-sha256-" + extensionSha256(text.toByteArray(Charsets.UTF_8)),
+        text.any { !it.isWhitespace() } || illustrations.isNotEmpty(), styles)
+}
+
+internal fun novelDocument(chapter: SourceChapterText): NovelDocument {
+    val ids = sourcePageIds(chapter.illustrations.mapNotNull { it.image })
+    var index = 0
+    return novelDocument(chapter.text, chapter.styles, chapter.illustrations.map {
+        NovelIllustration(it.offset, if (it.image != null) ids[index++] else null, it.alt)
+    })
 }

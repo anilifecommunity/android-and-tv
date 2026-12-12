@@ -139,6 +139,72 @@ class ReadingProgressStoreTest {
         }
     }
 
+    @Test fun novelIllustrationPositionStaysLocalAndPreservesPortableTextAnchor() = runBlocking<Unit> {
+        val novel = ref(kind = MediaKind.NOVEL)
+        val revision = "text-sha256-" + "a".repeat(64)
+        val pageId = "image-sha256-" + "b".repeat(64)
+        val anchor = imageReadingAnchor(pageId, 0.4)
+        database.transaction("profile1") { activateBinding(CloudBinding("account1", "remote1")) }
+        val account = database.accountScope("profile1")
+        store.save("profile1", novel, "chapter", 500, 1000, false, 123, revision, account = account, novelImageAnchor = anchor)
+        assertEquals(500 to 123, store.novelResume("profile1", novel, "chapter", revision))
+        assertEquals(anchor, store.novelImageResume("profile1", novel, "chapter", revision, listOf(pageId)))
+        assertNull(store.novelImageResume("profile1", novel, "chapter", "changed", listOf(pageId)))
+        assertNull(store.novelImageResume("profile1", novel, "chapter", revision, emptyList()))
+        database.transaction("profile1") {
+            val summary = entities(LocalCollection.PROGRESS).single().value
+            assertEquals(JsonPrimitive(revision), summary["sectionId"]); assertEquals(JsonPrimitive(123), summary["textOffset"])
+            assertEquals(0.5, summary.getValue("readingFraction").jsonPrimitive.double, 0.0)
+            for (operation in outbox()) {
+                assertFalse("novelImageAnchor" in operation.value.orEmpty())
+                assertFalse("novelTextRevision" in operation.value.orEmpty())
+            }
+            signOut(requireNotNull(account.binding))
+        }
+        assertNull(store.novelImageResume("profile1", novel, "chapter", revision, listOf(pageId)))
+        database.transaction("profile1") { activateBinding(requireNotNull(account.binding), replaceExisting = true) }
+        assertEquals(anchor, store.novelImageResume("profile1", novel, "chapter", revision, listOf(pageId)))
+        store.save("profile1", novel, "chapter", 700, 1000, true, 456, revision, novelImageAnchor = imageReadingAnchor(pageId, 0.8))
+        assertEquals(anchor, store.novelImageResume("profile1", novel, "chapter", revision, listOf(pageId)))
+        store.setRead("profile1", novel, "chapter", false)
+        assertNull(store.novelImageResume("profile1", novel, "chapter", revision, listOf(pageId)))
+        assertEquals(0 to null, store.novelResume("profile1", novel, "chapter", revision))
+    }
+
+    @Test fun newerPortableNovelProgressSupersedesTheLocalIllustrationAndFraction() = runBlocking<Unit> {
+        val novel = ref(kind = MediaKind.NOVEL)
+        val revision = "text-sha256-" + "a".repeat(64)
+        val pageId = "image-sha256-" + "b".repeat(64)
+        store.save("profile1", novel, "chapter", 500, 1000, false, 123, revision, novelImageAnchor = imageReadingAnchor(pageId, 0.4))
+        database.transaction("profile1") {
+            val local = entities(LocalCollection.READING_POSITION).single().value
+            val summary = entities(LocalCollection.PROGRESS).single()
+            put(LocalEntity(LocalCollection.PROGRESS, JsonObject(summary.value + mapOf("readingFraction" to JsonPrimitive(0.7),
+                "textOffset" to JsonPrimitive(777), "updatedAt" to JsonPrimitive(local.getValue("updatedAt").jsonPrimitive.long + 1000)))))
+        }
+        assertEquals(700 to 777, store.novelResume("profile1", novel, "chapter", revision))
+        assertNull(store.novelImageResume("profile1", novel, "chapter", revision, listOf(pageId)))
+    }
+
+    @Test fun invalidOrFailedIllustrationWritesCannotReplaceTheCurrentResume() = runBlocking<Unit> {
+        val novel = ref(kind = MediaKind.NOVEL)
+        val revision = "text-sha256-" + "a".repeat(64)
+        val pageId = "image-sha256-" + "b".repeat(64)
+        val anchor = imageReadingAnchor(pageId, 0.4)
+        store.save("profile1", novel, "chapter", 500, 1000, false, 123, revision, novelImageAnchor = anchor)
+        val local = database.transaction("profile1") { entities(LocalCollection.READING_POSITION).single() }
+        for (values in listOf(local.value - "novelTextRevision", local.value + ("novelImageAnchor" to JsonPrimitive("https://private.example/image")),
+            local.value + ("novelTextRevision" to JsonPrimitive("https://private.example/chapter")))) {
+            try { LocalEntity(LocalCollection.READING_POSITION, JsonObject(values)); fail("Invalid local image anchor accepted") }
+            catch (_: IllegalArgumentException) { }
+        }
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_progress_update BEFORE UPDATE ON unit_progress BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+        try { store.save("profile1", novel, "chapter", 600, 1000, false, 456, revision, novelImageAnchor = imageReadingAnchor(pageId, 0.8)); fail("Partial illustrated commit") }
+        catch (_: android.database.sqlite.SQLiteException) { }
+        assertEquals(anchor, store.novelImageResume("profile1", novel, "chapter", revision, listOf(pageId)))
+        assertEquals(500 to 123, store.novelResume("profile1", novel, "chapter", revision))
+    }
+
     @Test fun novelAnchorsRestoreOnlyAgainstTheSameChapterRevision() = runBlocking<Unit> {
         val novel = ref(kind = MediaKind.NOVEL)
         val revision = "text-sha256-" + "a".repeat(64)

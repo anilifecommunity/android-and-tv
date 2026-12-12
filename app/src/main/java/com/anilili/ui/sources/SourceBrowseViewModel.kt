@@ -14,7 +14,8 @@ import kotlinx.coroutines.flow.*
 
 internal class SourceNovelReaderState(val unit: SourceMediaUnit, val preview: Boolean,
     val document: NovelDocument? = null, val offset: Int = 0, val previous: SourceMediaUnit? = null, val next: SourceMediaUnit? = null,
-    val chapterLabel: String = "", val account: AccountScope? = null, val chapters: List<SourceMediaUnit> = emptyList())
+    val chapterLabel: String = "", val account: AccountScope? = null, val chapters: List<SourceMediaUnit> = emptyList(),
+    val images: SourceImageReaderState? = null, val imageAnchor: String? = null)
 
 internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Boolean, val pages: List<SourcePageImage> = emptyList(),
     val pageIds: List<String> = emptyList(), val page: Int = 0, val fraction: Double = 0.0, val previous: SourceMediaUnit? = null,
@@ -60,7 +61,7 @@ internal class SourceBrowseViewModel(private val owner: String,
     private val route = "source-browse:$owner"
     private val progress = ReadingProgressWriter<NovelProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
         AppGraph.readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000,
-            privateSession = false, textOffset = it.offset, textRevision = it.revision, account = it.account)
+            privateSession = false, textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor)
         clearSaveFailure(it.stamp)
     }, failed = { _state.update { it.copy(message = "Reading progress could not be saved. Check available storage and try again.", saveFailed = true) } })
     private val imageProgress = ReadingProgressWriter<ImageProgressMark>(viewModelScope, accept = { stamp() == it.stamp }, save = {
@@ -214,7 +215,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             val text = catalogue.text(owner, route, unit)
             val account = AppGraph.mediaDatabase.accountScope(unit.profileId)
             val reader = withContext(Dispatchers.Default) {
-                val document = novelDocument(text.text, text.styles)
+                val document = novelDocument(text)
                 val ordered = ascendingReadingChapters(chapters)
                 val index = ordered.indexOf(unit)
                 SourceNovelReaderState(unit, preview, document,
@@ -224,20 +225,25 @@ internal class SourceBrowseViewModel(private val owner: String,
             }
             val document = reader.document!!
             val (permille, offset) = AppGraph.readingProgress.novelResume(unit.profileId, unit.media, unit.unitId, document.revision)
+            val pages = text.illustrations.mapNotNull { it.image }
+            val ids = document.illustrations.mapNotNull { it.pageId }
+            val imageAnchor = AppGraph.readingProgress.novelImageResume(unit.profileId, unit.media, unit.unitId, document.revision, ids)
             AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
             AppGraph.sourceSessions.requireCurrent(requireNotNull(text.authority))
             val anchor = (offset ?: (permille.toLong() * document.length / 1000).toInt()).coerceIn(0, document.length)
             if (current(epoch, snapshot)) _state.update { it.copy(reader = SourceNovelReaderState(unit, preview, document, anchor,
-                reader.previous, reader.next, reader.chapterLabel, account, reader.chapters)) }
+                reader.previous, reader.next, reader.chapterLabel, account, reader.chapters,
+                images = SourceImageReaderState(unit, preview, pages = pages, pageIds = ids, account = account), imageAnchor = imageAnchor)) }
         }
     }
 
-    fun readerPosition(unit: SourceMediaUnit, offset: Int, permille: Int) {
+    fun readerPosition(unit: SourceMediaUnit, offset: Int, permille: Int, imageAnchor: String? = null) {
         val reader = _state.value.reader ?: return
         val document = reader.document ?: return
         if (_state.value.busy || reader.unit !== unit || reader.preview || !document.hasContent || !visible.value || resultStamp != stamp()) return
+        if (imageAnchor != null && parseImageReadingAnchor(imageAnchor)?.first !in reader.images?.pageIds.orEmpty()) return
         progress.position(NovelProgressMark(unit.profileId, unit.media, unit.unitId, document.revision,
-            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), reader.account))
+            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), reader.account, imageAnchor))
     }
 
     fun readImages(unit: SourceMediaUnit, preview: Boolean = false) {

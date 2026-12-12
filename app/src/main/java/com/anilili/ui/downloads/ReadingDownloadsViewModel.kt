@@ -62,7 +62,7 @@ internal class ReadingDownloadsViewModel(
         accept = { it.stamp == stamp() && it.account == owner },
         save = {
             progress.save(it.profileId, it.media, it.unitId, it.permille, 1000, privateSession = false,
-                textOffset = it.offset, textRevision = it.revision, account = it.account)
+                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor)
             _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
         },
         failed = { _state.update { it.copy(saveFailed = true, message = "Reading progress could not be saved. Check storage and retry.") } })
@@ -227,13 +227,14 @@ internal class ReadingDownloadsViewModel(
         if (state.value.busy || reader.unit !== unit || page !in 0 until reader.pageCount || !fraction.isFinite() || fraction !in 0.0..1.0) return
         writer.position(ImageProgressMark(account.profileId, unit.media, unit.unitId, page, reader.pageCount, reader.pageIds[page], fraction, stamp(), account))
     }
-    fun novelPosition(unit: SourceMediaUnit, offset: Int, permille: Int) {
+    fun novelPosition(unit: SourceMediaUnit, offset: Int, permille: Int, imageAnchor: String? = null) {
         val reader = state.value.novel ?: return
         val document = reader.document ?: return
         val account = reader.account ?: return
         if (state.value.busy || reader.unit !== unit || !document.hasContent) return
+        if (imageAnchor != null && parseImageReadingAnchor(imageAnchor)?.first !in reader.images?.pageIds.orEmpty()) return
         novelWriter.position(NovelProgressMark(account.profileId, unit.media, unit.unitId, document.revision,
-            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), account))
+            offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), account, imageAnchor))
     }
     private fun pendingSaves() = listOfNotNull(writer.flush(), novelWriter.flush())
     suspend fun flush() { pendingSaves().awaitAll() }

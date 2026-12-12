@@ -10,6 +10,19 @@ class SourceNovelIllustrationsTest {
     private suspend fun chapter(html: String, locator: String? = "https://books.example/series/chapter.html") =
         decodeSourceChapterText(buildJsonObject { put("html", html) }, locator)
 
+    @Test fun nativeDocumentMapsOnlyValidatedImagesToDistinctOpaqueOccurrenceIds() = runBlocking<Unit> {
+        val source = chapter("<img src='same.png'><b>Safe📚</b><img src='file:///private'><img src='same.png'>")
+        val document = novelDocument(source)
+        val ids = com.anilili.data.reading.sourcePageIds(source.illustrations.mapNotNull { it.image })
+        assertEquals(2, ids.distinct().size)
+        assertEquals(listOf(ids[0], null, ids[1]), document.illustrations.map { it.pageId })
+        assertEquals(source.illustrations.map { it.offset }, document.illustrations.map { it.offset })
+        assertEquals(source.text, document.blocks.joinToString("") { it.text })
+        assertEquals(source.styles, document.styles)
+        assertEquals(novelDocument(source.text).revision, document.revision)
+        assertTrue(document.illustrations.all { !it.toString().contains("private") && !it.toString().contains("same.png") })
+    }
+
     @Test fun orderedPlacementsPreserveTextStylesAndExistingUtf16Revision() = runBlocking<Unit> {
         val html = "<img src='cover.png'><p><b>A📚</b><img src='../illustration.png' alt='One &amp; two'> end</p><img src='cover.png'>"
         val result = chapter(html)
