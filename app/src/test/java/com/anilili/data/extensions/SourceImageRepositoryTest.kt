@@ -54,6 +54,7 @@ class SourceImageRepositoryTest {
         val result = repository.loadTracked()
         assertEquals(1, result.width); assertEquals(1, result.height)
         assertArrayEquals(png, result.file.readBytes())
+        assertEquals(extensionSha256(png), result.contentSha256)
         assertEquals(File(context.cacheDir, SOURCE_PAGE_CACHE_DIRECTORY).canonicalFile, result.file.canonicalFile.parentFile)
         assertEquals("private-page-test", server.takeRequest(2, TimeUnit.SECONDS)!!.getHeader("Authorization"))
         assertTrue(checked >= 2)
@@ -63,7 +64,7 @@ class SourceImageRepositoryTest {
         assertFalse(encoded.contains("private-page-test")); assertFalse(encoded.contains("images.example"))
         result.close(); result.close()
         assertTrue(result.file.exists())
-        repository.loadTracked().close(); assertEquals(1, server.requestCount)
+        repository.loadTracked().use { assertEquals(result.contentSha256, it.contentSha256) }; assertEquals(1, server.requestCount)
         repository.clearCache(); assertFalse(result.file.exists())
     }
 
@@ -120,8 +121,28 @@ class SourceImageRepositoryTest {
         val result = repository.stage(validate = { checks++ }) { it.write(png) }.also(leases::add)
         assertEquals(3, checks); assertEquals(0, server.requestCount)
         assertArrayEquals(png, result.file.readBytes())
+        assertEquals(extensionSha256(png), result.contentSha256)
         assertEquals(directory.canonicalFile, result.file.canonicalFile.parentFile)
         result.close(); assertFalse(result.file.exists())
+    }
+
+    @Test fun changedBytesAtTheSameResourceGetANewRevisionAndMixedWritesHashExactEncodedBytes() = runBlocking<Unit> {
+        val repository = repository()
+        enqueueImage()
+        val original = repository.loadTracked()
+        val oldRevision = original.contentSha256
+        original.close(); repository.clearCache()
+        val changed = png + byteArrayOf(0)
+        server.enqueue(MockResponse().setBody(Buffer().write(changed)))
+        repository.loadTracked().use { image ->
+            assertNotEquals(oldRevision, image.contentSha256)
+            assertEquals(extensionSha256(changed), image.contentSha256)
+            assertEquals(1, image.width); assertEquals(1, image.height)
+        }
+        repository.stage(validate = {}) { output ->
+            output.write(png[0].toInt()); output.write(png, 1, 12); output.write(png.copyOfRange(13, png.size))
+        }.use { assertEquals(extensionSha256(png), it.contentSha256) }
+        assertEquals(2, server.requestCount)
     }
 
     @Test fun nativeInvalidOversizedRetiredAndCanceledCopiesReturnTheirFilesAndPermits() = runBlocking<Unit> {

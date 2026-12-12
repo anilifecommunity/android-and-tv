@@ -162,6 +162,8 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                     it.index in 0 until layout.size && layout.band(it.index).page == counterPage && painted[layout.band(it.index).key] == true
                 }
                 if (visibleBands.isEmpty()) return@page null
+                val revisions = visibleBands.map { views[layout.band(it.index).key]?.translationRevision() }.distinct()
+                val revision = revisions.singleOrNull() ?: return@page null
                 val top = visibleBands.minOf { item ->
                     val content = layout.band(item.index).content ?: return@page null
                     content.top + maxOf(0, list.layoutInfo.viewportStartOffset - item.offset).toDouble() * content.height / item.size.coerceAtLeast(1)
@@ -173,7 +175,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                 val scale = shape.content.width / (width * zoom)
                 val crop = readingTranslationCrop(shape.content, shape.content.left + horizontal * scale, top,
                     shape.content.left + (horizontal + width) * scale, bottom) ?: return@page null
-                ReaderTranslationPage(reader, source.reader, source.page, crop)
+                ReaderTranslationPage(reader, source.reader, source.page, crop, revision)
             }) }
             val latestRestored by rememberUpdatedState(restored)
             SideEffect { prepared = restored }

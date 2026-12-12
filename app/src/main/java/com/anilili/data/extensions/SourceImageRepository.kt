@@ -10,6 +10,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -28,7 +29,8 @@ internal fun requireSourceImageDimensions(width: Int, height: Int) {
 
 /** Keep a transient file or cache snapshot alive through native decoder disposal. */
 internal class SourceImageFile(val file: File, val width: Int, val height: Int, private val deleteOnClose: Boolean = true,
-    private val release: () -> Unit) : Closeable {
+    val contentSha256: String? = null, private val release: () -> Unit) : Closeable {
+    init { require(contentSha256 == null || contentSha256.matches(Regex("[0-9a-f]{64}"))) }
     private val closed = AtomicBoolean(false)
     override fun close() { if (closed.compareAndSet(false, true)) try { if (deleteOnClose) file.delete() } finally { release() } }
     override fun toString(): String = "SourceImageFile"
@@ -87,7 +89,8 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                         catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
                     verify(authority); currentCoroutineContext().ensureActive()
                     val pinned = snapshot
-                    val result = if (pinned == null) fresh else SourceImageFile(pinned.data.toFile(), fresh.width, fresh.height, deleteOnClose = false) {
+                    val result = if (pinned == null) fresh else SourceImageFile(pinned.data.toFile(), fresh.width, fresh.height,
+                        deleteOnClose = false, contentSha256 = fresh.contentSha256) {
                         try { runCatching { pinned.close() } } finally { fresh.close() }
                     }
                     handedOff = result; transferred = true; result
@@ -117,7 +120,8 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
             }
             verify(authority); currentCoroutineContext().ensureActive()
             val pinned = requireNotNull(snapshot)
-            val result = SourceImageFile(target, dimensions.first, dimensions.second, deleteOnClose = false) {
+            val result = SourceImageFile(target, dimensions.first, dimensions.second, deleteOnClose = false,
+                contentSha256 = cache.revision(pinned)) {
                 try { runCatching { pinned.close() } } finally { release(null, bytes) }
             }
             transferred = true
@@ -156,6 +160,7 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                 }
                 val target = requireNotNull(file)
                 val context = currentCoroutineContext()
+                val digest = MessageDigest.getInstance("SHA-256")
                 target.outputStream().use { output ->
                     copy(object : OutputStream() {
                         private fun writeBounded(count: Int, write: () -> Unit) {
@@ -166,16 +171,17 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                                 write()
                             }
                         }
-                        override fun write(value: Int) = writeBounded(1) { output.write(value) }
+                        override fun write(value: Int) = writeBounded(1) { output.write(value); digest.update(value.toByte()) }
                         override fun write(bytes: ByteArray, offset: Int, length: Int) {
                             require(offset in 0..bytes.size && length >= 0 && length <= bytes.size - offset)
-                            writeBounded(length) { output.write(bytes, offset, length) }
+                            writeBounded(length) { output.write(bytes, offset, length); digest.update(bytes, offset, length) }
                         }
                     })
                 }
                 val dimensions = probe(target)
                 validate()
-                SourceImageFile(target, dimensions.first, dimensions.second) { release(target, charged) }
+                val revision = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                SourceImageFile(target, dimensions.first, dimensions.second, contentSha256 = revision) { release(target, charged) }
             }
             currentCoroutineContext().ensureActive()
             return result

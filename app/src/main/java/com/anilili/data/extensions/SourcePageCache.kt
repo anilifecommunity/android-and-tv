@@ -56,6 +56,15 @@ internal class SourcePageCache(private val directory: File, maximumBytes: Long) 
     fun remove(key: String) { require(KEY.matches(key)); disk.remove(key) }
     fun clear() = disk.clear()
 
+    /** read/write already authenticated these immutable snapshot bytes; reuse the receipt. */
+    fun revision(snapshot: DiskCache.Snapshot): String {
+        val receipt = snapshot.metadata.toFile()
+        check(receipt.length() in 1..256)
+        val fields = receipt.readText(Charsets.US_ASCII).split('\n')
+        check(fields.size == 3 && fields[0] == "1" && KEY.matches(fields[2]))
+        return fields[2]
+    }
+
     private suspend fun content(file: File, output: OutputStream? = null): Pair<Long, String> {
         val expected = file.length()
         check(expected in 1..MAX_SOURCE_IMAGE_BYTES.toLong())

@@ -32,7 +32,7 @@ internal class SourceTileFrame internal constructor(val tiles: List<Pair<SourceT
 /** Pinned coarse-first page rendering with a native bounded raster fallback and explicit ownership. */
 internal class SourceTiledPage private constructor(val width: Int, val height: Int, val previewSpec: SourceTileBounds,
     private val preview: SourceBitmapLease, private val decoder: SourceTileDecoder?, private val cache: SourceTileCache?,
-    private val detailBytes: Int, private val owner: SourceTiledPage? = null) {
+    private val detailBytes: Int, val contentSha256: String? = null, private val owner: SourceTiledPage? = null) {
     val pyramid = SourceTilePyramid(width, height, 256)
     private val closed = AtomicBoolean(false)
     private val references: AtomicInteger = owner?.references ?: AtomicInteger(1)
@@ -47,7 +47,7 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
             if (count == 0) return null
             check(count < 2000)
             if (root.references.compareAndSet(count, count + 1))
-                return SourceTiledPage(width, height, previewSpec, preview, decoder, cache, detailBytes, root)
+                return SourceTiledPage(width, height, previewSpec, preview, decoder, cache, detailBytes, contentSha256, root)
         }
     }
 
@@ -137,7 +137,7 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
                     val tiles = if (region != null && remaining >= 4) SourceTileCache(remaining) { spec ->
                         region.decode(spec.left, spec.top, spec.right - spec.left, spec.bottom - spec.top, spec.sample)
                     } else null
-                    SourceTiledPage(image.width, image.height, base, owned, region, tiles, remaining).also { prepared = it }
+                    SourceTiledPage(image.width, image.height, base, owned, region, tiles, remaining, image.contentSha256).also { prepared = it }
                 }
                 currentCoroutineContext().ensureActive()
                 return result

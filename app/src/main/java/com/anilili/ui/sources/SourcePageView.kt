@@ -30,6 +30,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private var initialized = false
     private var frame: SourceTileFrame? = null
     private var viewport: SourceTileViewport? = null
+    private var contentSha256: String? = null
     private var fitMode = initialPreferences.text("fitMode")
     private var cropBorders = initialPreferences.flag("cropBorders")
     private var resumeFraction = initialFraction.coerceIn(0.0, 1.0)
@@ -80,6 +81,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                     verify()
                     withContext(Dispatchers.Main.immediate) {
                         if (number != epoch) throw CancellationException()
+                        contentSha256 = opened.contentSha256
                         val before = viewport
                         val scale = fitScale(content)
                         viewport = if (before != null && before.imageWidth == opened.width && before.imageHeight == opened.height && before.content == content)
@@ -122,6 +124,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
         epoch++; requests?.close(); requests = null
         worker?.let { closing = it; it.cancel() }; worker = null
         replaceFrame(null)
+        contentSha256 = null
         loading(false)
     }
     fun dispose() { disposed = true; stop(); scope.cancel() }
@@ -130,6 +133,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     fun translationCrop(): SourceContentRect? = viewport?.takeIf { frame != null }?.let {
         readingTranslationCrop(it.content, it.left, it.top, it.right, it.bottom)
     }
+    fun translationRevision(): String? = contentSha256.takeIf { frame != null }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); start() }
     override fun onDetachedFromWindow() { stop(); super.onDetachedFromWindow() }

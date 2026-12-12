@@ -243,7 +243,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                 translationPage = if (mode in setOf("vertical", "webtoon")) stripTranslationPage[0]?.invoke()
                     else {
                         val selected = visiblePages.firstOrNull { views[it]?.hasFocus() == true } ?: page
-                        views[selected]?.translationCrop()?.let { ReaderTranslationPage(reader, reader, selected, it) }
+                        val view = views[selected]
+                        view?.translationCrop()?.let { crop -> view.translationRevision()?.let { ReaderTranslationPage(reader, reader, selected, crop, it) } }
                     }
                 translationUnavailable = translationPage == null
             }, enabled = !busy && !turning && reader.pageCount > 0)

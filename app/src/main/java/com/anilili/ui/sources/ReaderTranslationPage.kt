@@ -1,15 +1,26 @@
 package com.anilili.ui.sources
 
 import com.anilili.data.AppGraph
+import com.anilili.data.extensions.SourceImageFile
+import com.anilili.data.extensions.extensionSha256
 import com.anilili.data.reading.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** The actual chapter/page owning the visible pixels, including adjacent strip chapters. */
 internal class ReaderTranslationPage(val root: SourceImageReaderState, val owner: SourceImageReaderState,
-    val page: Int, val crop: SourceContentRect?) {
-    init { require(page in 0 until owner.pageCount) }
-    val pageId = sourceStripPageIds(owner.unit, listOf(owner.pageIds[page])).single()
+    val page: Int, val crop: SourceContentRect?, private val revision: String) {
+    init { require(page in 0 until owner.pageCount && revision.matches(Regex("[0-9a-f]{64}"))) }
+    val pageId = "image-sha256-" + extensionSha256((sourceStripPageIds(owner.unit, listOf(owner.pageIds[page])).single() + ":" + revision).toByteArray(Charsets.UTF_8))
+
+    suspend fun load(): SourceImageFile {
+        verify()
+        val image = readingTranslationImage(owner.loadPage(page), revision)
+        try {
+            verify()
+            return image
+        } catch (error: Throwable) { image.close(); throw error }
+    }
 
     suspend fun verify() {
         currentCoroutineContext().ensureActive()
@@ -20,4 +31,13 @@ internal class ReaderTranslationPage(val root: SourceImageReaderState, val owner
         check(if (root.strip == null) root === owner else root.strip!!.contains(owner)) { "Reading page retired" }
         currentCoroutineContext().ensureActive()
     }
+}
+
+/** A changed reload must release its staging/cache lease before a caller can retry. */
+internal fun readingTranslationImage(image: SourceImageFile, expectedRevision: String): SourceImageFile {
+    if (image.contentSha256 != expectedRevision) {
+        image.close()
+        throw ReadingTranslationException("image_revision_changed")
+    }
+    return image
 }
