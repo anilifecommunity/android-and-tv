@@ -252,6 +252,27 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
         }
 
+        fun readingDownloadsForUnit(ref: com.anilili.data.model.MediaRef, unitId: String, hideAdult: Boolean): List<LocalEntity> {
+            com.anilili.data.model.MediaUnitRef(ref.target, unitId)
+            // shortcut: scan at most 20,000 chapters of this title; add a unit index for larger offline libraries.
+            val age = if (hideAdult) " AND (is_adult IS NULL OR is_adult=0)" else ""
+            return db.query("reading_downloads", arrayOf("payload"),
+                "profile_id=? AND scope=? AND kind=? AND media_key=? AND download_status=?$age",
+                arrayOf(profile, scope, ref.kind.name, ref.mediaKey, "done"), null, null, "created_at DESC, entity_key", "20001").use { rows ->
+                buildList {
+                    var scanned = 0
+                    while (rows.moveToNext()) {
+                        check(++scanned <= 20_000)
+                        val value = storageJson.parseToJsonElement(rows.getString(0)).jsonObject
+                        if (value["unitId"]?.jsonPrimitive?.content == unitId) {
+                            add(LocalEntity(LocalCollection.READING_DOWNLOAD, value))
+                            if (size == 2) break
+                        }
+                    }
+                }
+            }
+        }
+
         fun readingDownloadsByIds(ids: List<String>): List<LocalEntity> {
             require(ids.size <= 20_000 && ids.all(com.anilili.data.model.READING_DOWNLOAD_HASH::matches))
             return ids.chunked(500).flatMap { batch ->

@@ -56,9 +56,23 @@ object AppGraph {
     internal val readingProgress by lazy { ReadingProgressStore(mediaDatabase) }
     internal val videoProgress by lazy { com.anilili.data.storage.VideoProgressStore(mediaDatabase) }
     internal val sourceLibrary by lazy { com.anilili.data.library.SourceLibraryStore(applicationContext, mediaDatabase) }
+    private val sourceProgressScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    private fun sourceProgressStamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
+    internal val sourceNovelProgress by lazy { ReadingProgressWriter<NovelProgressMark>(sourceProgressScope,
+        accept = { sourceProgressStamp() == it.stamp }, save = {
+            it.account?.let { account -> requireReadingAccount(account) }
+            readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000, it.privateSession,
+                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor, history = it.history)
+        }, failed = {}) }
+    internal val sourceImageProgress by lazy { ReadingProgressWriter<ImageProgressMark>(sourceProgressScope,
+        accept = { sourceProgressStamp() == it.stamp }, save = {
+            requireReadingAccount(it.account)
+            readingProgress.save(it.profileId, it.media, it.unitId, it.page, it.total, it.privateSession,
+                pageFraction = it.fraction, pageId = it.pageId, account = it.account, history = it.history)
+        }, failed = {}) }
     internal val sourceVideoPlayback by lazy { com.anilili.playback.SourceVideoPlayback(
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-        stamp = { Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value },
+        sourceProgressScope,
+        stamp = ::sourceProgressStamp,
         verify = { video -> withContext(Dispatchers.Default) {
             sourceSessions.requireCurrent(video.result.authority)
             requireReadingAccount(video.account)
@@ -66,7 +80,7 @@ object AppGraph {
         } },
         save = { video, position, duration, privateSession ->
             requireReadingAccount(video.account)
-            videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession)
+            videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession, history = video.history)
         }, incognito = { com.anilili.data.privacy.IncognitoMode.on }) }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }

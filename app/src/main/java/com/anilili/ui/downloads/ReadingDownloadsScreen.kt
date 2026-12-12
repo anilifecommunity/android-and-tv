@@ -33,11 +33,19 @@ import com.anilili.ui.theme.appCanvas
 import kotlinx.coroutines.*
 
 @Composable
-internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Modifier,
+    initialDownload: ReadingDownload? = null, initialAccount: AccountScope? = null) {
     val vm: ReadingDownloadsViewModel = viewModel(key = "reading-downloads")
     val state by vm.state.collectAsState()
     val profile by Profiles.activeId.collectAsState()
-    val current = state.account?.profileId == (profile ?: "default")
+    val current = state.account?.profileId == (profile ?: "default") && (initialAccount == null || initialAccount == state.account)
+    var initialOpened by remember(vm, initialDownload, initialAccount) { mutableStateOf(false) }
+    LaunchedEffect(vm, state.account, state.loading, state.busy, initialDownload, initialAccount) {
+        if (!initialOpened && initialDownload != null && initialAccount != null && state.account == initialAccount && !state.loading && !state.busy) {
+            initialOpened = true
+            vm.open(initialDownload)
+        }
+    }
     val queue = remember { AppGraph.readingDownloadQueue }
     val live by queue.active.collectAsState()
     val queueMessage by queue.message.collectAsState()
@@ -51,6 +59,14 @@ internal fun ReadingDownloadsScreen(onVideo: () -> Unit, modifier: Modifier = Mo
         lifecycle?.addObserver(observer)
         if (lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true) vm.show()
         onDispose { lifecycle?.removeObserver(observer); vm.stop() }
+    }
+    if (initialAccount != null && !current) {
+        MidnightPage(onDismiss = onVideo) {
+            Text("Reading downloads", style = MaterialTheme.typography.headlineSmall)
+            if (state.loading || state.account == null) CircularProgressIndicator()
+            else Text("The selected profile or account changed. Return to your library and open the saved chapter again.")
+        }
+        return
     }
     state.reader?.takeIf { current }?.let { reader ->
         SourceImageReader(reader, reader.chapters, state.busy, state.message, vm::position, vm::flush, vm::chapter, vm::back,

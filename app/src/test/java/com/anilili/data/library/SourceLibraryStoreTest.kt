@@ -4,6 +4,7 @@ import android.app.Application
 import com.anilili.data.extensions.*
 import com.anilili.data.model.*
 import com.anilili.data.privacy.IncognitoMode
+import com.anilili.data.reading.ReadingProgressStore
 import com.anilili.data.storage.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -35,6 +36,111 @@ class SourceLibraryStoreTest {
         IncognitoMode.init(context); IncognitoMode.set(false)
     }
     @After fun close() = runBlocking<Unit> { IncognitoMode.set(false); database.close(); context.deleteDatabase("source-library.db") }
+    private fun unit(item: SourceMediaItem, id: String = "unit-12.5") = SourceMediaUnit(item.profileId, item.configurationSha256,
+        item.ref, id, "https://provider.example/chapter/private", "Chapter 12.5", "12.5", null, null, null, null, null, null, null)
+
+    @Test fun realProgressAddsExactSourceHistoryAcrossKindsWithoutCreatingBookmarks() = runBlocking<Unit> {
+        database.transaction("profile") { activateBinding(CloudBinding("account", "remote")) }
+        val account = database.accountScope("profile")
+        for (kind in MediaKind.entries) {
+            val title = item(kind); val unit = unit(title)
+            val history = store.prepareHistory(account, source, title, unit, false)!!
+            assertNull(store.get(account, title.ref))
+            if (kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV)) {
+                VideoProgressStore(database).save(account, title.ref, unit.unitId, 0, 10_000, false, history = history)
+                assertNull(store.get(account, title.ref))
+                VideoProgressStore(database).save(account, title.ref, unit.unitId, 1234, 10_000, false, history = history)
+            } else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, if (kind == MediaKind.NOVEL) 1000 else 10, false, account = account, history = history)
+            assertTrue(store.page(account, kind).entries.isEmpty())
+            val row = store.page(account, kind, history = true).entries.single()
+            assertFalse(row.saved); assertEquals(unit.unitId, row.unitId); assertNotNull(row.watchedAt)
+            assertEquals(unit.unitId, store.open(account, title.ref)!!.unitId)
+            store.save(account, source, title, "PAUSED"); store.remove(account, title.ref)
+            assertEquals(unit.unitId, store.page(account, kind, history = true).entries.single().unitId)
+        }
+        database.transaction("profile") {
+            assertEquals(6, entities(LocalCollection.SOURCE_BINDING).size)
+            assertTrue(outbox().all { it.collection in setOf(LocalCollection.LIBRARY, LocalCollection.PROGRESS) })
+            assertTrue(outbox().none { it.value.toString().contains("provider.example") || it.value.toString().contains("private-fixture") })
+        }
+        database.close(); database = MediaDatabase(context, "source-library.db"); store = SourceLibraryStore(context, database)
+        assertEquals(6, store.page(account, history = true).entries.size)
+        assertEquals("unit-12.5", store.open(account, item().ref)!!.unitId)
+    }
+
+    @Test fun historyFailureRollsBackReadingAndVideoPositionsBindingAndOutbox() = runBlocking<Unit> {
+        database.transaction("profile") { activateBinding(CloudBinding("account", "remote")) }
+        val account = database.accountScope("profile")
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_history BEFORE INSERT ON library_items BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        for (kind in listOf(MediaKind.TV, MediaKind.MANGA, MediaKind.NOVEL)) {
+            val title = item(kind); val unit = unit(title)
+            val history = store.prepareHistory(account, source, title, unit, false)!!
+            try {
+                if (kind == MediaKind.TV) VideoProgressStore(database).save(account, title.ref, unit.unitId, 1234, 9999, false, history = history)
+                else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, if (kind == MediaKind.NOVEL) 1000 else 10, false, account = account, history = history)
+                fail("Failed history committed a partial position")
+            } catch (_: android.database.sqlite.SQLiteException) { }
+            database.transaction("profile") {
+                for (collection in listOf(LocalCollection.LIBRARY, LocalCollection.SOURCE_BINDING, LocalCollection.PROGRESS, LocalCollection.READING_POSITION))
+                    assertTrue(entities(collection).isEmpty())
+                assertTrue(outbox().isEmpty())
+            }
+        }
+    }
+
+    @Test fun automaticHistoryHonoursCapturedAndCurrentPrivacyAndExactUnitAndAccount() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        for (kind in listOf(MediaKind.TV, MediaKind.MANGA, MediaKind.NOVEL)) {
+            val title = item(kind); val unit = unit(title)
+            assertNull(store.prepareHistory(account, source, title, unit, true))
+            val history = store.prepareHistory(account, source, title, unit, false)!!
+            for (captured in listOf(false, true)) {
+                IncognitoMode.set(!captured)
+                assertNull(store.prepareHistory(account, source, title, unit, true))
+                if (kind == MediaKind.TV) VideoProgressStore(database).save(account, title.ref, unit.unitId, 1234, 9999, captured, history = history)
+                else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, if (kind == MediaKind.NOVEL) 1000 else 10, captured, account = account, history = history)
+            }
+            IncognitoMode.set(false)
+            try {
+                if (kind == MediaKind.TV) VideoProgressStore(database).save(account, title.ref, "another-unit", 1234, 9999, false, history = history)
+                else ReadingProgressStore(database).save("profile", title.ref, "another-unit", 2, if (kind == MediaKind.NOVEL) 1000 else 10, false, account = account, history = history)
+                fail("History reassigned to another unit")
+            } catch (_: IllegalArgumentException) { }
+        }
+        database.transaction("profile") {
+            assertTrue(entities(LocalCollection.LIBRARY).isEmpty()); assertTrue(entities(LocalCollection.PROGRESS).isEmpty())
+            assertTrue(entities(LocalCollection.READING_POSITION).isEmpty()); assertTrue(entities(LocalCollection.SOURCE_BINDING).isEmpty())
+        }
+        val title = item(); val unit = unit(title)
+        val old = store.prepareHistory(account, source, title, unit, false)!!
+        database.transaction("profile") { activateBinding(CloudBinding("new-account", "remote")) }
+        try { VideoProgressStore(database).save(account, title.ref, unit.unitId, 1234, 9999, false, history = old); fail("Stale account wrote history") }
+        catch (_: StaleAccountScopeException) { }
+        try { VideoProgressStore(database).save(database.accountScope("profile"), title.ref, unit.unitId, 1234, 9999, false, history = old); fail("History moved to a new account") }
+        catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun offlineHistoryKeepsAnExistingParentBindingAndRollsBackWithItsPosition() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val title = item(MediaKind.MANGA); val unit = unit(title)
+        store.save(account, source, title, "PAUSED")
+        val binding = database.transaction("profile") { entities(LocalCollection.SOURCE_BINDING).single() }
+        val record = ReadingDownload("d".repeat(64), title.ref, unit.unitId, source.ownerKey, title.title, unit.title,
+            ReadingDownloadStatus.DONE, "e".repeat(32), 1L, pageCount = 2, pagesDone = 2, bytes = 42, artifactSha256 = "f".repeat(64), isAdult = false)
+        val history = SourceHistoryWrite.offline(account, record, false)!!
+        val progress = ReadingProgressStore(database)
+        database.writableDatabase.execSQL("CREATE TRIGGER reject_offline_history BEFORE INSERT ON library_items BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        try { progress.save("profile", title.ref, unit.unitId, 1, 2, false, account = account, history = history); fail("Partial offline history") }
+        catch (_: android.database.sqlite.SQLiteException) { }
+        assertNull(progress.get("profile", title.ref, unit.unitId))
+        assertNull(store.get(account, title.ref)!!.watchedAt)
+        database.writableDatabase.execSQL("DROP TRIGGER reject_offline_history")
+        progress.save("profile", title.ref, unit.unitId, 1, 2, false, account = account, history = history)
+        assertEquals("PAUSED", store.get(account, title.ref)!!.status)
+        assertTrue(store.get(account, title.ref)!!.saved)
+        assertEquals(title.locator, store.open(account, title.ref)!!.item.locator)
+        database.transaction("profile") { assertEquals(binding, entities(LocalCollection.SOURCE_BINDING).single()) }
+    }
 
     @Test fun metadataSyncAndPrivateSourceBindingStaySeparateAcrossKindsAndRestart() = runBlocking<Unit> {
         database.transaction("profile") { activateBinding(CloudBinding("account", "remote")) }

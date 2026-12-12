@@ -59,7 +59,7 @@ internal class ReadingDownloadsViewModel(
         accept = { it.stamp == stamp() && it.account == owner },
         save = {
             progress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = it.privateSession,
-                pageFraction = it.fraction, pageId = it.pageId, account = it.account)
+                pageFraction = it.fraction, pageId = it.pageId, account = it.account, history = it.history)
             _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
         },
         failed = { _state.update { it.copy(saveFailed = true, message = "Reading progress could not be saved. Check storage and retry.") } })
@@ -67,7 +67,7 @@ internal class ReadingDownloadsViewModel(
         accept = { it.stamp == stamp() && it.account == owner },
         save = {
             progress.save(it.profileId, it.media, it.unitId, it.permille, 1000, privateSession = it.privateSession,
-                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor)
+                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor, history = it.history)
             _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
         },
         failed = { _state.update { it.copy(saveFailed = true, message = "Reading progress could not be saved. Check storage and retry.") } })
@@ -180,6 +180,7 @@ internal class ReadingDownloadsViewModel(
         val account = owner ?: return
         if (state.value.busy || record.status != ReadingDownloadStatus.DONE) return
         val mark = stamp()
+        val privateSession = com.anilili.data.privacy.IncognitoMode.on
         _state.update { it.copy(busy = true, message = null) }
         operation = viewModelScope.launch {
             var opened: ReadingChapterSource? = null
@@ -219,7 +220,8 @@ internal class ReadingDownloadsViewModel(
                     if (images == null) session.closeAndJoin()
                     chapterRecords = siblings; currentRecord = current
                     _state.update { it.copy(novel = SourceNovelReaderState(selected, false, document, anchor, units.getOrNull(index - 1),
-                        units.getOrNull(index + 1), label, account, units, images, imageAnchor, offset != null || permille > 0), saveFailed = false) }
+                        units.getOrNull(index + 1), label, account, units, images, imageAnchor, offset != null || permille > 0,
+                        history = SourceHistoryWrite.offline(account, current, privateSession), privateSession = privateSession), saveFailed = false) }
                 } else {
                     val ids = session.manifest.pages.map { it.pageId }
                     val (page, fraction) = progress.imageResume(account.profileId, current.ref, current.unitId, ids)
@@ -227,11 +229,12 @@ internal class ReadingDownloadsViewModel(
                     chapterRecords = siblings; currentRecord = current
                     val reader = SourceImageReaderState(selected, false, pageIds = ids, page = page, fraction = fraction,
                         previous = units.getOrNull(index - 1), next = units.getOrNull(index + 1),
-                        chapterLabel = label, account = account, chapters = units, chapterSource = session)
+                        chapterLabel = label, account = account, chapters = units, chapterSource = session,
+                        history = SourceHistoryWrite.offline(account, current, privateSession), privateSession = privateSession)
                     reader.strip = SourceImageStrip(reader, viewModelScope,
                         load = { next ->
                             val saved = siblings.single { it.unitId == next.unitId && it.ref.target == next.media.target }
-                            offlineChapter(account, mark, saved, next, units)
+                            offlineChapter(account, mark, saved, next, units, privateSession)
                         }, flush = ::flush, verify = { requireOwner(account, mark); check(state.value.reader === reader) })
                     _state.update { it.copy(reader = reader, saveFailed = false) }
                 }
@@ -246,7 +249,7 @@ internal class ReadingDownloadsViewModel(
     }
 
     private suspend fun offlineChapter(account: AccountScope, mark: Pair<String?, Long>, saved: ReadingDownload,
-        unit: SourceMediaUnit, units: List<SourceMediaUnit>): SourceImageReaderState {
+        unit: SourceMediaUnit, units: List<SourceMediaUnit>, privateSession: Boolean): SourceImageReaderState {
         requireOwner(account, mark)
         val current = requireNotNull(downloads.get(account, saved.id))
         check(current.withoutCleanupReceipt() == saved.withoutCleanupReceipt() && !(hideAdult.value && current.isAdult == true))
@@ -259,7 +262,8 @@ internal class ReadingDownloadsViewModel(
             check(index >= 0)
             val result = SourceImageReaderState(unit, false, pageIds = source.manifest.pages.map { it.pageId },
                 previous = units.getOrNull(index - 1), next = units.getOrNull(index + 1),
-                chapterLabel = "Saved chapter ${index + 1} of ${units.size}", account = account, chapters = units, chapterSource = source)
+                chapterLabel = "Saved chapter ${index + 1} of ${units.size}", account = account, chapters = units, chapterSource = source,
+                history = SourceHistoryWrite.offline(account, current, privateSession), privateSession = privateSession)
             requireOwner(account, mark); source.validate()
             return result
         } catch (error: Throwable) { withContext(NonCancellable) { source.closeAndJoin() }; throw error }
@@ -275,7 +279,7 @@ internal class ReadingDownloadsViewModel(
         val account = reader.account ?: return
         if (state.value.busy || root.strip?.contains(reader) == false || page !in 0 until reader.pageCount || !fraction.isFinite() || fraction !in 0.0..1.0) return
         writer.position(ImageProgressMark(account.profileId, unit.media, unit.unitId, page, reader.pageCount, reader.pageIds[page], fraction, stamp(), account,
-            privateSession = com.anilili.data.privacy.IncognitoMode.on))
+            privateSession = reader.privateSession || com.anilili.data.privacy.IncognitoMode.on, history = reader.history))
     }
     fun novelPosition(unit: SourceMediaUnit, offset: Int, permille: Int, imageAnchor: String? = null) {
         val reader = state.value.novel ?: return
@@ -285,7 +289,7 @@ internal class ReadingDownloadsViewModel(
         if (imageAnchor != null && parseImageReadingAnchor(imageAnchor)?.first !in reader.images?.pageIds.orEmpty()) return
         novelWriter.position(NovelProgressMark(account.profileId, unit.media, unit.unitId, document.revision,
             offset.coerceIn(0, document.length), permille.coerceIn(0, 1000), stamp(), account, imageAnchor,
-            privateSession = com.anilili.data.privacy.IncognitoMode.on))
+            privateSession = reader.privateSession || com.anilili.data.privacy.IncognitoMode.on, history = reader.history))
     }
     private fun pendingSaves() = listOfNotNull(writer.flush(), novelWriter.flush())
     suspend fun flush() { pendingSaves().awaitAll() }

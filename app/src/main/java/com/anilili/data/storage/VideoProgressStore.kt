@@ -29,9 +29,11 @@ internal class VideoProgressStore(private val database: MediaDatabase) {
     }
 
     suspend fun save(account: AccountScope, ref: MediaRef, unitId: String, positionMs: Long, durationMs: Long,
-        privateSession: Boolean, thresholdPercent: Int = SettingsStore.watchedThresholdPercent.value) {
+        privateSession: Boolean, thresholdPercent: Int = SettingsStore.watchedThresholdPercent.value, history: SourceHistoryWrite? = null) {
         require(positionMs >= 0 && durationMs >= 0)
         val base = record(ref, unitId)
+        history?.requireMatches(account.profileId, ref, unitId)
+        require(history == null || history.account == account)
         // Validate the platform measurements before a missing-duration fallback can hide invalid input.
         LocalEntity(base.collection, JsonObject(base.value + mapOf("positionMs" to JsonPrimitive(positionMs), "durationMs" to JsonPrimitive(durationMs))))
         database.transaction(account.profileId) {
@@ -47,6 +49,7 @@ internal class VideoProgressStore(private val database: MediaDatabase) {
                 put("positionMs", position); put("durationMs", duration); put("completed", completed)
                 put("updatedAt", System.currentTimeMillis())
             })))
+            if (positionMs > 0) history?.apply(this)
         }
     }
 }
