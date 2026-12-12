@@ -30,8 +30,8 @@ internal fun NovelIllustrationView(images: SourceImageReaderState, page: Int, al
     val currentAction by rememberUpdatedState(onAction)
     val background = novelReaderBackground(preferences).toArgb()
     LaunchedEffect(view, focusRequested) { if (focusRequested && !paused) view?.requestFocus() }
-    Column {
-        Box(modifier) {
+    Column(modifier) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             if (!paused) key(images, page, retry) {
                 AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
                     SourcePageView(context, open = { width, height ->
