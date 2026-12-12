@@ -93,7 +93,7 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
     companion object {
         /** Takes the staging lease, including all failure and cancellation paths. */
         suspend fun open(image: SourceImageFile, maximumBytes: Int,
-            openRegion: suspend (SourceImageFile) -> SourceTileDecoder? = { SourceTileDecoder.open(it) }): SourceTiledPage {
+            openRegion: (suspend (SourceImageFile) -> SourceTileDecoder?)? = null): SourceTiledPage {
             var bitmap: Bitmap? = null
             var preview: SourceBitmapLease? = null
             var decoder: SourceTileDecoder? = null
@@ -113,7 +113,8 @@ internal class SourceTiledPage private constructor(val width: Int, val height: I
                     }) ?: throw IOException("Unsupported source image")
                     bitmap = raster
                     check(raster.allocationByteCount <= maximumBytes)
-                    decoder = try { openRegion(image) }
+                    // Resolve the default here to avoid Kotlin's suspend-default lowering bug.
+                    decoder = try { if (openRegion == null) SourceTileDecoder.open(image) else openRegion(image) }
                         catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { null }
                     if (decoder == null) image.close()

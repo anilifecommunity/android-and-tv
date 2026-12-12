@@ -16,7 +16,7 @@ internal class ReadingOcrInput(val bitmap: Bitmap, val pageWidth: Int, val pageH
 
 /** Prefer a readable native source crop; unsupported region formats use the existing bounded raster. */
 internal suspend fun openReadingOcrInput(crop: SourceContentRect?, load: suspend () -> SourceImageFile,
-    verify: suspend () -> Unit, openRegion: suspend (SourceImageFile) -> SourceTileDecoder? = { SourceTileDecoder.open(it) }): ReadingOcrInput {
+    verify: suspend () -> Unit, openRegion: (suspend (SourceImageFile) -> SourceTileDecoder?)? = null): ReadingOcrInput {
     var bitmap: Bitmap? = null
     var prepared: ReadingOcrInput? = null
     try {
@@ -29,7 +29,8 @@ internal suspend fun openReadingOcrInput(crop: SourceContentRect?, load: suspend
                 require(bounds.left >= 0 && bounds.top >= 0 && bounds.right <= pageWidth && bounds.bottom <= pageHeight && bounds.width > 0 && bounds.height > 0)
                 val sample = sampledSourceRaster(bounds.width, bounds.height, 1024 * 1024).sample
                 try {
-                    val decoder = openRegion(image) ?: throw IOException("Unsupported OCR region")
+                    val decoder = (if (openRegion == null) SourceTileDecoder.open(image) else openRegion(image))
+                        ?: throw IOException("Unsupported OCR region")
                     try { bitmap = decoder.decode(bounds.left, bounds.top, bounds.width, bounds.height, sample)
                         ?: throw IOException("Unsupported OCR region") }
                     finally { decoder.close() }
