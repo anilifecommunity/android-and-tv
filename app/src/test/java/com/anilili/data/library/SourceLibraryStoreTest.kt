@@ -50,7 +50,7 @@ class SourceLibraryStoreTest {
                 VideoProgressStore(database).save(account, title.ref, unit.unitId, 0, 10_000, false, history = history)
                 assertNull(store.get(account, title.ref))
                 VideoProgressStore(database).save(account, title.ref, unit.unitId, 1234, 10_000, false, history = history)
-            } else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, 10, false, account = account, history = history)
+            } else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, if (kind == MediaKind.NOVEL) 1000 else 10, false, account = account, history = history)
             assertTrue(store.page(account, kind).entries.isEmpty())
             val row = store.page(account, kind, history = true).entries.single()
             assertFalse(row.saved); assertEquals(unit.unitId, row.unitId); assertNotNull(row.watchedAt)
@@ -77,7 +77,7 @@ class SourceLibraryStoreTest {
             val history = store.prepareHistory(account, source, title, unit, false)!!
             try {
                 if (kind == MediaKind.TV) VideoProgressStore(database).save(account, title.ref, unit.unitId, 1234, 9999, false, history = history)
-                else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, 10, false, account = account, history = history)
+                else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, if (kind == MediaKind.NOVEL) 1000 else 10, false, account = account, history = history)
                 fail("Failed history committed a partial position")
             } catch (_: android.database.sqlite.SQLiteException) { }
             database.transaction("profile") {
@@ -98,12 +98,12 @@ class SourceLibraryStoreTest {
                 IncognitoMode.set(!captured)
                 assertNull(store.prepareHistory(account, source, title, unit, true))
                 if (kind == MediaKind.TV) VideoProgressStore(database).save(account, title.ref, unit.unitId, 1234, 9999, captured, history = history)
-                else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, 10, captured, account = account, history = history)
+                else ReadingProgressStore(database).save("profile", title.ref, unit.unitId, 2, if (kind == MediaKind.NOVEL) 1000 else 10, captured, account = account, history = history)
             }
             IncognitoMode.set(false)
             try {
                 if (kind == MediaKind.TV) VideoProgressStore(database).save(account, title.ref, "another-unit", 1234, 9999, false, history = history)
-                else ReadingProgressStore(database).save("profile", title.ref, "another-unit", 2, 10, false, account = account, history = history)
+                else ReadingProgressStore(database).save("profile", title.ref, "another-unit", 2, if (kind == MediaKind.NOVEL) 1000 else 10, false, account = account, history = history)
                 fail("History reassigned to another unit")
             } catch (_: IllegalArgumentException) { }
         }
