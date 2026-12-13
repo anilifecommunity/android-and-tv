@@ -51,6 +51,9 @@ object LibraryStore {
     private lateinit var appContext: Context
     @Volatile private var nativeRuntime: LegacyLibraryRuntime? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal fun playbackWriter(failed: (Exception) -> Unit) = LibraryPlaybackWriter(playbackScope, captureWriteTicket(),
+        { com.anilili.data.privacy.IncognitoMode.on }, failed)
     private val aniListSyncMutex = Mutex()
     private var remoteRefreshJob: Job? = null
     @Volatile private var lastRemoteRefreshAt = 0L
@@ -168,7 +171,20 @@ object LibraryStore {
     // ---- history ----
 
     /** Insert/replace the anime's record (keeps one per anime, most-recent first). */
-    fun upsertHistory(entry: HistoryEntry, automatic: Boolean = false) {
+    suspend fun upsertHistory(entry: HistoryEntry, automatic: Boolean = false, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { upsertHistoryLegacy(entry, automatic) }
+        val captured = ticket ?: runtime.capture()
+        val privateSession = com.anilili.data.privacy.IncognitoMode.on
+        val changed = runtime.mutate(captured) { account -> upsertLegacyHistory(account, entry, automatic, privateSession) }
+        if (changed) historyFor(entry.anilistId)?.let { committed -> scope.launch {
+            try { runtime.awaitReady(captured); WatchNextManager.publish(appContext, committed) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Continue Watching publication failed", error) }
+        } }
+    }
+
+    private fun upsertHistoryLegacy(entry: HistoryEntry, automatic: Boolean = false) {
         if (automatic && com.anilili.data.privacy.IncognitoMode.on) return
         if (entry.anilistId in dismissedRemoteHistory) {
             dismissedRemoteHistory = dismissedRemoteHistory - entry.anilistId
@@ -197,12 +213,27 @@ object LibraryStore {
      * clock per episode and still refuses a late callback for one already counted as watched, which
      * is what the old episode check was really guarding against.
      */
-    fun updateProgress(anilistId: Int, episodeNumber: Double, positionMs: Long, durationMs: Long) {
+    suspend fun updateProgress(anilistId: Int, episodeNumber: Double, positionMs: Long, durationMs: Long, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val captured = ticket ?: runtime.capture()
+            val changed = runtime.checkpoint(anilistId, episodeNumber, positionMs, durationMs, com.anilili.data.privacy.IncognitoMode.on, captured)
+            if (changed) historyFor(anilistId)?.let { row -> scope.launch {
+                try { runtime.awaitReady(captured); WatchNextManager.publish(appContext, row) }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { DiagnosticsLog.throwable("Continue Watching position publication failed", error) }
+            } }
+            return
+        }
+        withContext(Dispatchers.IO) { updateProgressLegacy(anilistId, episodeNumber, positionMs, durationMs) }
+    }
+
+    private fun updateProgressLegacy(anilistId: Int, episodeNumber: Double, positionMs: Long, durationMs: Long) {
         if (com.anilili.data.privacy.IncognitoMode.on) return
         val existing = _history.value.firstOrNull { it.anilistId == anilistId } ?: return
         val updated = existing.withEpisodeProgress(episodeNumber, positionMs, durationMs)
         if (updated == existing) return
-        upsertHistory(updated)
+        upsertHistoryLegacy(updated)
     }
 
     /**
@@ -215,14 +246,42 @@ object LibraryStore {
      * [totalEpisodes] is the series' length, recorded so the account gets the full count later.
      * Returns whether this change is a new or final completion eligible for tracker delivery.
      */
-    fun markEpisodeWatched(
+    suspend fun markEpisodeWatched(
         anilistId: Int,
         watchedEpisode: Double,
         nextEpisode: Double?,
         nextEpisodeTitle: String?,
         seriesCompleted: Boolean,
         totalEpisodes: Int? = null,
+        ticket: LibraryWriteTicket? = null,
     ): Boolean {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val captured = ticket ?: runtime.capture()
+            val service = AccountService.active
+            val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
+            val privateSession = com.anilili.data.privacy.IncognitoMode.on
+            val result = runtime.mutate(captured) { account -> completeLegacyEpisode(account, anilistId, watchedEpisode,
+                nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes, privateSession, service == null,
+                if (service == null) null else DismissedRemoteRow(anilistId, remoteProgress[anilistId]), queueSaved) }
+            if (result != LegacyCompletionResult.IGNORED) {
+                val row = historyFor(anilistId)
+                scope.launch {
+                    try {
+                        runtime.awaitReady(captured)
+                        if (row == null) WatchNextManager.remove(appContext, anilistId) else WatchNextManager.publish(appContext, row)
+                        if (seriesCompleted) { ReleaseSyncScheduler.runNow(appContext); retryPendingSavedSync() }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (error: Exception) { DiagnosticsLog.throwable("Episode completion follow-up failed", error) }
+                }
+            }
+            return result == LegacyCompletionResult.COMPLETED
+        }
+        return withContext(Dispatchers.IO) { markEpisodeWatchedLegacy(anilistId, watchedEpisode, nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes) }
+    }
+
+    private fun markEpisodeWatchedLegacy(anilistId: Int, watchedEpisode: Double, nextEpisode: Double?, nextEpisodeTitle: String?,
+        seriesCompleted: Boolean, totalEpisodes: Int?): Boolean {
         if (com.anilili.data.privacy.IncognitoMode.on) return false
         val existing = historyFor(anilistId) ?: return false
         if (existing.episodeNumber != watchedEpisode) return false
@@ -249,7 +308,7 @@ object LibraryStore {
                 "Continue Watching advanced id=$anilistId from=${existing.episodeLabel} " +
                     "to=${updated.episodeLabel}",
             )
-            upsertHistory(updated)
+            upsertHistoryLegacy(updated)
         }
         return seriesCompleted || !existing.isEpisodeWatched(watchedEpisode)
     }
@@ -277,14 +336,30 @@ object LibraryStore {
      * [airedEpisodes] is the season's playable list, and lets the mark move the row the way
      * finishing the episode would — see [historyAfterEpisodeToggled].
      */
-    fun setEpisodeWatched(
+    suspend fun setEpisodeWatched(
         anilistId: Int,
         episodeNumber: Double,
         watched: Boolean,
         title: String? = null,
         cover: String? = null,
         airedEpisodes: List<EpisodeStop> = emptyList(),
+        totalEpisodes: Int? = null,
+        ticket: LibraryWriteTicket? = null,
     ) {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val service = AccountService.active
+            val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
+            val preferDub = SettingsStore.preferDub.value
+            runtime.mutate(ticket ?: runtime.capture()) { account -> editLegacyEpisode(account, anilistId, episodeNumber,
+                watched, title, cover, preferDub, airedEpisodes, totalEpisodes, service == null, queueSaved) }
+            return
+        }
+        withContext(Dispatchers.IO) { setEpisodeWatchedLegacy(anilistId, episodeNumber, watched, title, cover, airedEpisodes, totalEpisodes) }
+    }
+
+    private fun setEpisodeWatchedLegacy(anilistId: Int, episodeNumber: Double, watched: Boolean, title: String?, cover: String?,
+        airedEpisodes: List<EpisodeStop>, totalEpisodes: Int?) {
         val existing = historyFor(anilistId)
         if (existing == null) {
             if (!watched || title == null) return
@@ -299,7 +374,10 @@ object LibraryStore {
                 category = if (SettingsStore.preferDub.value) "dub" else "sub",
             )
             val created = historyAfterEpisodeToggled(seed, episodeNumber, true, airedEpisodes) ?: return
-            upsertHistory(created)
+            upsertHistoryLegacy(created)
+            if (finishesSeries(maxOf(created.furthestWatchedEpisode() ?: episodeNumber, episodeNumber).toInt(), totalEpisodes)) {
+                LocalWatchedStore.markFinished(anilistId, created.title, created.cover, totalEpisodes)
+            }
             DiagnosticsLog.event(
                 "Episode marked watched id=$anilistId episode=${episodeKey(episodeNumber)} " +
                     "(new row on ${created.episodeLabel})",
@@ -316,7 +394,10 @@ object LibraryStore {
                     ""
                 },
         )
-        upsertHistory(updated)
+        upsertHistoryLegacy(updated)
+        if (watched && finishesSeries(maxOf(updated.furthestWatchedEpisode() ?: episodeNumber, episodeNumber).toInt(), totalEpisodes)) {
+            LocalWatchedStore.markFinished(anilistId, updated.title, updated.cover, totalEpisodes)
+        }
     }
 
     /**

@@ -362,6 +362,11 @@ class WatchViewModel : ViewModel() {
 
     private val _state = MutableStateFlow<UiState<WatchData>>(UiState.Loading)
     val state = _state.asStateFlow()
+    private val historyWriter = LibraryStore.playbackWriter { error ->
+        DiagnosticsLog.throwable("Playback history save failed", error)
+        val data = (_state.value as? UiState.Success)?.data
+        if (data != null) _state.value = UiState.Success(data.copy(notice = "Playback progress could not be saved. Check storage, then retry."))
+    }
 
     /** Live status line for the initial loading screen ("main source is down, trying others…"). */
     private val _loadingStatus = MutableStateFlow<String?>(null)
@@ -1796,17 +1801,20 @@ class WatchViewModel : ViewModel() {
 
     private fun recordHistory(number: Double, provider: String) {
         val ep = spine.firstOrNull { it.number == number }
-        val existing = LibraryStore.historyFor(anilistId)
+        val title = seriesTitle; val cover = artworkUrl; val category = sourceVariant.route
+        val anime = anilistId
+        val saved = historyWriter.submit { ticket ->
+        val existing = LibraryStore.historyFor(anime)
         val resume = existing?.resumeFor(number)
         LibraryStore.upsertHistory(automatic = true,
             entry = HistoryEntry(
-                anilistId = anilistId,
-                title = seriesTitle,
-                cover = artworkUrl,
+                anilistId = anime,
+                title = title,
+                cover = cover,
                 episodeNumber = number,
                 episodeTitle = ep?.title,
                 provider = provider,
-                category = sourceVariant.route,
+                category = category,
                 positionMs = resume?.positionMs ?: 0L,
                 durationMs = resume?.durationMs ?: 0L,
                 // This rebuilds the row from scratch on every resolve, so anything the row
@@ -1816,7 +1824,10 @@ class WatchViewModel : ViewModel() {
                 inferredWatchedBefore = existing?.inferredWatchedBefore,
                 unwatchedEpisodes = existing?.unwatchedEpisodes.orEmpty(),
             ),
+            ticket = ticket,
         )
+        }
+        saved.invokeOnCompletion { if (it != null && anime == anilistId) deferredHistory = number to provider }
     }
 
     private var lastProgressSave = 0L
@@ -1871,7 +1882,7 @@ class WatchViewModel : ViewModel() {
         val now = System.currentTimeMillis()
         if (now - lastProgressSave < 8_000) return
         lastProgressSave = now
-        LibraryStore.updateProgress(anilistId, data.current.number, positionMs, durationMs)
+        historyWriter.submit { ticket -> LibraryStore.updateProgress(data.anilistId, data.current.number, positionMs, durationMs, ticket) }
     }
 
     /**
@@ -1905,6 +1916,7 @@ class WatchViewModel : ViewModel() {
      * out of the app keeps its status — which is the honest answer, since it is still playing.
      */
     override fun onCleared() {
+        historyWriter.closeAfterCallbacks()
         super.onCleared()
         DiscordPresence.stop()
     }
@@ -2042,11 +2054,15 @@ class WatchViewModel : ViewModel() {
         val number = lastKnownNumber ?: return
         if (number != data.current.number || lastKnownPositionMs <= 0) return
         lastProgressSave = System.currentTimeMillis()
-        LibraryStore.updateProgress(anilistId, number, lastKnownPositionMs, lastKnownDurationMs)
+        val position = lastKnownPositionMs; val duration = lastKnownDurationMs
+        historyWriter.submit { ticket ->
+            LibraryStore.updateProgress(data.anilistId, number, position, duration, ticket)
+            val current = (_state.value as? UiState.Success)?.data
+            if (current?.current?.number == number) _state.value = UiState.Success(current.copy(startPositionMs = position))
+        }
         DiagnosticsLog.event(
             "Watch commit position episode=${fmt(number)} positionMs=$lastKnownPositionMs",
         )
-        _state.value = UiState.Success(data.copy(startPositionMs = lastKnownPositionMs))
     }
 
     /**
@@ -2106,15 +2122,29 @@ class WatchViewModel : ViewModel() {
         // Continue Watching offers what Next would open, so with filler skipped it skips it too.
         val next = data.nextIndex(SettingsStore.autoSkipFiller.value)?.let(data.episodes::getOrNull)
         val seriesCompleted = totalEpisodes?.takeIf { it > 0 }?.let { episode >= it } == true
+        val anime = anilistId; val total = totalEpisodes
+        val pending = historyWriter.submit { ticket ->
         val eligible = LibraryStore.markEpisodeWatched(
-            anilistId = anilistId,
+            anilistId = anime,
             watchedEpisode = watchedNumber,
             nextEpisode = next?.number,
             nextEpisodeTitle = next?.distinctTitle,
             seriesCompleted = seriesCompleted,
-            totalEpisodes = totalEpisodes,
+            totalEpisodes = total,
+            ticket = ticket,
         )
-        if (eligible) eligibleRemoteProgressEpisodes.add(episode)
+        if (eligible) {
+            if (anime == anilistId) {
+                eligibleRemoteProgressEpisodes.add(episode)
+                maybeSyncRemoteProgress(watchedNumber, positionMs, durationMs)
+            } else if (LibraryStore.canSyncProgress(anime)) {
+                LibraryStore.enqueueProgressSync(anime, episode, total, automatic = true)
+            }
+        } else if (anime == anilistId && LibraryStore.historyFor(anime)?.isEpisodeWatched(watchedNumber) != true) {
+            locallyWatchedEpisodes.remove(episode)
+        }
+        }
+        pending.invokeOnCompletion { if (it != null && anime == anilistId) locallyWatchedEpisodes.remove(episode) }
     }
 
     /**
@@ -2510,11 +2540,13 @@ class WatchViewModel : ViewModel() {
                     "episode=${data.current.displayNumber} positionMs=$positionMs",
             )
             // The resolve resumes from the library's position, which is saved on a throttle.
-            if (positionMs > 0) {
-                LibraryStore.updateProgress(anilistId, data.current.number, positionMs, lastKnownDurationMs)
+            val saved = if (positionMs > 0) {
                 lastProgressSave = System.currentTimeMillis()
-            }
+                val duration = lastKnownDurationMs
+                historyWriter.submit { ticket -> LibraryStore.updateProgress(data.anilistId, data.current.number, positionMs, duration, ticket) }
+            } else null
             launchResolve(data.current.number) {
+                saved?.await()
                 _state.value = UiState.Success(
                     data.copy(
                         isResolving = true,

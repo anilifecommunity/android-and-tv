@@ -44,6 +44,8 @@ class LibraryHistoryRuntimeIntegrationTest {
         context.getDatabasePath(name).parentFile!!.mkdirs()
         database = MediaDatabase(context, name)
         AuthManager.init(context); MalAuthManager.init(context, client)
+        com.anilili.data.privacy.IncognitoMode.init(context)
+        runBlocking { assertTrue(com.anilili.data.privacy.IncognitoMode.set(false)) }
         assertTrue(prefs.edit().clear().putString("history", "untouched recovery input").commit())
         runtime = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, {
             if (failReadback) throw IOException("Storage readback failed")
@@ -52,6 +54,7 @@ class LibraryHistoryRuntimeIntegrationTest {
         LibraryStore.init(context, runtime)
     }
     @After fun close() {
+        runBlocking { com.anilili.data.privacy.IncognitoMode.set(false) }
         LibraryStore.init(context)
         database.close(); context.deleteDatabase(name)
         client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()
@@ -175,5 +178,59 @@ class LibraryHistoryRuntimeIntegrationTest {
         failReadback = false; assertEquals(before, stored()); assertEquals(mapOf(44 to "COMPLETED"), LibraryStore.remoteStatuses.value)
         LibraryStore.updateRemoteScore(45, 0); LibraryStore.updateRemoteStatus(44, null)
         assertTrue(LibraryStore.remoteStatuses.value.isEmpty()); assertTrue(LibraryStore.remoteScores.value.isEmpty())
+    }
+
+    @Test fun playbackCompletionPublishesActivityFinishedStateSaveRemovalAndHistoryAsOneCommit() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.updateProgress(42, 3.0, 60, 100)
+        assertEquals(60L, LibraryStore.historyFor(42)!!.positionMs)
+        assertTrue(LibraryStore.markEpisodeWatched(42, 3.0, 4.0, "Next", false, 4))
+        assertEquals(4.0, LibraryStore.historyFor(42)!!.episodeNumber, 0.0)
+        assertEquals(1, WatchActivityStore.days.value.values.sum())
+        val before = stored()
+        assertFalse(LibraryStore.markEpisodeWatched(42, 3.0, null, null, true, 3))
+        assertEquals(before, stored()); assertTrue(LocalWatchedStore.entries.value.isEmpty())
+        assertTrue(LibraryStore.markEpisodeWatched(42, 4.0, null, null, true, 4))
+        assertNull(LibraryStore.historyFor(42)); assertFalse(LibraryStore.isInWatchlist(42))
+        assertTrue(LocalWatchedStore.isWatched(42)); assertEquals(2, WatchActivityStore.days.value.values.sum())
+        val state = stored()
+        assertEquals(state.watched, LocalWatchedStore.entries.value); assertEquals(state.activityDays, WatchActivityStore.days.value)
+        assertFalse(LibraryStore.markEpisodeWatched(42, 4.0, null, null, true, 4)); assertEquals(state, stored())
+    }
+
+    @Test fun failedCompletionCannotPartiallyFinishUnsaveOrCountActivity() = runBlocking<Unit> {
+        runtime.initialize(source); val before = stored(); failReadback = true
+        try { LibraryStore.markEpisodeWatched(42, 3.0, null, null, true, 3); fail("Failed completion succeeded") }
+        catch (_: IOException) { }
+        failReadback = false
+        assertEquals(before, stored()); assertEquals(before.history, LibraryStore.history.value)
+        assertEquals(before.watchlist, LibraryStore.watchlist.value)
+        assertTrue(LocalWatchedStore.entries.value.isEmpty()); assertTrue(WatchActivityStore.days.value.isEmpty())
+    }
+
+    @Test fun privatePlaybackIsIgnoredButManualFinalMarkCommitsWithoutAnActivityEvent() = runBlocking<Unit> {
+        runtime.initialize(source); val before = stored()
+        assertTrue(com.anilili.data.privacy.IncognitoMode.set(true))
+        LibraryStore.upsertHistory(row.copy(anilistId = 43), automatic = true)
+        LibraryStore.updateProgress(42, 3.0, 90, 100)
+        assertFalse(LibraryStore.markEpisodeWatched(42, 3.0, null, null, true, 3))
+        assertEquals(before, stored())
+        LibraryStore.setEpisodeWatched(42, 3.0, true, totalEpisodes = 3)
+        assertTrue(LibraryStore.historyFor(42)!!.isEpisodeWatched(3.0))
+        assertTrue(LocalWatchedStore.isWatched(42)); assertFalse(LibraryStore.isInWatchlist(42))
+        assertTrue(WatchActivityStore.days.value.isEmpty())
+        LibraryStore.setEpisodeWatched(42, 3.0, false, totalEpisodes = 3)
+        assertFalse(LibraryStore.historyFor(42)!!.isEpisodeWatched(3.0)); assertTrue(LocalWatchedStore.isWatched(42))
+        database.transaction("profile") { assertEquals(30L, entity(LocalCollection.PROGRESS, "ANIME:al-42:unit:legacy-episode:3")!!.value.getValue("positionMs").jsonPrimitive.long) }
+    }
+
+    @Test fun originatingPlaybackTicketRejectsEveryDelayedWriterAfterProfileSwitch() = runBlocking<Unit> {
+        runtime.initialize(source); val before = stored(); val ticket = LibraryStore.captureWriteTicket()
+        profile = "other"
+        try { LibraryStore.upsertHistory(row, ticket = ticket); fail("Stale start succeeded") } catch (_: StaleAccountScopeException) { }
+        try { LibraryStore.updateProgress(42, 3.0, 90, 100, ticket); fail("Stale clock succeeded") } catch (_: StaleAccountScopeException) { }
+        try { LibraryStore.markEpisodeWatched(42, 3.0, null, null, true, 3, ticket); fail("Stale completion succeeded") } catch (_: StaleAccountScopeException) { }
+        try { LibraryStore.setEpisodeWatched(42, 3.0, true, ticket = ticket); fail("Stale manual mark succeeded") } catch (_: StaleAccountScopeException) { }
+        profile = "profile"; assertEquals(before, stored()); assertEquals(before.history, LibraryStore.history.value)
     }
 }

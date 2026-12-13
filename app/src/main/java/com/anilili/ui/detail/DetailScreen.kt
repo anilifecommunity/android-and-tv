@@ -170,6 +170,7 @@ import com.anilili.ui.components.filterEpisodes
 import com.anilili.ui.components.orderEpisodeBlocks
 import com.anilili.ui.components.orderEpisodes
 import com.anilili.ui.components.toggleEpisodeWatched
+import com.anilili.ui.components.rememberEpisodeMarkLauncher
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.android.awaitFrame
 import com.anilili.util.cached
@@ -518,7 +519,9 @@ private fun DetailContent(
     // and the episode numbers start again in every one of them.
     val seasonMedia = data.seasons.firstOrNull { it.id == data.selectedSeasonId } ?: info
     val seasonResume = history.firstOrNull { it.anilistId == data.selectedSeasonId }
+    val saveEpisodeMark = rememberEpisodeMarkLauncher(data.selectedSeasonId)
     val toggleWatched: (EpisodeItem) -> Unit = { episode ->
+        saveEpisodeMark { ticket ->
         toggleEpisodeWatched(
             anilistId = data.selectedSeasonId,
             episodeNumber = episode.number,
@@ -529,7 +532,9 @@ private fun DetailContent(
             airedEpisodes = episodes
                 .filterNot { episodeIsUnaired(it, episodeSeason) }
                 .map { EpisodeStop(it.number, it.distinctTitle) },
+            ticket = ticket,
         )
+        }
     }
 
     // Episode browsing. Query and range reset per season; a null range means "not chosen yet",

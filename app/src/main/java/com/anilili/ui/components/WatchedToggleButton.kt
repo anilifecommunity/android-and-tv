@@ -29,7 +29,6 @@ import com.anilili.data.library.EpisodeStop
 import com.anilili.data.library.LibraryStore
 import com.anilili.data.library.LocalWatchedStore
 import com.anilili.data.library.WatchedEntry
-import com.anilili.data.library.finishesSeries
 import com.anilili.data.library.WatchlistEntry
 import com.anilili.data.remote.isCatalogueNativeMediaId
 import com.anilili.diagnostics.DiagnosticsLog
@@ -59,7 +58,7 @@ fun watchedToggleAvailable(anilistId: Int): Boolean =
  * after 12 is already watched describes a viewer filling in a gap, and reporting 3 as their
  * progress would be a claim the rest of their own list disagrees with.
  */
-fun toggleEpisodeWatched(
+suspend fun toggleEpisodeWatched(
     anilistId: Int,
     episodeNumber: Double,
     currentlyWatched: Boolean,
@@ -68,16 +67,9 @@ fun toggleEpisodeWatched(
     totalEpisodes: Int?,
     /** The season's aired episodes, so the mark can move Continue Watching on — see [LibraryStore.setEpisodeWatched]. */
     airedEpisodes: List<EpisodeStop> = emptyList(),
+    ticket: com.anilili.data.library.LibraryWriteTicket? = null,
 ) {
-    LibraryStore.setEpisodeWatched(anilistId, episodeNumber, !currentlyWatched, title, cover, airedEpisodes)
-    // Ticking the last episode finishes the title, as the same tick sent as progress does on an
-    // account. Only ever adds the mark: unticking an episode is a correction, not "not finished".
-    if (!currentlyWatched) {
-        val furthest = LibraryStore.historyFor(anilistId)?.furthestWatchedEpisode() ?: episodeNumber
-        if (finishesSeries(maxOf(furthest, episodeNumber).toInt(), totalEpisodes)) {
-            LocalWatchedStore.markFinished(anilistId, title, cover, totalEpisodes)
-        }
-    }
+    LibraryStore.setEpisodeWatched(anilistId, episodeNumber, !currentlyWatched, title, cover, airedEpisodes, totalEpisodes, ticket)
     if (!currentlyWatched && LibraryStore.canSyncProgress(anilistId)) {
         val furthest = LibraryStore.historyFor(anilistId)?.furthestWatchedEpisode()
         LibraryStore.enqueueProgressSync(
@@ -85,6 +77,26 @@ fun toggleEpisodeWatched(
             maxOf(furthest ?: episodeNumber, episodeNumber).toInt(),
             totalEpisodes,
         )
+    }
+}
+
+/** The phone and TV season lists share duplicate/error handling and an originating profile ticket. */
+@Composable
+internal fun rememberEpisodeMarkLauncher(anilistId: Int): (suspend (com.anilili.data.library.LibraryWriteTicket?) -> Unit) -> Unit {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val ticket = remember(anilistId) { LibraryStore.captureWriteTicket() }
+    var saving by remember(anilistId) { mutableStateOf(false) }
+    return { action ->
+        if (!saving) {
+            saving = true
+            scope.launch {
+                try { action(ticket) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { Toast.makeText(context, "The episode mark could not be saved. Check storage, then retry.", Toast.LENGTH_LONG).show() }
+                finally { saving = false }
+            }
+        }
     }
 }
 

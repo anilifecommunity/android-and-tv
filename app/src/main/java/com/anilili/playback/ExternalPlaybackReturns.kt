@@ -84,10 +84,16 @@ internal object ExternalPlaybackReturns {
     private var launcher: ActivityResultLauncher<Intent>? = null
     private lateinit var appContext: Context
     private var privateReturn: ExternalPlaybackSession? = null
+    private var historyWriter: com.anilili.data.library.LibraryPlaybackWriter? = null
 
     /** Registers the result callback; call from the activity's onCreate, before it starts. */
     fun register(activity: ComponentActivity) {
         appContext = activity.applicationContext
+        historyWriter?.close()
+        historyWriter = LibraryStore.playbackWriter { error ->
+            DiagnosticsLog.throwable("External playback progress could not be saved", error)
+            android.widget.Toast.makeText(appContext, "Playback progress could not be saved. Check storage, then retry.", android.widget.Toast.LENGTH_LONG).show()
+        }
         launcher = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             onResult(result.resultCode, result.data)
         }
@@ -125,10 +131,11 @@ internal object ExternalPlaybackReturns {
                 "positionMs=${position ?: "none"} durationMs=${duration ?: "none"} completed=$completed",
         )
         val outcome = externalPlaybackOutcome(session, position, duration, completed) ?: return
+        historyWriter?.submit { ticket ->
         if (outcome.durationMs > 0) {
-            LibraryStore.updateProgress(session.anilistId, session.episodeNumber, outcome.positionMs, outcome.durationMs)
+            LibraryStore.updateProgress(session.anilistId, session.episodeNumber, outcome.positionMs, outcome.durationMs, ticket)
         }
-        if (!outcome.watched) return
+        if (!outcome.watched) return@submit
         val total = session.totalEpisodes
         val eligible = LibraryStore.markEpisodeWatched(
             anilistId = session.anilistId,
@@ -137,10 +144,12 @@ internal object ExternalPlaybackReturns {
             nextEpisodeTitle = session.nextEpisodeTitle,
             seriesCompleted = total != null && session.episodeNumber.toInt() >= total,
             totalEpisodes = total,
+            ticket = ticket,
         )
         val episode = session.episodeNumber.toInt()
         if (eligible && episode >= 1 && session.episodeNumber % 1.0 == 0.0 && LibraryStore.canSyncProgress(session.anilistId)) {
             LibraryStore.enqueueProgressSync(session.anilistId, episode, total, automatic = true)
+        }
         }
     }
 

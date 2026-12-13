@@ -33,7 +33,7 @@ class ExternalPlaybackPrivacyTest {
         ExternalPlaybackReturns.register(activity)
         controller.start().resume()
         try {
-            LibraryStore.upsertHistory(HistoryEntry(21, "Series", null, 1.0, null, "source", "sub"))
+            runBlocking { LibraryStore.upsertHistory(HistoryEntry(21, "Series", null, 1.0, null, "source", "sub")) }
             assertTrue(runBlocking { IncognitoMode.set(true) })
             assertTrue(ExternalPlaybackReturns.launch(Intent("fixture.external.player"), ExternalPlaybackSession(21, 1.0, 10000)))
             val started = shadowOf(activity).nextStartedActivityForResult

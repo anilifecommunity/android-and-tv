@@ -158,6 +158,7 @@ import com.anilili.ui.components.filterEpisodes
 import com.anilili.ui.components.orderEpisodeBlocks
 import com.anilili.ui.components.orderEpisodes
 import com.anilili.ui.components.toggleEpisodeWatched
+import com.anilili.ui.components.rememberEpisodeMarkLauncher
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -367,7 +368,9 @@ internal fun TvDetailContent(
     // The chip for the season on show, in the tab row. Held here because the chip is drawn by the
     // tab row while the range chips under it hand their Up to it.
     val seasonRowTarget = remember { TvFocusTarget() }
+    val saveEpisodeMark = rememberEpisodeMarkLauncher(data.selectedSeasonId)
     val toggleWatched: (EpisodeItem) -> Unit = { episode ->
+        saveEpisodeMark { ticket ->
         toggleEpisodeWatched(
             anilistId = data.selectedSeasonId,
             episodeNumber = episode.number,
@@ -378,7 +381,9 @@ internal fun TvDetailContent(
             airedEpisodes = episodes
                 .filterNot { episodeIsUnaired(it, season) }
                 .map { EpisodeStop(it.number, it.distinctTitle) },
+            ticket = ticket,
         )
+        }
     }
     val playEpisode: (EpisodeItem) -> Unit = { episode ->
         onPlay(data.selectedSeasonId, "auto", data.preferredCategory.api, episode.displayNumber)
