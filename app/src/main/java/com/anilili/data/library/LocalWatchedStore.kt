@@ -5,13 +5,17 @@ import com.anilili.data.AppGraph
 import com.anilili.data.auth.AccountService
 import com.anilili.data.model.MediaListEntry
 import com.anilili.data.remote.isCatalogueNativeMediaId
+import com.anilili.data.settings.SettingsStore
+import com.anilili.data.storage.*
 import com.anilili.diagnostics.DiagnosticsLog
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -101,6 +105,7 @@ object LocalWatchedStore {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private lateinit var prefs: SharedPreferences
+    @Volatile private var nativeRuntime: LegacyLibraryRuntime? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pushMutex = Mutex()
 
@@ -114,8 +119,11 @@ object LocalWatchedStore {
     private val _entries = MutableStateFlow<List<WatchedEntry>>(emptyList())
     val entries = _entries.asStateFlow()
 
-    internal fun init(prefs: SharedPreferences) {
+    internal fun init(prefs: SharedPreferences, runtime: LegacyLibraryRuntime? = null) {
         this.prefs = prefs
+        nativeRuntime = runtime
+        failedThisSession.clear()
+        if (runtime != null) { _entries.value = emptyList(); return }
         _entries.value = runCatching {
             prefs.getString(KEY_WATCHED, null)?.let {
                 json.decodeFromString(ListSerializer(WatchedEntry.serializer()), it)
@@ -127,12 +135,27 @@ object LocalWatchedStore {
 
     fun ids(): Set<Int> = _entries.value.mapTo(mutableSetOf(), WatchedEntry::anilistId)
 
+    internal fun acceptCommitted(state: LegacyLibraryState) { _entries.value = state.watched }
+
+    suspend fun setWatched(entry: WatchedEntry, watched: Boolean, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { setWatchedLegacy(entry, watched) }
+        val queueSaved = AccountService.active != null && SettingsStore.syncSavedToAniList.value
+        runtime.mutate(ticket ?: runtime.capture()) { account -> editLegacyWatched(account, entry, watched, true, queueSaved) }
+    }
+
+    suspend fun importEntries(imported: List<WatchedEntry>, ticket: LibraryWriteTicket? = null): Int {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { importEntriesLegacy(imported) }
+        return runtime.mutate(ticket ?: runtime.capture()) { account -> importLegacyWatched(account, imported) }
+    }
+
     /**
      * Mark [entry] watched, or take the mark off. Marking it does what Completed does on an
      * account: the title stops being a save and leaves Continue Watching.
      */
     @Synchronized
-    fun setWatched(entry: WatchedEntry, watched: Boolean) {
+    private fun setWatchedLegacy(entry: WatchedEntry, watched: Boolean) {
         if (isWatched(entry.anilistId) == watched) return
         val updated = if (watched) {
             listOf(entry.copy(watchedAt = System.currentTimeMillis())) +
@@ -160,6 +183,7 @@ object LocalWatchedStore {
      */
     @Synchronized
     fun markFinished(anilistId: Int, title: String, cover: String?, totalEpisodes: Int?) {
+        check(nativeRuntime == null) { "Native completion belongs to the shared library transaction" }
         if (AccountService.active != null || isWatched(anilistId)) return
         val saved = LibraryStore.watchlist.value.firstOrNull { it.anilistId == anilistId }
         val entry = WatchedEntry(
@@ -179,7 +203,7 @@ object LocalWatchedStore {
 
     /** Merge marks from a backup; a title marked on both devices keeps this one's. */
     @Synchronized
-    fun importEntries(imported: List<WatchedEntry>): Int {
+    private fun importEntriesLegacy(imported: List<WatchedEntry>): Int {
         val known = ids()
         val fresh = imported.distinctBy { it.anilistId }.filter { it.anilistId !in known }
         if (fresh.isEmpty()) return 0
@@ -191,59 +215,75 @@ object LocalWatchedStore {
      * Hand the marks to the account that just refreshed. [entries] is its whole collection, minus
      * the custom-list-only placeholders, whose status is not a statement.
      */
-    internal fun deliverToAccount(service: AccountService, entries: List<MediaListEntry>) {
-        if (_entries.value.isEmpty()) return
+    internal fun deliverToAccount(service: AccountService, entries: List<MediaListEntry>, ticket: LibraryWriteTicket? = null) {
+        val local = _entries.value
+        if (local.isEmpty()) return
+        val runtime = nativeRuntime
+        val captured = ticket ?: runtime?.capture()
         val remote = entries.mapNotNull { entry ->
             val media = entry.media ?: return@mapNotNull null
             val status = entry.status?.uppercase() ?: return@mapNotNull null
             media.id to (status to entry.updatedAt * 1_000L)
         }.toMap()
-        val plan = plannedWatchedDelivery(_entries.value, remote)
-        if (plan.settled.isNotEmpty()) {
-            forget(plan.settled)
+        val plan = plannedWatchedDelivery(local, remote)
+        val settled = local.filter { it.anilistId in plan.settled }
+        if (runtime == null && settled.isNotEmpty()) {
+            forgetLegacy(settled)
             DiagnosticsLog.event("Local watched settled by ${service.label} titles=${plan.settled.size}")
         }
-        if (plan.push.isEmpty()) return
+        if (plan.push.isEmpty() && (runtime == null || settled.isEmpty())) return
         scope.launch {
             // A refresh that lands while the previous batch is still being sent would only send the
             // same titles twice; the batch in flight ends in a refresh of its own.
             if (!pushMutex.tryLock()) return@launch
             try {
-                val delivered = mutableSetOf<Int>()
+                if (runtime != null) {
+                    runtime.awaitReady(requireNotNull(captured))
+                    if (settled.isNotEmpty()) runtime.mutate(requireNotNull(captured)) { account -> settleLegacyWatched(account, settled) }
+                }
+                val delivered = mutableListOf<WatchedEntry>()
                 plan.push.filterNot { it.anilistId in failedThisSession }.take(MAX_PUSHES_PER_RUN).forEach { entry ->
-                    if (!isWatched(entry.anilistId)) return@forEach
-                    runCatching { AppGraph.repository.setAnimeWatched(entry.anilistId, true, entry.episodes) }
-                        .onSuccess {
-                            delivered += entry.anilistId
+                    if (entry !in _entries.value) return@forEach
+                    try {
+                        if (runtime != null) runtime.awaitReady(requireNotNull(captured))
+                        AppGraph.repository.setAnimeWatched(entry.anilistId, true, entry.episodes)
+                        if (runtime != null) runtime.mutate(requireNotNull(captured)) { account ->
+                            val state = legacyLibraryState()
+                            replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == entry.anilistId } +
+                                RemoteListStatus(entry.anilistId, "COMPLETED"), state.remoteScores)
+                            settleLegacyWatched(account, listOf(entry))
+                        } else {
                             LibraryStore.updateRemoteStatus(entry.anilistId, "COMPLETED")
                         }
-                        .onFailure {
-                            failedThisSession += entry.anilistId
-                            DiagnosticsLog.throwable(
-                                "${service.label} local watched delivery failed id=${entry.anilistId}",
-                                it,
-                            )
-                        }
+                        delivered += entry
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (error: Exception) {
+                        failedThisSession += entry.anilistId
+                        DiagnosticsLog.throwable("${service.label} local watched delivery failed id=${entry.anilistId}", error)
+                    }
                 }
-                forget(delivered)
+                if (runtime == null) forgetLegacy(delivered)
                 DiagnosticsLog.event(
                     "${service.label} local watched delivered titles=${delivered.size} " +
                         "outstanding=${_entries.value.count { !isCatalogueNativeMediaId(it.anilistId) }}",
                 )
                 if (delivered.isNotEmpty()) LibraryStore.refreshRemoteLibrary(force = true)
-            } finally {
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Local watched reconciliation failed", error) }
+            finally {
                 pushMutex.unlock()
             }
         }
     }
 
     @Synchronized
-    private fun forget(anilistIds: Set<Int>) {
-        if (anilistIds.isEmpty()) return
-        write(_entries.value.filterNot { it.anilistId in anilistIds })
+    private fun forgetLegacy(expected: List<WatchedEntry>) {
+        if (expected.isEmpty()) return
+        write(_entries.value.filterNot { it in expected })
     }
 
     private fun write(entries: List<WatchedEntry>) {
+        check(nativeRuntime == null) { "Native watched marks require the shared transaction owner" }
         _entries.value = entries
         prefs.edit()
             .putString(KEY_WATCHED, json.encodeToString(ListSerializer(WatchedEntry.serializer()), entries))

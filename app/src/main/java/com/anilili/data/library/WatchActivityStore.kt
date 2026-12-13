@@ -1,6 +1,7 @@
 package com.anilili.data.library
 
 import android.content.SharedPreferences
+import com.anilili.data.storage.LegacyLibraryState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.builtins.MapSerializer
@@ -29,6 +30,8 @@ object WatchActivityStore {
 
     private val _days = MutableStateFlow<Map<Long, Int>>(emptyMap())
     val days = _days.asStateFlow()
+
+    internal fun acceptCommitted(state: LegacyLibraryState) { _days.value = state.activityDays }
 
     internal fun init(prefs: SharedPreferences) {
         this.prefs = prefs

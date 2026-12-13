@@ -47,14 +47,17 @@ internal class LegacyLibraryRuntime(
         return LibraryWriteTicket(profile, generation, ready?.account?.takeIf { ready.profile == profile })
     }
 
-    suspend fun initialize(snapshot: LegacyMediaSnapshot) = withContext(Dispatchers.IO) {
+    suspend fun initialize(snapshot: LegacyMediaSnapshot) = initialize { snapshot }
+
+    suspend fun initialize(loadSnapshot: suspend () -> LegacyMediaSnapshot) = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (_readiness.value is LegacyLibraryReadiness.Ready) return@withLock
             if (_readiness.value is LegacyLibraryReadiness.Failed) generation++
             val ticket = capture()
             _readiness.value = LegacyLibraryReadiness.Loading
             try {
-                database.importLegacyProfile(ticket.profile, snapshot)
+                val needsImport = database.transaction(ticket.profile) { !migrationComplete(LEGACY_RICH_MIGRATION) }
+                if (needsImport) database.importLegacyProfile(ticket.profile, loadSnapshot())
                 val loaded = database.transaction(ticket.profile) {
                     val account = accountScope()
                     val session = LibraryWriteTicket(ticket.profile, ticket.generation, account)

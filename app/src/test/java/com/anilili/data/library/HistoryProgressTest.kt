@@ -6,6 +6,19 @@ import org.junit.Assert.assertSame
 import org.junit.Test
 
 class HistoryProgressTest {
+    @Test fun legacyDecimalSpellingsResumeAndUpdateTheSameEpisodeWithoutLeavingDuplicateClocks() {
+        val row = HistoryEntry(42, "Title", null, 9.0, provider = "auto", category = "sub",
+            resumePoints = mapOf("4.50" to EpisodeResume(450, 1000), "2147483648.0" to EpisodeResume(999, 2000)))
+        assertEquals(EpisodeResume(450, 1000), row.resumeFor(4.5))
+        assertEquals(EpisodeResume(999, 2000), row.resumeFor(2_147_483_648.0))
+        val updated = row.withEpisodeProgress(4.5, 600, 1000)
+        assertEquals(setOf("4.5", "2147483648.0"), updated.resumePoints.keys)
+        assertEquals(EpisodeResume(600, 1000), updated.resumeFor(4.5))
+        assertEquals(setOf("2147483648.0"), updated.withEpisodeProgress(4.5, 0, 1000).resumePoints.keys)
+        assertEquals("2147483648", episodeKey(2_147_483_648.0))
+        assertEquals("0.0000001", episodeKey(0.0000001))
+    }
+
     private val current = HistoryEntry(
         anilistId = 197754,
         title = "Liar Game",

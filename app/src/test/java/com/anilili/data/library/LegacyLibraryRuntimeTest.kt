@@ -25,7 +25,8 @@ class LegacyLibraryRuntimeTest {
     private val name = "library-runtime.db"
     private var profile = "profile"
     private val history = HistoryEntry(42, "Title", null, 3.0, provider = "chosen", category = "sub", updatedAt = 10,
-        positionMs = 30, durationMs = 1000, watchedEpisodes = setOf(1.0), inferredWatchedBefore = 3.0, unwatchedEpisodes = setOf(2.0))
+        positionMs = 30, durationMs = 1000, watchedEpisodes = setOf(1.0), inferredWatchedBefore = 3.0, unwatchedEpisodes = setOf(2.0),
+        resumePoints = mapOf("3.00" to EpisodeResume(30, 1000), "2.50" to EpisodeResume(25, 100)))
     private val source get() = LegacyMediaSnapshot(mapOf("history" to storageJson.encodeToString(listOf(history))))
     private val published = CopyOnWriteArrayList<LegacyLibraryState>()
     private val reads = AtomicInteger()
@@ -152,5 +153,19 @@ class LegacyLibraryRuntimeTest {
         try { owner.mutate(ticket) { account -> changeLegacySaves(account, listOf(WatchlistEntry(7, "Wrong account", null)), emptySet(), false) }
             fail("Old binding wrote") } catch (_: StaleAccountScopeException) { }
         assertEquals(bound, all()); assertEquals(count, published.size)
+    }
+
+    @Test fun sourceCaptureFailureIsActionableAndAnInitializedProfileNeverReadsOldPreferencesAgain() = runBlocking<Unit> {
+        val owner = runtime()
+        try { owner.initialize { throw IOException("fixture capture failure") }; fail("Capture failure was ignored") }
+        catch (_: IOException) { }
+        assertTrue(owner.readiness.value is LegacyLibraryReadiness.Failed); assertTrue(published.isEmpty())
+        owner.initialize(source)
+        val expected = stored()
+        val reopened = runtime()
+        var captures = 0
+        reopened.initialize { captures++; throw IOException("old recovery input is unavailable") }
+        assertEquals(0, captures); assertEquals(expected, published.last())
+        assertTrue(reopened.readiness.value is LegacyLibraryReadiness.Ready)
     }
 }

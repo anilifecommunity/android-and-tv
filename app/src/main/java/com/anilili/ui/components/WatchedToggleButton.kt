@@ -38,6 +38,7 @@ import com.anilili.errors.toFailure
 import com.anilili.ui.adaptive.focusFill
 import com.anilili.ui.adaptive.rememberFocusFill
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 /**
  * Whether the detail page gets a mark-everything-watched button at all. Signed out it marks the
@@ -259,7 +260,7 @@ fun WatchedToggleButton(
     }
 }
 
-/** The signed-out eye: no network, so no busy state and nothing that can fail. */
+/** The local eye waits for the saved mark before reporting the new state. */
 @Composable
 private fun LocalWatchedEye(
     anilistId: Int,
@@ -272,24 +273,28 @@ private fun LocalWatchedEye(
     val entries by LocalWatchedStore.entries.collectAsState()
     val watched = entries.any { it.anilistId == anilistId }
     val fill = rememberFocusFill()
+    var saving by remember(anilistId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     IconButton(
         colors = fill.iconButtonColors(),
+        enabled = !saving,
         onClick = {
-            LocalWatchedStore.setWatched(
-                WatchedEntry(
-                    anilistId = anilistId,
-                    title = markEntry.title,
-                    cover = markEntry.cover,
-                    format = markEntry.format,
-                    averageScore = markEntry.averageScore,
-                    episodes = totalEpisodes,
-                ),
-                watched = !watched,
-            )
+            if (!saving) {
+                saving = true
+                scope.launch {
+                    try {
+                        LocalWatchedStore.setWatched(WatchedEntry(anilistId, markEntry.title, markEntry.cover, markEntry.format, markEntry.averageScore, totalEpisodes), !watched)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { Toast.makeText(context, "The watched mark could not be saved. Check storage and try again.", Toast.LENGTH_LONG).show() }
+                    finally { saving = false }
+                }
+            }
         },
         modifier = modifier.focusFill(fill, CircleShape),
     ) {
-        Icon(
+        if (saving) CircularProgressIndicator(Modifier.size(iconSize), strokeWidth = 2.dp, color = tint)
+        else Icon(
             imageVector = if (watched) Icons.Filled.Visibility else Icons.Outlined.Visibility,
             contentDescription = if (watched) "Mark as not watched" else "Mark as watched",
             tint = fill.content(tint),

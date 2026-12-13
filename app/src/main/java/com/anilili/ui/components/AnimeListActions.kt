@@ -129,16 +129,17 @@ fun AnimeListActionsDialog(
     var busyStatus by remember(anilistId) { mutableStateOf<String?>(null) }
     var deleting by remember(anilistId) { mutableStateOf(false) }
     var savingList by remember(anilistId) { mutableStateOf(false) }
+    var savingWatched by remember(anilistId) { mutableStateOf(false) }
     var confirmingDelete by remember(anilistId) { mutableStateOf(false) }
     var errorMessage by remember(anilistId) { mutableStateOf<String?>(null) }
-    val busy = busyStatus != null || deleting || savingList
+    val busy = busyStatus != null || deleting || savingList || savingWatched
     val customLists by CustomListStore.lists.collectAsState()
     var namingList by remember(anilistId) { mutableStateOf(false) }
     // What a list holds for this title. The detail page's save entry is the richest; a card that
     // passes none still knows the title and the cover, which is all a list needs to draw it.
     val listEntry = saveEntry ?: savedEntry ?: WatchlistEntry(anilistId = anilistId, title = title, cover = cover)
     val toggleList: (CustomList) -> Unit = { list ->
-        if (busyStatus == null && !deleting && !savingList) {
+        if (busyStatus == null && !deleting && !savingList && !savingWatched) {
             savingList = true; errorMessage = null
             scope.launch {
                 try { CustomListStore.setMember(list.name, listEntry, !list.holds(anilistId)) }
@@ -153,19 +154,17 @@ fun AnimeListActionsDialog(
     val localWatched by LocalWatchedStore.entries.collectAsState()
     val markedWatched = localWatched.any { it.anilistId == anilistId }
     val toggleWatched: () -> Unit = {
-        LocalWatchedStore.setWatched(
-            WatchedEntry(
-                anilistId = anilistId,
-                title = listEntry.title,
-                cover = listEntry.cover,
-                format = listEntry.format,
-                averageScore = listEntry.averageScore,
-                episodes = totalEpisodes,
-            ),
-            watched = !markedWatched,
-        )
-        onMoved()
-        onDismiss()
+        if (busyStatus == null && !deleting && !savingList && !savingWatched) {
+            savingWatched = true; errorMessage = null
+            scope.launch {
+                try {
+                    LocalWatchedStore.setWatched(WatchedEntry(anilistId, listEntry.title, listEntry.cover, listEntry.format, listEntry.averageScore, totalEpisodes), !markedWatched)
+                    onMoved(); onDismiss()
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { errorMessage = "The watched mark could not be saved. Check storage, then retry." }
+                finally { savingWatched = false }
+            }
+        }
     }
 
     fun moveTo(status: String) {
