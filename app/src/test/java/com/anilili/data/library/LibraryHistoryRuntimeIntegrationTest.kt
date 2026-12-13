@@ -3,7 +3,9 @@ package com.anilili.data.library
 import android.app.Application
 import android.content.Context
 import com.anilili.data.auth.AuthManager
+import com.anilili.data.auth.AccountService
 import com.anilili.data.auth.MalAuthManager
+import com.anilili.data.model.*
 import com.anilili.data.storage.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.encodeToString
@@ -114,5 +116,64 @@ class LibraryHistoryRuntimeIntegrationTest {
         LibraryStore.clearHistory()
         assertTrue(stored().history.isEmpty()); assertEquals(listOf(42), stored().watchlist.map { it.anilistId })
         database.transaction("profile") { assertNotNull(entity(LocalCollection.PROGRESS, "ANIME:al-42:unit:legacy-episode:3")) }
+    }
+
+    private fun remote(id: Int, status: String = "CURRENT", progress: Int = 8, score: Double = 7.0,
+        lists: List<String> = emptyList(), hidden: Boolean = false) = MediaListEntry(
+        progress = progress, status = status, score = score, updatedAt = 30,
+        media = Media(id, title = MediaTitle(english = "Remote $id"), episodes = 12),
+        customLists = lists, hiddenFromStatusLists = hidden,
+    )
+
+    @Test fun accountRefreshCommitsHistoryCachesAndCustomOnlyMembershipTogether() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.hydrateRemoteLibrary(listOf(remote(42), remote(43, lists = listOf("Remote"), hidden = true)),
+            listOf("Keep", "Remote"), AccountService.ANILIST)
+        val state = stored()
+        assertEquals(state.history, LibraryStore.history.value)
+        assertEquals(9.0, LibraryStore.historyFor(42)!!.episodeNumber, 0.0)
+        assertEquals("chosen", LibraryStore.historyFor(42)!!.provider)
+        assertEquals(mapOf(42 to "CURRENT"), LibraryStore.remoteStatuses.value)
+        assertEquals(mapOf(42 to 7.0), LibraryStore.remoteScores.value)
+        assertEquals(listOf(43), CustomListStore.list("Remote")!!.entries.map { it.anilistId })
+        assertNull(LibraryStore.historyFor(43)); assertFalse(LibraryStore.isInWatchlist(43))
+        assertEquals(state.customLists, CustomListStore.lists.value)
+        assertEquals(state.remoteStatuses.associate { it.anilistId to it.status }, LibraryStore.remoteStatuses.value)
+        assertNull(LibraryStore.historyFor(42)!!.resumeFor(2.5))
+        database.transaction("profile") {
+            assertEquals(40L, entity(LocalCollection.PROGRESS, "ANIME:al-42:unit:legacy-episode:2.5")!!.value.getValue("positionMs").jsonPrimitive.long)
+        }
+    }
+
+    @Test fun invalidAccountSnapshotRollsBackThePrecedingHistoryAndCacheEdits() = runBlocking<Unit> {
+        runtime.initialize(source); val before = stored()
+        try {
+            LibraryStore.hydrateRemoteLibrary(listOf(remote(42, score = 11.0), remote(43, lists = listOf("New"))),
+                listOf("New"), AccountService.ANILIST)
+            fail("Invalid snapshot succeeded")
+        } catch (_: IllegalArgumentException) { }
+        assertEquals(before, stored()); assertEquals(before.history, LibraryStore.history.value)
+        assertEquals(before.customLists, CustomListStore.lists.value)
+        assertTrue(LibraryStore.remoteStatuses.value.isEmpty()); assertTrue(LibraryStore.remoteScores.value.isEmpty())
+    }
+
+    @Test fun cacheEditsPreserveOtherRemoteRowsAndCannotCreateLocalTitlesOrCrossProfiles() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.updateRemoteStatus(44, " completed "); LibraryStore.updateRemoteScore(45, 8)
+        assertEquals(mapOf(44 to "COMPLETED"), LibraryStore.remoteStatuses.value)
+        assertEquals(mapOf(45 to 8.0), LibraryStore.remoteScores.value)
+        database.transaction("profile") { assertNull(entity(LocalCollection.LIBRARY, "ANIME:al-44")); assertNull(entity(LocalCollection.LIBRARY, "ANIME:al-45")) }
+        val before = stored(); val ticket = LibraryStore.captureWriteTicket()
+        profile = "other"
+        try { LibraryStore.updateRemoteScore(45, 0, ticket); fail("Stale score succeeded") } catch (_: StaleAccountScopeException) { }
+        try { LibraryStore.updateRemoteStatus(44, null, ticket); fail("Stale status succeeded") } catch (_: StaleAccountScopeException) { }
+        try { LibraryStore.hydrateRemoteLibrary(listOf(remote(42)), service = null, ticket = ticket); fail("Stale snapshot succeeded") }
+        catch (_: StaleAccountScopeException) { }
+        profile = "profile"; assertEquals(before, stored())
+        failReadback = true
+        try { LibraryStore.updateRemoteStatus(44, null); fail("Failed cache write succeeded") } catch (_: IOException) { }
+        failReadback = false; assertEquals(before, stored()); assertEquals(mapOf(44 to "COMPLETED"), LibraryStore.remoteStatuses.value)
+        LibraryStore.updateRemoteScore(45, 0); LibraryStore.updateRemoteStatus(44, null)
+        assertTrue(LibraryStore.remoteStatuses.value.isEmpty()); assertTrue(LibraryStore.remoteScores.value.isEmpty())
     }
 }

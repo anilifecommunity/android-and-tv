@@ -95,6 +95,7 @@ class ProfileViewModel : ViewModel() {
             return
         }
         val previous = (_profile.value as? UiState.Success)?.data
+        val libraryTicket = LibraryStore.captureWriteTicket()
         loadJob = viewModelScope.launch {
             if (refresh && _profile.value is UiState.Success) _isRefreshing.value = true else _profile.value = UiState.Loading
             try {
@@ -108,7 +109,7 @@ class ProfileViewModel : ViewModel() {
                     }
                     AccountService.MAL -> repo.malViewer() to repo.malAnimeList()
                 }
-                LibraryStore.hydrateRemoteLibrary(allEntries, customListNames, service)
+                LibraryStore.hydrateRemoteLibrary(allEntries, customListNames, service, libraryTicket)
                 // Entries kept in custom lists only belong to no status section.
                 val entries = allEntries.filterNot { it.hiddenFromStatusLists }
                 val watching = entries.filter { it.status == "CURRENT" }

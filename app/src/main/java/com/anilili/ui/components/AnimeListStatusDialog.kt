@@ -74,7 +74,7 @@ fun AnimeListStatusDialog(
         scope.launch {
             runCatching {
                     AppGraph.repository.updateAnimeListStatus(anilistId, status)
-                    LibraryStore.updateRemoteStatus(anilistId, status)
+                    LibraryStore.updateRemoteStatus(anilistId, status, ticket)
                     if (status != "CURRENT" && status != "REPEATING") {
                         LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
                     }

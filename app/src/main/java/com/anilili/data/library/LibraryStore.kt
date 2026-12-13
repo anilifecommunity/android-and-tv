@@ -615,11 +615,63 @@ object LibraryStore {
      * watchlist, this includes every list state so Detail can distinguish Watching, Completed,
      * Paused, and Dropped from a title that truly is not tracked.
      */
-    fun hydrateRemoteLibrary(
+    suspend fun hydrateRemoteLibrary(
         allEntries: List<MediaListEntry>,
         aniListCustomListNames: List<String>? = null,
         service: AccountService? = AccountService.active,
+        ticket: LibraryWriteTicket? = null,
     ) {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val captured = ticket ?: runtime.capture()
+            val entries = allEntries.filterNot { it.hiddenFromStatusLists }
+            val lists = service?.let { CustomListStore.projectAccountLists(it, allEntries, aniListCustomListNames) }
+            val syncSaves = SettingsStore.syncSavedToAniList.value
+            val preferDub = SettingsStore.preferDub.value
+            val statuses = remoteListStatuses(entries)
+            val scores = remoteListScores(entries)
+            val result = runtime.mutate(captured, onCommitted = { history: RemoteHistoryMerge ->
+                remoteProgress = history.remoteProgress
+                lastRemoteRefreshAt = System.currentTimeMillis()
+                lists?.let { CustomListStore.acceptAccountTags(it.tags) }
+            }) { account ->
+                val before = legacyLibraryState()
+                val history = reconcileLegacyRemoteHistory(account, entries, preferDub)
+                replaceLegacyRemoteCache(account, statuses.map { RemoteListStatus(it.key, it.value) }, scores.map { RemoteListScore(it.key, it.value) })
+                lists?.let { hydrateLegacyLists(account, it.names, it.members) }
+                if (service != null) {
+                    val remote = entries.mapNotNull { entry -> entry.media?.let { media ->
+                        entry.status?.let { media.id to (it.uppercase() to entry.updatedAt * 1_000L) }
+                    } }.toMap()
+                    val settled = plannedWatchedDelivery(before.watched, remote).settled
+                    settleLegacyWatched(account, before.watched.filter { it.anilistId in settled })
+                }
+                if (syncSaves) hydrateLegacySaves(account, planningSaves(entries), statuses.keys, before.remoteStatuses.map { it.anilistId }.toSet())
+                history
+            }
+            scope.launch {
+                try {
+                    runtime.awaitReady(captured)
+                    CustomListStore.pushAfterHydration()
+                    result.finishedElsewhere.forEach { id -> WatchNextManager.remove(appContext, id) }
+                    TasteStore.recordAccount(entries)
+                    service?.let { LocalWatchedStore.deliverToAccount(it, entries, captured) }
+                    if (syncSaves) ReleaseSyncScheduler.runNow(appContext)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { DiagnosticsLog.throwable("Account snapshot follow-up failed", error) }
+            }
+            return
+        }
+        withContext(Dispatchers.IO) { hydrateRemoteLibraryLegacy(allEntries, aniListCustomListNames, service) }
+    }
+
+    private fun planningSaves(entries: List<MediaListEntry>): List<WatchlistEntry> = entries.mapNotNull { entry ->
+        if (entry.status != "PLANNING") return@mapNotNull null
+        val media = entry.media ?: return@mapNotNull null
+        WatchlistEntry(media.id, media.title.preferred, media.coverImage.best, media.format, media.averageScore)
+    }
+
+    private fun hydrateRemoteLibraryLegacy(allEntries: List<MediaListEntry>, aniListCustomListNames: List<String>?, service: AccountService?) {
         service?.let { CustomListStore.hydrateFromAccount(it, allEntries, aniListCustomListNames) }
         // An entry filed in custom lists only is not on any status list — the viewer put it in a list,
         // they did not plan it — so the watchlist, Continue Watching and the status snapshot never
@@ -649,17 +701,7 @@ object LibraryStore {
 
         if (SettingsStore.syncSavedToAniList.value) {
             hydrateWatchlistFromAniList(
-                entries.mapNotNull { entry ->
-                    if (entry.status != "PLANNING") return@mapNotNull null
-                    val media = entry.media ?: return@mapNotNull null
-                    WatchlistEntry(
-                        anilistId = media.id,
-                        title = media.title.preferred,
-                        cover = media.coverImage.best,
-                        format = media.format,
-                        averageScore = media.averageScore,
-                    )
-                },
+                planningSaves(entries),
                 knownRemoteIds = statuses.keys,
                 previousRemoteIds = previousRemoteIds,
             )
@@ -757,12 +799,25 @@ object LibraryStore {
     }
 
     /** Record a score the account has just confirmed, so every screen shows it before the next read. */
-    fun updateRemoteScore(anilistId: Int, score: Int) {
+    suspend fun updateRemoteScore(anilistId: Int, score: Int, ticket: LibraryWriteTicket? = null) {
+        require(score in 0..10)
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            runtime.mutate(ticket ?: runtime.capture()) { account ->
+                val state = legacyLibraryState()
+                replaceLegacyRemoteCache(account, state.remoteStatuses, state.remoteScores.filterNot { it.anilistId == anilistId } +
+                    if (score == 0) emptyList() else listOf(RemoteListScore(anilistId, score.toDouble())))
+            }
+            return
+        }
+        withContext(Dispatchers.IO) { updateRemoteScoreLegacy(anilistId, score) }
+    }
+
+    private fun updateRemoteScoreLegacy(anilistId: Int, score: Int) {
         val updated = _remoteScores.value.toMutableMap().apply {
             if (score > 0) put(anilistId, score.toDouble()) else remove(anilistId)
         }
-        _remoteScores.value = updated
-        persistScores(updated)
+        commitRemoteCache(_remoteStatuses.value, updated)
     }
 
     private fun persistScores(scores: Map<Int, Double>) {
@@ -773,18 +828,35 @@ object LibraryStore {
         )
     }
 
-    /** Update the snapshot synchronously after playback changes an AniList/MAL list state. */
-    fun updateRemoteStatus(anilistId: Int, status: String?) {
+    /** Await the committed snapshot after playback changes an AniList/MAL list state. */
+    suspend fun updateRemoteStatus(anilistId: Int, status: String?, ticket: LibraryWriteTicket? = null) {
         val normalized = status?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            runtime.mutate(ticket ?: runtime.capture()) { account ->
+                val state = legacyLibraryState()
+                replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
+                    if (normalized == null) emptyList() else listOf(RemoteListStatus(anilistId, normalized)), state.remoteScores)
+            }
+            return
+        }
+        withContext(Dispatchers.IO) { updateRemoteStatusLegacy(anilistId, normalized) }
+    }
+
+    private fun updateRemoteStatusLegacy(anilistId: Int, normalized: String?) {
         val updated = _remoteStatuses.value.toMutableMap().apply {
             if (normalized == null) remove(anilistId) else put(anilistId, normalized)
         }
-        _remoteStatuses.value = updated
-        persist(
-            KEY_REMOTE_STATUSES,
-            updated.map { (id, value) -> RemoteListStatus(id, value) },
-            RemoteListStatus.serializer(),
-        )
+        commitRemoteCache(updated, _remoteScores.value)
+    }
+
+    private fun commitRemoteCache(statuses: Map<Int, String>, scores: Map<Int, Double>) {
+        check(nativeRuntime == null) { "Native cache belongs to the shared library transaction" }
+        if (!prefs.edit()
+            .putString(KEY_REMOTE_STATUSES, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(RemoteListStatus.serializer()), statuses.map { RemoteListStatus(it.key, it.value) }))
+            .putString(KEY_REMOTE_SCORES, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(RemoteListScore.serializer()), scores.map { RemoteListScore(it.key, it.value) }))
+            .commit()) throw java.io.IOException("Account snapshot could not be saved")
+        _remoteStatuses.value = statuses; _remoteScores.value = scores
     }
 
     /** Refresh on cold start/foreground, while bounding AniList's shared API rate limit. */
@@ -799,6 +871,7 @@ object LibraryStore {
         if (remoteRefreshJob?.isActive == true) return
         if (!force && now - lastRemoteRefreshAt < REMOTE_REFRESH_INTERVAL_MS) return
         lastRemoteRefreshAt = now
+        val ticket = captureWriteTicket()
         remoteRefreshJob = scope.launch {
             runCatching {
                 aniListSyncMutex.withLock {
@@ -816,12 +889,13 @@ object LibraryStore {
                         }
                         AccountService.MAL -> AppGraph.repository.malAnimeList()
                     }
-                    hydrateRemoteLibrary(entries, customListNames, service)
+                    hydrateRemoteLibrary(entries, customListNames, service, ticket)
                     com.anilili.diagnostics.DiagnosticsLog.event(
                         "${service.label} library refreshed statuses=${_remoteStatuses.value.size}",
                     )
                 }
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 lastRemoteRefreshAt = 0L
                 com.anilili.diagnostics.DiagnosticsLog.throwable(
                     "${service.label} library refresh failed",

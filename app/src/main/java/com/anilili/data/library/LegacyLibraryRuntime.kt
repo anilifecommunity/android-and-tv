@@ -98,7 +98,8 @@ internal class LegacyLibraryRuntime(
         return ready.ticket
     }
 
-    suspend fun <T> mutate(ticket: LibraryWriteTicket = capture(), action: MediaDatabase.Transaction.(AccountScope) -> T): T {
+    suspend fun <T> mutate(ticket: LibraryWriteTicket = capture(), onCommitted: (T) -> Unit = {},
+        action: MediaDatabase.Transaction.(AccountScope) -> T): T {
         awaitReady(ticket)
         return withContext(Dispatchers.IO) { mutex.withLock {
             val current = session(ticket)
@@ -113,6 +114,9 @@ internal class LegacyLibraryRuntime(
                     Commit(result, readState(), database.changes.value + if (changed) 1 else 0)
                 }
                 publishCommitted(ticket, current, committed.state, committed.revision)
+                // Ephemeral snapshot metadata must advance under the same publication fence.
+                // The callback is memory-only; provider and launcher work belongs after return.
+                onCommitted(committed.result)
                 committed.result
             }
         } }

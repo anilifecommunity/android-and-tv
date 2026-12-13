@@ -200,7 +200,7 @@ fun WatchedToggleButton(
                 runCatching {
                     AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes)
                     val status = if (target) "COMPLETED" else "CURRENT"
-                    LibraryStore.updateRemoteStatus(anilistId, status)
+                    LibraryStore.updateRemoteStatus(anilistId, status, ticket)
                     if (target) LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
                     // The same tail the long-press menu runs, for the same reason: the device's
                     // watchlist is its Planning list, so a title that has left Planning cannot

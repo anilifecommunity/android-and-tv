@@ -42,6 +42,25 @@ class LegacyLibraryRuntimeTest {
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
     private suspend fun all() = database.transaction("profile") { LocalCollection.entries.associateWith { entities(it, limit = 1000) } to outbox(true) }
 
+    @Test fun snapshotMetadataAdvancesAfterCommittedPublicationAndNeverForARolledBackSnapshot() = runBlocking<Unit> {
+        var broken = false
+        val owner = runtime(read = { if (broken) throw IOException("Readback failed"); legacyLibraryState() })
+        owner.initialize(source)
+        var callbacks = 0
+        owner.mutate(onCommitted = { changed: Set<Int> ->
+            assertEquals(setOf(7), changed)
+            assertEquals(published.last(), runBlocking { stored() })
+            assertEquals(listOf(7), published.last().watchlist.map { it.anilistId })
+            callbacks++
+        }) { account -> changeLegacySaves(account, listOf(WatchlistEntry(7, "Saved", null)), emptySet(), false) }
+        val before = stored(); broken = true
+        try {
+            owner.mutate(onCommitted = { _: Set<Int> -> callbacks++ }) { account -> removeLegacyHistory(account, setOf(42)) }
+            fail("Readback failure reported committed metadata")
+        } catch (_: IOException) { }
+        assertEquals(1, callbacks); assertEquals(before, stored()); assertEquals(before, published.last())
+    }
+
     @Test fun firstWriterWaitsForInitializationAndEveryPublishedViewAlreadyExistsOnDisk() = runBlocking<Unit> {
         val owner = runtime(publish = { view ->
             assertEquals(view, runBlocking { stored() })

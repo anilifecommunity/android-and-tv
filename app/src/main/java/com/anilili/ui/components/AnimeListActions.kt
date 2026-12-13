@@ -68,7 +68,7 @@ internal suspend fun deleteAnimeListEntry(anilistId: Int, from: String): Result<
     val ticket = LibraryStore.captureWriteTicket()
     return runCatching {
             val deleted = AppGraph.repository.deleteAnimeListEntry(anilistId)
-            LibraryStore.updateRemoteStatus(anilistId, null)
+            LibraryStore.updateRemoteStatus(anilistId, null, ticket)
             LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
             LibraryStore.watchlist.value
                 .firstOrNull { it.anilistId == anilistId }
@@ -187,7 +187,7 @@ fun AnimeListActionsDialog(
                 } else {
                     AppGraph.repository.updateAnimeListStatus(anilistId, status)
                 }
-                    LibraryStore.updateRemoteStatus(anilistId, status)
+                    LibraryStore.updateRemoteStatus(anilistId, status, libraryTicket)
                     if (status != "CURRENT" && status != "REPEATING") {
                         LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = libraryTicket)
                     }

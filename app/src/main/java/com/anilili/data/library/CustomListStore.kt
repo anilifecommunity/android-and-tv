@@ -219,8 +219,24 @@ object CustomListStore {
         entries: List<MediaListEntry>,
         aniListNames: List<String>?,
     ) {
+        check(nativeRuntime == null) { "Native hydration belongs to the shared library transaction" }
+        val projection = projectAccountLists(service, entries, aniListNames)
+        val merged = mergedCustomLists(
+            local = _lists.value, remoteNames = projection.names, remoteMembers = projection.members,
+            ops = ops, keepLocal = ::isCatalogueNativeMediaId,
+        )
+        if (merged != _lists.value) commitListsAndOps(merged, ops)
+        _malTags.value = projection.tags
+        // Intentionally pending empty MAL lists/unmapped titles must not create a refresh loop.
+        if (!ops.isEmpty && ops != settledOps) pushPending()
+    }
+
+    internal data class AccountLists(val names: List<String>, val members: Map<String, List<WatchlistEntry>>, val tags: List<String>)
+
+    /** One projection is shared by legacy compatibility and the coordinated native snapshot. */
+    internal fun projectAccountLists(service: AccountService, entries: List<MediaListEntry>, aniListNames: List<String>?): AccountLists {
         val hiddenTags = if (service == AccountService.MAL) SettingsStore.hiddenMalTags.value else emptySet()
-        _malTags.value = if (service == AccountService.MAL) {
+        val tags = if (service == AccountService.MAL) {
             entries.flatMap { it.customLists }.distinctBy(::listKey).sortedBy { it.lowercase() }
         } else {
             emptyList()
@@ -243,22 +259,10 @@ object CustomListStore {
             }
         }
         val names = (aniListNames ?: tagOrder.sortedBy { it.lowercase() }).filter(::shown)
-        val merged = mergedCustomLists(
-            local = _lists.value,
-            remoteNames = names,
-            remoteMembers = members,
-            ops = ops,
-            keepLocal = ::isCatalogueNativeMediaId,
-        )
-        if (merged != _lists.value) {
-            _lists.value = merged
-            persistLists()
-        }
-        // Only what the last push has not already tried. What it kept on purpose — an empty MAL
-        // list, a title MAL has no id for — would otherwise be re-sent by every refresh, and every
-        // push ends in a refresh: a loop that never settles.
-        if (!ops.isEmpty && ops != settledOps) pushPending()
+        return AccountLists(names, members, tags)
     }
+
+    internal fun pushAfterHydration() { if (!ops.isEmpty && ops != settledOps) pushPending() }
 
     /** What was left pending when the last push succeeded — pending by design, not by failure. */
     @Volatile private var settledOps: CustomListOps? = null
