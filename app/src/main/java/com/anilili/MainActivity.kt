@@ -625,15 +625,18 @@ class MainActivity : FragmentActivity() {
         if (!AuthManager.isRedirect(url)) return
         DiagnosticsLog.event("Auth redirect received")
         AuthManager.extractToken(url)?.let { token ->
-            AuthManager.setToken(token)
-            // Same switch as ProfileViewModel.onLoggedIn: one active service, and the outgoing
-            // account's snapshot dropped before the incoming one's first refresh can inherit it.
-            MalAuthManager.logout()
-            LibraryStore.clearRemoteLibrary()
-            LibraryStore.syncSavedToRemote()
-            LibraryStore.refreshRemoteLibrary(force = true)
-            pendingRoute = Routes.MORE
-            DiagnosticsLog.event("Auth redirect accepted")
+            lifecycleScope.launch {
+                try {
+                    com.anilili.data.auth.AccountAdoption.adoptAniList(token)
+                    LibraryStore.refreshRemoteLibrary(force = true)
+                    pendingRoute = Routes.MORE
+                    DiagnosticsLog.event("Auth redirect accepted")
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) {
+                    DiagnosticsLog.throwable("Auth redirect local save failed", error)
+                    android.widget.Toast.makeText(this@MainActivity, "Sign-in could not finish saving. Check storage, then retry.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 

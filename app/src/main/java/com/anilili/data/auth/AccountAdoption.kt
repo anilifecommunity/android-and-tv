@@ -11,7 +11,7 @@ import com.anilili.data.library.LibraryStore
  * two paths.
  */
 internal object AccountAdoption {
-    fun adoptAniList(token: String) {
+    suspend fun adoptAniList(token: String) {
         AuthManager.setToken(token)
         // AccountService promises one active service. Only clear the previous service after the
         // replacement login has succeeded, so a cancelled login never disconnects the user.
@@ -39,7 +39,7 @@ internal object AccountAdoption {
      * below has landed — and would then read every title the old account had and the new one does
      * not as a save deleted elsewhere.
      */
-    private fun resetLocalLibraryForNewAccount() {
+    private suspend fun resetLocalLibraryForNewAccount() {
         LibraryStore.clearRemoteLibrary()
         LibraryStore.syncSavedToRemote()
     }

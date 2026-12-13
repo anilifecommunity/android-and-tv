@@ -151,8 +151,15 @@ class ProfileViewModel : ViewModel() {
     fun refresh() = loadIfLoggedIn(refresh = true)
 
     fun onLoggedIn(token: String) {
-        AccountAdoption.adoptAniList(token)
-        loadIfLoggedIn()
+        _profile.value = UiState.Loading
+        viewModelScope.launch {
+            try { AccountAdoption.adoptAniList(token); loadIfLoggedIn() }
+            catch (error: Exception) {
+                error.rethrowIfCancellation()
+                _profile.value = UiState.Error(error.toFailure(AnililiError.ACCOUNT_LOGIN_ABANDONED,
+                    attributes = mapOf("service" to AccountService.ANILIST.name, "stage" to "local_commit")))
+            }
+        }
     }
 
     /** MAL redirect hands back a code; trade it for tokens before loading the profile. */
@@ -181,8 +188,16 @@ class ProfileViewModel : ViewModel() {
         _isRefreshing.value = false
         AuthManager.logout()
         MalAuthManager.logout()
-        LibraryStore.clearRemoteLibrary()
-        _profile.value = null
+        val ticket = LibraryStore.captureWriteTicket()
+        viewModelScope.launch {
+            try { LibraryStore.clearRemoteLibrary(ticket); _profile.value = null }
+            catch (error: Exception) {
+                error.rethrowIfCancellation()
+                DiagnosticsLog.throwable("Signed-out library cleanup failed", error)
+                _profile.value = UiState.Error(error.toFailure(AnililiError.ACCOUNT_LOGIN_ABANDONED,
+                    attributes = mapOf("stage" to "logout_local_commit")))
+            }
+        }
     }
 
     /**

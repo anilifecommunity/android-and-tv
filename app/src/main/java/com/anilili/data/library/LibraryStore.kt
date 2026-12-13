@@ -1023,7 +1023,14 @@ object LibraryStore {
     fun refreshRemoteLibrary(force: Boolean = false) {
         val service = AccountService.active
         if (service == null) {
-            if (_remoteStatuses.value.isNotEmpty()) clearRemoteLibrary()
+            if (_remoteStatuses.value.isNotEmpty()) {
+                val ticket = captureWriteTicket()
+                scope.launch {
+                    try { clearRemoteLibrary(ticket) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (error: Exception) { DiagnosticsLog.throwable("Signed-out library cleanup failed", error) }
+                }
+            }
             return
         }
         val now = System.currentTimeMillis()
@@ -1074,9 +1081,28 @@ object LibraryStore {
      * does not looks exactly like a save the viewer deleted elsewhere, and the device dropped it.
      * Clearing first leaves that set empty, so the first refresh on a new account can only add.
      */
-    fun clearRemoteLibrary() {
+    suspend fun clearRemoteLibrary(ticket: LibraryWriteTicket? = null) {
         remoteRefreshJob?.cancel()
         remoteRefreshJob = null
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val captured = ticket ?: runtime.capture()
+            val seeded = runtime.mutate(captured, onCommitted = { _: List<Int> ->
+                lastRemoteRefreshAt = 0L; remoteProgress = emptyMap()
+                CustomListStore.acceptAccountTags(emptyList())
+            }) { account ->
+                val seeded = legacyLibraryState().history.filter { it.fromRemote }.map { it.anilistId }
+                clearLegacyTrackerState(account)
+                seeded
+            }
+            TasteStore.clearAccount()
+            seeded.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
+            return
+        }
+        withContext(Dispatchers.IO) { clearRemoteLibraryLegacy() }
+    }
+
+    private fun clearRemoteLibraryLegacy() {
         lastRemoteRefreshAt = 0L
         _remoteStatuses.value = emptyMap()
         _remoteScores.value = emptyMap()

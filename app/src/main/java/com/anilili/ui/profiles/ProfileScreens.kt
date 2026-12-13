@@ -1167,8 +1167,15 @@ private fun AccountStep(profile: LocalProfile, onDone: () -> Unit) {
                 extractResult = AuthManager::extractToken,
                 onResult = { value ->
                     flow = null
-                    AccountAdoption.adoptAniList(value)
-                    confirmSignedIn(context, "AniList")
+                    busy = true; error = null
+                    scope.launch {
+                        try { AccountAdoption.adoptAniList(value); confirmSignedIn(context, "AniList") }
+                        catch (e: Exception) {
+                            e.rethrowIfCancellation()
+                            DiagnosticsLog.throwable("Profiles AniList sign-in did not finish", e)
+                            error = "AniList sign-in did not finish. Check storage, then retry."
+                        } finally { busy = false }
+                    }
                 },
                 onCancel = {
                     AuthManager.cancelPendingAuthorization()

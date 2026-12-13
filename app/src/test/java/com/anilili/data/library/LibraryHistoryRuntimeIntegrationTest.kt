@@ -270,4 +270,31 @@ class LibraryHistoryRuntimeIntegrationTest {
         catch (_: StaleAccountScopeException) { }
         profile = "profile"; assertEquals(before, stored())
     }
+
+    @Test fun leavingAccountCommitsAllTrackerCleanupAndRetainsLocalProgressSavesAndLists() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.upsertHistory(row.copy(anilistId = 43, fromRemote = true))
+        LibraryStore.updateRemoteStatus(44, "CURRENT"); LibraryStore.updateRemoteScore(44, 8)
+        LibraryStore.toggleWatchlist(WatchlistEntry(45, "Pending save", null))
+        val before = stored(); assertEquals(listOf(45), before.pendingSavedSync)
+        LibraryStore.clearRemoteLibrary()
+        val state = stored()
+        assertEquals(listOf(42), state.history.map { it.anilistId }); assertEquals(before.watchlist, state.watchlist)
+        assertEquals(before.customLists, state.customLists); assertEquals(listOf("Keep"), state.customListOps.creates)
+        assertTrue(state.remoteStatuses.isEmpty()); assertTrue(state.remoteScores.isEmpty()); assertTrue(state.pendingSavedSync.isEmpty())
+        assertEquals(state.history, LibraryStore.history.value); assertTrue(LibraryStore.remoteStatuses.value.isEmpty())
+        assertTrue(LibraryStore.remoteScores.value.isEmpty())
+        database.transaction("profile") { assertNotNull(entity(LocalCollection.PROGRESS, "ANIME:al-43:unit:legacy-episode:3")) }
+    }
+
+    @Test fun failedOrStaleAccountCleanupCannotPublishAnEmptySnapshot() = runBlocking<Unit> {
+        runtime.initialize(source); LibraryStore.updateRemoteStatus(44, "CURRENT")
+        val before = stored(); failReadback = true
+        try { LibraryStore.clearRemoteLibrary(); fail("Failed account cleanup succeeded") } catch (_: IOException) { }
+        failReadback = false
+        assertEquals(before, stored()); assertEquals(mapOf(44 to "CURRENT"), LibraryStore.remoteStatuses.value)
+        val ticket = LibraryStore.captureWriteTicket(); profile = "other"
+        try { LibraryStore.clearRemoteLibrary(ticket); fail("Stale account cleanup succeeded") } catch (_: StaleAccountScopeException) { }
+        profile = "profile"; assertEquals(before, stored()); assertEquals(before.history, LibraryStore.history.value)
+    }
 }
