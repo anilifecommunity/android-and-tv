@@ -1827,7 +1827,11 @@ class WatchViewModel : ViewModel() {
             ticket = ticket,
         )
         }
-        saved.invokeOnCompletion { if (it != null && anime == anilistId) deferredHistory = number to provider }
+        saved.invokeOnCompletion { error ->
+            val current = (_state.value as? UiState.Success)?.data
+            if (error != null && current?.anilistId == anime && current.current.number == number &&
+                current.provider == provider && deferredHistory == null) deferredHistory = number to provider
+        }
     }
 
     private var lastProgressSave = 0L
@@ -2058,7 +2062,9 @@ class WatchViewModel : ViewModel() {
         historyWriter.submit { ticket ->
             LibraryStore.updateProgress(data.anilistId, number, position, duration, ticket)
             val current = (_state.value as? UiState.Success)?.data
-            if (current?.current?.number == number) _state.value = UiState.Success(current.copy(startPositionMs = position))
+            if (current?.anilistId == data.anilistId && current.current.number == number) {
+                _state.value = UiState.Success(current.copy(startPositionMs = position))
+            }
         }
         DiagnosticsLog.event(
             "Watch commit position episode=${fmt(number)} positionMs=$lastKnownPositionMs",
