@@ -86,6 +86,8 @@ object CustomListStore {
 
     internal fun acceptAccountTags(tags: List<String>) { _malTags.value = tags }
 
+    internal fun captureWriteTicket(): LibraryWriteTicket? = nativeRuntime?.capture()
+
     suspend fun create(rawName: String, entry: WatchlistEntry? = null, ticket: LibraryWriteTicket? = null): String? {
         val runtime = nativeRuntime
         if (runtime == null) return withContext(Dispatchers.IO) { createLegacy(rawName, entry) }

@@ -276,6 +276,7 @@ private fun LocalWatchedEye(
     var saving by remember(anilistId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val ticket = remember(anilistId) { LocalWatchedStore.captureWriteTicket() }
     IconButton(
         colors = fill.iconButtonColors(),
         enabled = !saving,
@@ -284,7 +285,7 @@ private fun LocalWatchedEye(
                 saving = true
                 scope.launch {
                     try {
-                        LocalWatchedStore.setWatched(WatchedEntry(anilistId, markEntry.title, markEntry.cover, markEntry.format, markEntry.averageScore, totalEpisodes), !watched)
+                        LocalWatchedStore.setWatched(WatchedEntry(anilistId, markEntry.title, markEntry.cover, markEntry.format, markEntry.averageScore, totalEpisodes), !watched, ticket)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { Toast.makeText(context, "The watched mark could not be saved. Check storage and try again.", Toast.LENGTH_LONG).show() }
                     finally { saving = false }

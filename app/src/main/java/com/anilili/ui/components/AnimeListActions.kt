@@ -138,11 +138,13 @@ fun AnimeListActionsDialog(
     // What a list holds for this title. The detail page's save entry is the richest; a card that
     // passes none still knows the title and the cover, which is all a list needs to draw it.
     val listEntry = saveEntry ?: savedEntry ?: WatchlistEntry(anilistId = anilistId, title = title, cover = cover)
+    val listTicket = remember(anilistId) { CustomListStore.captureWriteTicket() }
+    val watchedTicket = remember(anilistId) { LocalWatchedStore.captureWriteTicket() }
     val toggleList: (CustomList) -> Unit = { list ->
         if (busyStatus == null && !deleting && !savingList && !savingWatched) {
             savingList = true; errorMessage = null
             scope.launch {
-                try { CustomListStore.setMember(list.name, listEntry, !list.holds(anilistId)) }
+                try { CustomListStore.setMember(list.name, listEntry, !list.holds(anilistId), listTicket) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { errorMessage = "The list change could not be saved. Check storage, then retry." }
                 finally { savingList = false }
@@ -158,7 +160,7 @@ fun AnimeListActionsDialog(
             savingWatched = true; errorMessage = null
             scope.launch {
                 try {
-                    LocalWatchedStore.setWatched(WatchedEntry(anilistId, listEntry.title, listEntry.cover, listEntry.format, listEntry.averageScore, totalEpisodes), !markedWatched)
+                    LocalWatchedStore.setWatched(WatchedEntry(anilistId, listEntry.title, listEntry.cover, listEntry.format, listEntry.averageScore, totalEpisodes), !markedWatched, watchedTicket)
                     onMoved(); onDismiss()
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { errorMessage = "The watched mark could not be saved. Check storage, then retry." }
@@ -247,7 +249,7 @@ fun AnimeListActionsDialog(
         CustomListNameDialog(
             title = "New list",
             confirmText = "Create",
-            onSave = { name -> createListWith(name, listEntry)?.also { namingList = false } },
+            onSave = { name -> createListWith(name, listEntry, listTicket)?.also { namingList = false } },
             onDismiss = { namingList = false },
         )
         return

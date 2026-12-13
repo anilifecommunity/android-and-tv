@@ -174,6 +174,7 @@ internal fun CustomListNameDialog(
 @Composable
 internal fun CustomListManageDialog(list: CustomList, onDismiss: () -> Unit) {
     var mode by remember(list.name) { mutableStateOf(ManageMode.CHOOSE) }
+    val ticket = remember(list.name) { CustomListStore.captureWriteTicket() }
     var saving by remember(list.name) { mutableStateOf(false) }
     var message by remember(list.name) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -183,7 +184,7 @@ internal fun CustomListManageDialog(list: CustomList, onDismiss: () -> Unit) {
             title = "Rename ${list.name}",
             confirmText = "Rename",
             initial = list.name,
-            onSave = { name -> CustomListStore.rename(list.name, name)?.also { onDismiss() } },
+            onSave = { name -> CustomListStore.rename(list.name, name, ticket)?.also { onDismiss() } },
             onDismiss = onDismiss,
         )
         ManageMode.DELETE -> MidnightConfirmDialog(
@@ -213,7 +214,7 @@ internal fun CustomListManageDialog(list: CustomList, onDismiss: () -> Unit) {
                 if (!saving) {
                     saving = true; message = null
                     scope.launch {
-                        try { CustomListStore.delete(list.name); onDismiss() }
+                        try { CustomListStore.delete(list.name, ticket); onDismiss() }
                         catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { message = "The list could not be deleted. Check storage, then retry." }
                         finally { saving = false }
@@ -260,8 +261,8 @@ internal fun CustomListManageDialog(list: CustomList, onDismiss: () -> Unit) {
 private enum class ManageMode { CHOOSE, RENAME, DELETE }
 
 /** A new list made from inside a title's menu, which also puts that title in it. */
-internal suspend fun createListWith(name: String, entry: com.anilili.data.library.WatchlistEntry): String? =
-    CustomListStore.create(name, entry)
+internal suspend fun createListWith(name: String, entry: com.anilili.data.library.WatchlistEntry,
+    ticket: com.anilili.data.library.LibraryWriteTicket? = null): String? = CustomListStore.create(name, entry, ticket)
 
 /** Whether [anilistId] is in [list], for the checkboxes that show it. */
 internal fun CustomList.holds(anilistId: Int): Boolean = entries.any { it.anilistId == anilistId }

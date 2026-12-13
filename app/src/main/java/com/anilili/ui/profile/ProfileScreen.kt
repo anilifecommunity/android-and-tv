@@ -533,11 +533,12 @@ fun ProfileScreen(
     }
 
     if (namingList) {
+        val ticket = remember { CustomListStore.captureWriteTicket() }
         CustomListNameDialog(
             title = "New list",
             confirmText = "Create",
             onSave = { name ->
-                CustomListStore.create(name)?.also {
+                CustomListStore.create(name, ticket = ticket)?.also {
                     namingList = false
                 }
             },

@@ -137,6 +137,8 @@ object LocalWatchedStore {
 
     internal fun acceptCommitted(state: LegacyLibraryState) { _entries.value = state.watched }
 
+    internal fun captureWriteTicket(): LibraryWriteTicket? = nativeRuntime?.capture()
+
     suspend fun setWatched(entry: WatchedEntry, watched: Boolean, ticket: LibraryWriteTicket? = null) {
         val runtime = nativeRuntime
         if (runtime == null) return withContext(Dispatchers.IO) { setWatchedLegacy(entry, watched) }

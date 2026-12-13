@@ -26,6 +26,7 @@ import java.io.IOException
 class CustomListRuntimeIntegrationTest {
     private lateinit var database: MediaDatabase
     private lateinit var runtime: LegacyLibraryRuntime
+    private var profile = "profile"
     private val name = "custom-list-runtime.db"
     private val source get() = LegacyMediaSnapshot(mapOf("custom_lists" to storageJson.encodeToString(listOf(CustomList("Keep", emptyList(), 5)))))
     private val context get() = RuntimeEnvironment.getApplication()
@@ -36,7 +37,7 @@ class CustomListRuntimeIntegrationTest {
         database = MediaDatabase(context, name)
         AuthManager.init(context); MalAuthManager.init(context, client)
         assertTrue(prefs.edit().clear().putString("custom_lists", "original recovery text").putString("custom_list_ops", "original operations").commit())
-        runtime = LegacyLibraryRuntime(database, { "profile" }, CustomListStore::acceptCommitted)
+        runtime = LegacyLibraryRuntime(database, { profile }, CustomListStore::acceptCommitted)
         CustomListStore.init(prefs, runtime)
     }
     @After fun close() {
@@ -109,5 +110,16 @@ class CustomListRuntimeIntegrationTest {
         try { CustomListStore.create("No success", WatchlistEntry(42, "Title", null)); fail("Failed commit reported creation") }
         catch (_: IOException) { }
         assertEquals(before, actual.all); assertEquals(shown, CustomListStore.lists.value)
+    }
+
+    @Test fun delayedDialogSaveKeepsItsOriginatingTicketInsteadOfWritingToTheNextProfile() = runBlocking<Unit> {
+        runtime.initialize(source)
+        val ticket = CustomListStore.captureWriteTicket()
+        val before = stored(); val shown = CustomListStore.lists.value
+        profile = "other"
+        try { CustomListStore.create("Late dialog", ticket = ticket); fail("Delayed dialog wrote after switching profile") }
+        catch (_: StaleAccountScopeException) { }
+        profile = "profile"
+        assertEquals(before, stored()); assertEquals(shown, CustomListStore.lists.value)
     }
 }

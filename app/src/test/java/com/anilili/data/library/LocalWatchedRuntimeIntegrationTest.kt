@@ -27,6 +27,7 @@ import org.robolectric.annotation.Config
 class LocalWatchedRuntimeIntegrationTest {
     private lateinit var database: MediaDatabase
     private lateinit var runtime: LegacyLibraryRuntime
+    private var profile = "profile"
     private val name = "local-watched-runtime.db"
     private val context get() = RuntimeEnvironment.getApplication()
     private val prefs get() = context.getSharedPreferences("watched-recovery", Context.MODE_PRIVATE)
@@ -38,7 +39,7 @@ class LocalWatchedRuntimeIntegrationTest {
         database = MediaDatabase(context, name)
         AuthManager.init(context); MalAuthManager.init(context, client)
         assertTrue(prefs.edit().clear().putString("local_watched", "original recovery input").commit())
-        runtime = LegacyLibraryRuntime(database, { "profile" }, { state ->
+        runtime = LegacyLibraryRuntime(database, { profile }, { state ->
             LocalWatchedStore.acceptCommitted(state); WatchActivityStore.acceptCommitted(state)
         })
         LocalWatchedStore.init(prefs, runtime)
@@ -97,5 +98,14 @@ class LocalWatchedRuntimeIntegrationTest {
         catch (_: IllegalArgumentException) { }
         assertEquals(before, stored()); assertEquals(revision, database.changes.value)
         assertTrue(LocalWatchedStore.entries.value.isEmpty())
+    }
+
+    @Test fun delayedWatchedButtonCannotUseTheNextProfilesStorage() = runBlocking<Unit> {
+        seed(); val ticket = LocalWatchedStore.captureWriteTicket(); val before = stored()
+        profile = "other"
+        try { LocalWatchedStore.setWatched(mark, true, ticket); fail("Delayed button wrote to another profile") }
+        catch (_: StaleAccountScopeException) { }
+        profile = "profile"
+        assertEquals(before, stored()); assertTrue(LocalWatchedStore.entries.value.isEmpty())
     }
 }
