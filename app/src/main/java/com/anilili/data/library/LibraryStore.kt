@@ -528,6 +528,7 @@ object LibraryStore {
     }
 
     internal fun toggleWatchlistLegacy(entry: WatchlistEntry) {
+        check(nativeRuntime == null) { "Native saves belong to the shared library transaction" }
         val updated = if (isInWatchlist(entry.anilistId)) {
             _watchlist.value.filter { it.anilistId != entry.anilistId }
         } else {
@@ -688,6 +689,7 @@ object LibraryStore {
     }
 
     private fun markSavedSyncPending(anilistIds: Collection<Int>) {
+        check(nativeRuntime == null) { "Native delivery belongs to the shared library transaction" }
         val updated = pendingSavedSync + anilistIds
         if (updated == pendingSavedSync) return
         pendingSavedSync = updated
@@ -695,6 +697,7 @@ object LibraryStore {
     }
 
     private fun markSavedSyncSettled(anilistIds: Set<Int>) {
+        check(nativeRuntime == null) { "Native delivery belongs to the shared library transaction" }
         val updated = pendingSavedSync - anilistIds
         if (updated == pendingSavedSync) return
         pendingSavedSync = updated
@@ -831,6 +834,7 @@ object LibraryStore {
     }
 
     private fun hydrateRemoteLibraryLegacy(allEntries: List<MediaListEntry>, aniListCustomListNames: List<String>?, service: AccountService?) {
+        check(nativeRuntime == null) { "Native hydration belongs to the shared library transaction" }
         service?.let { CustomListStore.hydrateFromAccount(it, allEntries, aniListCustomListNames) }
         // An entry filed in custom lists only is not on any status list — the viewer put it in a list,
         // they did not plan it — so the watchlist, Continue Watching and the status snapshot never
@@ -1103,6 +1107,7 @@ object LibraryStore {
     }
 
     private fun clearRemoteLibraryLegacy() {
+        check(nativeRuntime == null) { "Native tracker cleanup belongs to the shared library transaction" }
         lastRemoteRefreshAt = 0L
         _remoteStatuses.value = emptyMap()
         _remoteScores.value = emptyMap()

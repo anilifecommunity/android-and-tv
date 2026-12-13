@@ -297,4 +297,16 @@ class LibraryHistoryRuntimeIntegrationTest {
         try { LibraryStore.clearRemoteLibrary(ticket); fail("Stale account cleanup succeeded") } catch (_: StaleAccountScopeException) { }
         profile = "profile"; assertEquals(before, stored()); assertEquals(before.history, LibraryStore.history.value)
     }
+
+    @Test fun compatibilityWritersCannotPublishAheadOfTheNativeOwnerOrWriteTheRecoveryPreferences() = runBlocking<Unit> {
+        runtime.initialize(source); val before = stored(); val original = prefs.all.toMap()
+        try { LibraryStore.toggleWatchlistLegacy(WatchlistEntry(42, "No", null)); fail("Compatibility save ran") }
+        catch (_: IllegalStateException) { }
+        try { CustomListStore.onAccountLeft(); fail("Compatibility list cleanup ran") } catch (_: IllegalStateException) { }
+        try { LocalWatchedStore.markFinished(42, "No", null, 3); fail("Compatibility completion ran") } catch (_: IllegalStateException) { }
+        try { WatchActivityStore.recordEpisode(row, 3.0); fail("Compatibility activity ran") } catch (_: IllegalStateException) { }
+        assertEquals(before, stored()); assertEquals(original, prefs.all)
+        assertEquals(before.watchlist, LibraryStore.watchlist.value); assertEquals(before.customLists, CustomListStore.lists.value)
+        assertEquals(before.watched, LocalWatchedStore.entries.value); assertEquals(before.activityDays, WatchActivityStore.days.value)
+    }
 }

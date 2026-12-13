@@ -274,6 +274,7 @@ object CustomListStore {
      */
     @Synchronized
     internal fun onAccountLeft() {
+        check(nativeRuntime == null) { "Native tracker cleanup belongs to the shared library transaction" }
         _malTags.value = emptyList()
         var next = CustomListOps()
         _lists.value.forEach { list ->

@@ -27,6 +27,7 @@ object WatchActivityStore {
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(Long.serializer(), Int.serializer())
     private lateinit var prefs: SharedPreferences
+    @Volatile private var nativeOwned = false
 
     private val _days = MutableStateFlow<Map<Long, Int>>(emptyMap())
     val days = _days.asStateFlow()
@@ -35,6 +36,7 @@ object WatchActivityStore {
 
     internal fun init(prefs: SharedPreferences, runtime: LegacyLibraryRuntime? = null) {
         this.prefs = prefs
+        nativeOwned = runtime != null
         if (runtime != null) { _days.value = emptyMap(); return }
         _days.value = runCatching {
             prefs.getString(KEY, null)?.let { json.decodeFromString(serializer, it) }
@@ -44,6 +46,7 @@ object WatchActivityStore {
     /** Count a new completion; advancing an already-watched row is not another episode. */
     @Synchronized
     fun recordEpisode(existing: HistoryEntry, watchedEpisode: Double, today: LocalDate = LocalDate.now()) {
+        check(!nativeOwned) { "Native activity belongs to the shared completion transaction" }
         if (!shouldRecordWatchActivity(existing, watchedEpisode)) return
         val day = today.toEpochDay()
         val updated = (_days.value + (day to (_days.value[day] ?: 0) + 1))
