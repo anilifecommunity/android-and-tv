@@ -136,7 +136,8 @@ object LibraryStore {
     /** Called by the single runtime only after disk commit; no facade writes independently. */
     internal fun acceptCommitted(state: LegacyLibraryState) {
         _history.value = state.history; _watchlist.value = state.watchlist
-        _remoteStatuses.value = state.remoteStatuses; _remoteScores.value = state.remoteScores
+        _remoteStatuses.value = state.remoteStatuses.associate { it.anilistId to it.status }
+        _remoteScores.value = state.remoteScores.associate { it.anilistId to it.score }
         dismissedRemoteHistory = state.dismissals.associateBy(DismissedRemoteRow::anilistId)
         pendingSavedSync = state.pendingSavedSync.toSet()
         CustomListStore.acceptCommitted(state); LocalWatchedStore.acceptCommitted(state)
