@@ -101,14 +101,20 @@ internal fun SourceListsDialog(account: AccountScope, selected: String?, media: 
     if (naming) CustomListNameDialog(if (renamed == null) "New source list" else "Rename source list", if (renamed == null) "Create" else "Save",
         onSave = { name ->
             val target = renamed
-            write({ if (target == null) AppGraph.sourceLists.create(account, name, media, sourceListKindsFor(filter.kind ?: media?.kind ?: filter.selection?.mode?.kinds?.firstOrNull()))
-                else AppGraph.sourceLists.rename(account, target.id, name) }, { naming = false })
-            name
+            saving = true; message = null
+            try {
+                AppGraph.requireReadingAccount(account)
+                if (target == null) AppGraph.sourceLists.create(account, name, media, sourceListKindsFor(filter.kind ?: media?.kind ?: filter.selection?.mode?.kinds?.firstOrNull()))
+                else AppGraph.sourceLists.rename(account, target.id, name)
+                AppGraph.requireReadingAccount(account)
+                naming = false
+                name
+            } finally { saving = false }
         }, onDismiss = { if (!saving) naming = false }, initial = renamed?.name.orEmpty(),
         description = "Choose a name for this list.", saving = saving, saveError = message)
     deleting?.let { list -> MidnightConfirmDialog("Source custom lists", "Delete ${list.name}?",
         "This removes only this list and its labels. Titles, other lists and saved positions stay on this profile.", "Delete",
         onConfirm = { write({ AppGraph.sourceLists.delete(account, list.id) }, {
             deleting = null; if (selected == list.id) onChoose(null)
-        }) }, onDismiss = { if (!saving) deleting = null }, confirmEnabled = !saving, details = { message?.let { Text(it) } }) }
+        }) }, onDismiss = { if (!saving) deleting = null }, confirmEnabled = !saving, dismissEnabled = !saving, details = { message?.let { Text(it) } }) }
 }

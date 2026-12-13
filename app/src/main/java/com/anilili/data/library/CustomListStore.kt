@@ -7,17 +7,21 @@ import com.anilili.data.model.MediaListEntry
 import com.anilili.data.remote.CustomListWrite
 import com.anilili.data.remote.isCatalogueNativeMediaId
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.storage.*
 import com.anilili.diagnostics.DiagnosticsLog
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import java.io.IOException
 
 /**
  * The viewer's custom lists, kept on the device and in step with the signed-in account.
@@ -49,9 +53,17 @@ object CustomListStore {
     val malTags = _malTags.asStateFlow()
 
     @Volatile private var ops = CustomListOps()
+    @Volatile private var nativeRuntime: LegacyLibraryRuntime? = null
 
-    internal fun init(prefs: SharedPreferences) {
+    internal fun init(prefs: SharedPreferences, runtime: LegacyLibraryRuntime? = null) {
         this.prefs = prefs
+        nativeRuntime = runtime
+        settledOps = null
+        _malTags.value = emptyList()
+        if (runtime != null) {
+            _lists.value = emptyList(); ops = CustomListOps()
+            return
+        }
         _lists.value = runCatching {
             prefs.getString(KEY_LISTS, null)?.let {
                 json.decodeFromString(ListSerializer(CustomList.serializer()), it)
@@ -67,23 +79,72 @@ object CustomListStore {
     fun listsContaining(anilistId: Int): List<CustomList> =
         _lists.value.filter { list -> list.entries.any { it.anilistId == anilistId } }
 
+    internal fun acceptCommitted(state: LegacyLibraryState) {
+        _lists.value = state.customLists
+        ops = state.customListOps
+    }
+
+    internal fun acceptAccountTags(tags: List<String>) { _malTags.value = tags }
+
+    suspend fun create(rawName: String, entry: WatchlistEntry? = null, ticket: LibraryWriteTicket? = null): String? {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { createLegacy(rawName, entry) }
+        val created = runtime.mutate(ticket ?: runtime.capture()) { account ->
+            val name = createLegacyList(account, rawName) ?: return@mutate null
+            if (entry != null) setLegacyListMember(account, name, entry, true, false)
+            name
+        }
+        if (created != null) pushPending()
+        return created
+    }
+
+    suspend fun rename(from: String, rawTo: String, ticket: LibraryWriteTicket? = null): String? {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { renameLegacy(from, rawTo) }
+        val renamed = runtime.mutate(ticket ?: runtime.capture()) { account -> renameLegacyList(account, from, rawTo) }
+        if (renamed != null) pushPending()
+        return renamed
+    }
+
+    suspend fun delete(name: String, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { deleteLegacy(name) }
+        if (runtime.mutate(ticket ?: runtime.capture()) { account -> deleteLegacyList(account, name) }) pushPending()
+    }
+
+    suspend fun setMember(name: String, entry: WatchlistEntry, member: Boolean, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { setMemberLegacy(name, entry, member) }
+        val keepEmpty = AccountService.active == AccountService.MAL
+        if (runtime.mutate(ticket ?: runtime.capture()) { account -> setLegacyListMember(account, name, entry, member, keepEmpty) }) pushPending()
+    }
+
+    suspend fun importLists(imported: List<CustomList>, ticket: LibraryWriteTicket? = null): Int {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { importListsLegacy(imported) }
+        val count = runtime.mutate(ticket ?: runtime.capture()) { account -> importLegacyLists(account, imported) }
+        pushPending()
+        return count
+    }
+
     /**
      * Make a new, empty list. Returns the name it was stored under, or null when the name is
      * unusable or already taken.
      */
     @Synchronized
-    fun create(rawName: String): String? {
+    private fun createLegacy(rawName: String, entry: WatchlistEntry?): String? {
         val name = normalizedListName(rawName) ?: return null
         if (list(name) != null) return null
+        require(entry == null || entry.anilistId != 0)
         // A list named after a MAL tag the viewer hid would vanish on the next refresh. Making it is
         // asking to see it, so the tag comes out of hiding.
         SettingsStore.hiddenMalTags.value.firstOrNull { listKey(it) == listKey(name) }?.let { tag ->
             SettingsStore.setHiddenMalTags(SettingsStore.hiddenMalTags.value - tag)
         }
-        update(
-            lists = listOf(CustomList(name, createdAt = System.currentTimeMillis())) + _lists.value,
-            ops = ops.created(name),
-        )
+        val now = System.currentTimeMillis()
+        val members = listOfNotNull(entry?.copy(addedAt = now))
+        val pending = if (entry != null && !isCatalogueNativeMediaId(entry.anilistId)) ops.created(name).added(name, entry.anilistId) else ops.created(name)
+        update(lists = listOf(CustomList(name, members, now)) + _lists.value, ops = pending)
         SettingsStore.renameHiddenLibraryList(listKey(name))
         DiagnosticsLog.event("Custom list created")
         return name
@@ -91,7 +152,7 @@ object CustomListStore {
 
     /** Rename [from] to [rawTo], keeping its titles. Returns the new name, or null when refused. */
     @Synchronized
-    fun rename(from: String, rawTo: String): String? {
+    private fun renameLegacy(from: String, rawTo: String): String? {
         val current = list(from) ?: return null
         val to = normalizedListName(rawTo) ?: return null
         if (to == current.name) return to
@@ -110,7 +171,7 @@ object CustomListStore {
     }
 
     @Synchronized
-    fun delete(name: String) {
+    private fun deleteLegacy(name: String) {
         val current = list(name) ?: return
         update(lists = _lists.value - current, ops = ops.deleted(current.name))
         SettingsStore.renameHiddenLibraryList(listKey(current.name))
@@ -119,7 +180,7 @@ object CustomListStore {
 
     /** Put [entry] into, or take it out of, the list called [name]. */
     @Synchronized
-    fun setMember(name: String, entry: WatchlistEntry, member: Boolean) {
+    private fun setMemberLegacy(name: String, entry: WatchlistEntry, member: Boolean) {
         val current = list(name) ?: return
         val present = current.entries.any { it.anilistId == entry.anilistId }
         if (present == member) return
@@ -198,7 +259,7 @@ object CustomListStore {
     }
 
     /** What was left pending when the last push succeeded — pending by design, not by failure. */
-    private var settledOps: CustomListOps? = null
+    @Volatile private var settledOps: CustomListOps? = null
 
     /**
      * The account is being left — a sign-out, or a switch to the other service. Everything on the
@@ -221,7 +282,7 @@ object CustomListStore {
 
     /** Merge lists from a backup: same-named lists pool their titles, new ones are added. */
     @Synchronized
-    fun importLists(imported: List<CustomList>): Int {
+    private fun importListsLegacy(imported: List<CustomList>): Int {
         var lists = _lists.value
         var next = ops
         var added = 0
@@ -248,25 +309,27 @@ object CustomListStore {
     fun pushPending() {
         val service = AccountService.active ?: return
         if (ops.isEmpty) return
+        val runtime = nativeRuntime
+        val ticket = runtime?.capture()
         scope.launch {
             pushMutex.withLock {
                 val sending = ops
                 if (sending.isEmpty) return@withLock
-                runCatching {
-                    when (service) {
+                try {
+                    if (runtime != null) runtime.awaitReady(requireNotNull(ticket))
+                    val kept = when (service) {
                         AccountService.ANILIST -> pushToAniList(sending)
                         AccountService.MAL -> pushToMal(sending)
                     }
-                }.onSuccess { kept ->
-                    synchronized(this@CustomListStore) {
-                        ops = ops.minus(sending, kept)
-                        settledOps = ops
-                        persistOps()
-                    }
+                    if (runtime != null) runtime.mutate(requireNotNull(ticket)) { account -> settleLegacyListOps(account, sending, kept) }
+                    else synchronized(this@CustomListStore) { commitListsAndOps(_lists.value, ops.minus(sending, kept)) }
+                    settledOps = ops
                     DiagnosticsLog.event("${service.label} custom lists pushed outstanding=${!ops.isEmpty}")
                     if (sending != kept) LibraryStore.refreshRemoteLibrary(force = true)
-                }.onFailure {
-                    DiagnosticsLog.throwable("${service.label} custom list push failed", it)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    DiagnosticsLog.throwable("${service.label} custom list push failed", error)
                 }
             }
         }
@@ -334,20 +397,27 @@ object CustomListStore {
     )
 
     private fun update(lists: List<CustomList>, ops: CustomListOps) {
-        _lists.value = lists
-        this.ops = ops
-        persistLists()
-        persistOps()
+        commitListsAndOps(lists, ops)
         pushPending()
     }
 
+    private fun commitListsAndOps(lists: List<CustomList>, ops: CustomListOps) {
+        check(nativeRuntime == null) { "Native lists require the shared transaction owner" }
+        if (!prefs.edit().putString(KEY_LISTS, json.encodeToString(ListSerializer(CustomList.serializer()), lists))
+            .putString(KEY_OPS, json.encodeToString(CustomListOps.serializer(), ops)).commit()) throw IOException("The list change could not be stored")
+        _lists.value = lists
+        this.ops = ops
+    }
+
     private fun persistLists() {
+        check(nativeRuntime == null) { "Native lists require the shared transaction owner" }
         prefs.edit()
             .putString(KEY_LISTS, json.encodeToString(ListSerializer(CustomList.serializer()), _lists.value))
             .apply()
     }
 
     private fun persistOps() {
+        check(nativeRuntime == null) { "Native lists require the shared transaction owner" }
         prefs.edit().putString(KEY_OPS, json.encodeToString(CustomListOps.serializer(), ops)).apply()
     }
 }

@@ -37,6 +37,7 @@ import com.anilili.ui.dialogs.MidnightSectionLabel
 import com.anilili.ui.dialogs.MidnightSelectionRow
 import com.anilili.ui.dialogs.MidnightStatusRow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 /**
  * Whether the device's saved row should survive a move to [status].
@@ -127,16 +128,25 @@ fun AnimeListActionsDialog(
     val scope = rememberCoroutineScope()
     var busyStatus by remember(anilistId) { mutableStateOf<String?>(null) }
     var deleting by remember(anilistId) { mutableStateOf(false) }
+    var savingList by remember(anilistId) { mutableStateOf(false) }
     var confirmingDelete by remember(anilistId) { mutableStateOf(false) }
     var errorMessage by remember(anilistId) { mutableStateOf<String?>(null) }
-    val busy = busyStatus != null || deleting
+    val busy = busyStatus != null || deleting || savingList
     val customLists by CustomListStore.lists.collectAsState()
     var namingList by remember(anilistId) { mutableStateOf(false) }
     // What a list holds for this title. The detail page's save entry is the richest; a card that
     // passes none still knows the title and the cover, which is all a list needs to draw it.
     val listEntry = saveEntry ?: savedEntry ?: WatchlistEntry(anilistId = anilistId, title = title, cover = cover)
     val toggleList: (CustomList) -> Unit = { list ->
-        CustomListStore.setMember(list.name, listEntry, !list.holds(anilistId))
+        if (busyStatus == null && !deleting && !savingList) {
+            savingList = true; errorMessage = null
+            scope.launch {
+                try { CustomListStore.setMember(list.name, listEntry, !list.holds(anilistId)) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { errorMessage = "The list change could not be saved. Check storage, then retry." }
+                finally { savingList = false }
+            }
+        }
     }
     // Signed out, Completed has nowhere to live but this device. The mark stands in for it until
     // an account takes it over, so it is offered only when there is no account to move the title on.

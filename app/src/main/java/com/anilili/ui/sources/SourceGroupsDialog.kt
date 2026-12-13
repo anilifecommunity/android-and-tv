@@ -87,17 +87,19 @@ internal fun SourceGroupsDialog(account: AccountScope, selected: String?, media:
     }
     if (naming) CustomListNameDialog(if (renamed == null) "New series group" else "Rename series group",
         if (renamed == null) "Create" else "Save", onSave = { name ->
-            if (!saving) {
-                val target = renamed
-                write({
-                    if (target == null) {
-                        val made = AppGraph.sourceGroups.create(account, name, media)
-                        AppGraph.requireReadingAccount(account)
-                        if (media != null) onChoose(made.id)
-                    } else AppGraph.sourceGroups.rename(account, target.id, name)
-                }, { naming = false })
-            }
-            name
+            val target = renamed
+            saving = true; message = null
+            try {
+                AppGraph.requireReadingAccount(account)
+                if (target == null) {
+                    val made = AppGraph.sourceGroups.create(account, name, media)
+                    AppGraph.requireReadingAccount(account)
+                    if (media != null) onChoose(made.id)
+                } else AppGraph.sourceGroups.rename(account, target.id, name)
+                AppGraph.requireReadingAccount(account)
+                naming = false
+                name
+            } finally { saving = false }
         }, onDismiss = { if (!saving) naming = false }, initial = renamed?.name.orEmpty(),
         description = "Choose a name for titles you want to keep together.", saving = saving, saveError = message)
     deleting?.let { group -> MidnightConfirmDialog("Series groups", "Delete ${group.name}?",
@@ -105,6 +107,6 @@ internal fun SourceGroupsDialog(account: AccountScope, selected: String?, media:
         onConfirm = { write({ AppGraph.sourceGroups.delete(account, group.id) }, {
             deleting = null
             if (selected == group.id) onChoose(null)
-        }) }, onDismiss = { if (!saving) deleting = null }, confirmEnabled = !saving,
+        }) }, onDismiss = { if (!saving) deleting = null }, confirmEnabled = !saving, dismissEnabled = !saving,
         details = { message?.let { Text(it) } }) }
 }
