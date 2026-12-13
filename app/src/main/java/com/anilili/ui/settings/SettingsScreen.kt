@@ -437,6 +437,9 @@ fun SettingsScreen(
     val badgedSections = if (pendingUpdate != null) setOf("app") else emptySet()
     val profile = (profileState as? UiState.Success<AniListProfile>)?.data
     val scope = rememberCoroutineScope()
+    val historyTicket = remember { LibraryStore.captureWriteTicket() }
+    var historyClearing by remember { mutableStateOf(false) }
+    var historyClearError by remember { mutableStateOf<String?>(null) }
     val perScreen = remember { SettingsScreenState() }
     var pendingMalExport by perScreen.pendingMalExport
     var malExportBusy by perScreen.malExportBusy
@@ -3184,11 +3187,23 @@ fun SettingsScreen(
                     MidnightSettingRow(
                         title = "Clear viewing history",
                         description = "Empties Continue Watching on this device",
-                        enabled = history.isNotEmpty(),
+                        enabled = history.isNotEmpty() && !historyClearing,
+                        busy = historyClearing,
                         danger = true,
-                        onClick = LibraryStore::clearHistory,
+                        onClick = {
+                            if (!historyClearing) {
+                                historyClearing = true; historyClearError = null
+                                scope.launch {
+                                    try { LibraryStore.clearHistory(historyTicket) }
+                                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                    catch (_: Exception) { historyClearError = "Viewing history could not be cleared. Check storage, then retry." }
+                                    finally { historyClearing = false }
+                                }
+                            }
+                        },
                     )
                 }
+                historyClearError?.let { message -> item { MidnightInlineNotice(message, tone = MidnightNoticeTone.ERROR) } }
             }
 
             settingsSection("app", openSectionId) {

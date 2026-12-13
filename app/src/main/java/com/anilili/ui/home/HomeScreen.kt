@@ -156,6 +156,7 @@ import com.anilili.ui.components.AnimeCard
 import com.anilili.ui.components.AppChromeListBottomGap
 import com.anilili.ui.components.CardCornerAction
 import com.anilili.ui.components.ContinueWatchingActionsDialog
+import com.anilili.ui.components.ContinueWatchingRemoveDialog
 import com.anilili.ui.components.ErrorBox
 import com.anilili.ui.components.LoadingBox
 import com.anilili.ui.components.LocalAppChromeBottomInset
@@ -175,7 +176,6 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.HazeState
 import com.anilili.data.settings.GlassSection
 import com.anilili.ui.components.glassEnabled
-import com.anilili.ui.dialogs.MidnightConfirmDialog
 
 private const val HERO_AUTO_ADVANCE_MS = 7_000L
 
@@ -1578,17 +1578,8 @@ private fun ContinueRail(
     // a tap that lands a little wide took the title off the row with no way back to it. Asked first.
     var removingEntry by remember { mutableStateOf<HistoryEntry?>(null) }
     removingEntry?.let { entry ->
-        MidnightConfirmDialog(
-            kicker = "Continue watching",
-            title = "Remove ${entry.title}?",
-            body = AccountService.active?.let {
-                "It comes off this row only. Your ${it.label} list stays as it is."
-            } ?: "It comes off this row only.",
-            confirmText = "Remove",
-            onConfirm = {
-                removingEntry = null
-                LibraryStore.removeHistory(entry.anilistId)
-            },
+        ContinueWatchingRemoveDialog(
+            entry = entry,
             onDismiss = { removingEntry = null },
         )
     }

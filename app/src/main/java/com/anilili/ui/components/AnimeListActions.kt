@@ -65,15 +65,18 @@ internal fun savedRowSurvivesMoveTo(status: String): Boolean = status == "PLANNI
  */
 internal suspend fun deleteAnimeListEntry(anilistId: Int, from: String): Result<Boolean> {
     DiagnosticsLog.event("List entry removal requested from=$from id=$anilistId")
-    return runCatching { AppGraph.repository.deleteAnimeListEntry(anilistId) }
-        .onSuccess {
+    val ticket = LibraryStore.captureWriteTicket()
+    return runCatching {
+            val deleted = AppGraph.repository.deleteAnimeListEntry(anilistId)
             LibraryStore.updateRemoteStatus(anilistId, null)
-            LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true)
+            LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
             LibraryStore.watchlist.value
                 .firstOrNull { it.anilistId == anilistId }
                 ?.let(LibraryStore::toggleWatchlist)
             LibraryStore.refreshRemoteLibrary(force = true)
+            deleted
         }
+        .onFailure { if (it is CancellationException) throw it }
 }
 
 /**
@@ -140,6 +143,7 @@ fun AnimeListActionsDialog(
     val listEntry = saveEntry ?: savedEntry ?: WatchlistEntry(anilistId = anilistId, title = title, cover = cover)
     val listTicket = remember(anilistId) { CustomListStore.captureWriteTicket() }
     val watchedTicket = remember(anilistId) { LocalWatchedStore.captureWriteTicket() }
+    val libraryTicket = remember(anilistId) { LibraryStore.captureWriteTicket() }
     val toggleList: (CustomList) -> Unit = { list ->
         if (busyStatus == null && !deleting && !savingList && !savingWatched) {
             savingList = true; errorMessage = null
@@ -183,16 +187,16 @@ fun AnimeListActionsDialog(
                 } else {
                     AppGraph.repository.updateAnimeListStatus(anilistId, status)
                 }
-            }
-                .onSuccess {
                     LibraryStore.updateRemoteStatus(anilistId, status)
                     if (status != "CURRENT" && status != "REPEATING") {
-                        LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true)
+                        LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = libraryTicket)
                     }
                     if (!savedRowSurvivesMoveTo(status)) {
                         savedEntry?.let(LibraryStore::toggleWatchlist)
                     }
                     LibraryStore.refreshRemoteLibrary(force = true)
+            }
+                .onSuccess {
                     DiagnosticsLog.event(
                         "List status confirmed from=$kicker service=${service.label} id=$anilistId status=$status",
                     )
@@ -200,6 +204,7 @@ fun AnimeListActionsDialog(
                     onDismiss()
                 }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     errorMessage = error.toFailure(
                         AnililiError.ACCOUNT_LIST_UPDATE_FAILED,
                         service.label,

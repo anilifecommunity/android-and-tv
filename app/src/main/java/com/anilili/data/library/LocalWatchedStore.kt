@@ -156,8 +156,7 @@ object LocalWatchedStore {
      * Mark [entry] watched, or take the mark off. Marking it does what Completed does on an
      * account: the title stops being a save and leaves Continue Watching.
      */
-    @Synchronized
-    private fun setWatchedLegacy(entry: WatchedEntry, watched: Boolean) {
+    private suspend fun setWatchedLegacy(entry: WatchedEntry, watched: Boolean) {
         if (isWatched(entry.anilistId) == watched) return
         val updated = if (watched) {
             listOf(entry.copy(watchedAt = System.currentTimeMillis())) +

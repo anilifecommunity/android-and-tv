@@ -183,6 +183,7 @@ fun WatchedToggleButton(
     val watched = remoteStatuses[anilistId] == "COMPLETED"
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val ticket = remember(anilistId) { LibraryStore.captureWriteTicket() }
     var busy by remember(anilistId) { mutableStateOf(false) }
 
     val fill = rememberFocusFill()
@@ -198,10 +199,9 @@ fun WatchedToggleButton(
             scope.launch {
                 runCatching {
                     AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes)
-                }.onSuccess {
                     val status = if (target) "COMPLETED" else "CURRENT"
                     LibraryStore.updateRemoteStatus(anilistId, status)
-                    if (target) LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true)
+                    if (target) LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
                     // The same tail the long-press menu runs, for the same reason: the device's
                     // watchlist is its Planning list, so a title that has left Planning cannot
                     // stay in it wearing a "Completed" caption.
@@ -215,6 +215,7 @@ fun WatchedToggleButton(
                         "Detail watched toggle confirmed service=${service.label} id=$anilistId watched=$target",
                     )
                 }.onFailure { error ->
+                    if (error is CancellationException) throw error
                     DiagnosticsLog.throwable(
                         "Detail watched toggle failed service=${service.label} id=$anilistId watched=$target",
                         error,

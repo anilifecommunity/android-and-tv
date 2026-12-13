@@ -33,8 +33,9 @@ object WatchActivityStore {
 
     internal fun acceptCommitted(state: LegacyLibraryState) { _days.value = state.activityDays }
 
-    internal fun init(prefs: SharedPreferences) {
+    internal fun init(prefs: SharedPreferences, runtime: LegacyLibraryRuntime? = null) {
         this.prefs = prefs
+        if (runtime != null) { _days.value = emptyMap(); return }
         _days.value = runCatching {
             prefs.getString(KEY, null)?.let { json.decodeFromString(serializer, it) }
         }.getOrNull().orEmpty()

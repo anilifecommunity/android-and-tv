@@ -123,6 +123,7 @@ import com.anilili.ui.adaptive.dpadClickable
 import com.anilili.ui.adaptive.LocalAppDeviceProfile
 import com.anilili.ui.adaptive.tvFocusTarget
 import com.anilili.ui.components.ContinueWatchingActionsDialog
+import com.anilili.ui.components.ContinueWatchingRemoveDialog
 import com.anilili.ui.components.DubBadge
 import com.anilili.ui.components.RatingBadge
 import com.anilili.ui.components.rememberPosterElements
@@ -1031,6 +1032,8 @@ internal fun TvContinueRail(
     title: String? = "Continue watching",
 ) {
     var managedEntry by remember { mutableStateOf<HistoryEntry?>(null) }
+    var removingEntry by remember { mutableStateOf<HistoryEntry?>(null) }
+    removingEntry?.let { entry -> ContinueWatchingRemoveDialog(entry) { removingEntry = null } }
     managedEntry?.let { entry ->
         ContinueWatchingActionsDialog(
             entry = entry,
@@ -1085,7 +1088,7 @@ internal fun TvContinueRail(
                         onClick = { onResume(entry) },
                         onLongClick = { managedEntry = entry },
                         onOpenDetails = { onOpenDetails(entry) },
-                        onRemove = { LibraryStore.removeHistory(entry.anilistId, dismissRemoteSeed = true) },
+                        onRemove = { removingEntry = entry },
                         actionsRequester = actionTargets[index].requester,
                         cardRequester = itemFocusTargets[index].requester,
                         onActionsFocused = { focused -> actionsFocused = focused },
