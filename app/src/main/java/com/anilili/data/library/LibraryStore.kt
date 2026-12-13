@@ -506,7 +506,28 @@ object LibraryStore {
 
     fun isInWatchlist(anilistId: Int): Boolean = _watchlist.value.any { it.anilistId == anilistId }
 
-    fun toggleWatchlist(entry: WatchlistEntry) {
+    suspend fun toggleWatchlist(entry: WatchlistEntry, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { toggleWatchlistLegacy(entry) }
+        val captured = ticket ?: runtime.capture()
+        val sync = SettingsStore.syncSavedToAniList.value
+        val saved = runtime.mutate(captured) { account ->
+            val saved = legacyLibraryState().watchlist.none { it.anilistId == entry.anilistId }
+            changeLegacySaves(account, if (saved) listOf(entry) else emptyList(), if (saved) emptySet() else setOf(entry.anilistId), sync)
+            saved
+        }
+        scope.launch {
+            try {
+                runtime.awaitReady(captured)
+                ReleaseSyncScheduler.runNow(appContext)
+                if (sync && entry.anilistId > 0) com.anilili.data.remote.SimklTracker.saved(entry.anilistId, saved)
+                retryPendingSavedSync()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Saved title follow-up failed", error) }
+        }
+    }
+
+    internal fun toggleWatchlistLegacy(entry: WatchlistEntry) {
         val updated = if (isInWatchlist(entry.anilistId)) {
             _watchlist.value.filter { it.anilistId != entry.anilistId }
         } else {
@@ -559,6 +580,18 @@ object LibraryStore {
     fun syncSavedToRemote() {
         val service = AccountService.active ?: return
         if (!SettingsStore.syncSavedToAniList.value) return
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val ticket = runtime.capture()
+            scope.launch {
+                try {
+                    runtime.mutate(ticket) { account -> queueLegacySavedDelivery(account, legacyLibraryState().watchlist.map { it.anilistId }) }
+                    retryPendingSavedSync()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { DiagnosticsLog.throwable("Saved title delivery could not be queued", error) }
+            }
+            return
+        }
         val savedIds = _watchlist.value.map { it.anilistId }
         scope.launch {
             aniListSyncMutex.withLock {
@@ -593,6 +626,11 @@ object LibraryStore {
         CustomListStore.pushPending()
         val service = AccountService.active ?: return
         if (!SettingsStore.syncSavedToAniList.value) return
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            retryNativeSavedSync(runtime, runtime.capture(), service)
+            return
+        }
         val batch = pendingSavedSync.take(MAX_SAVED_SYNC_RETRIES_PER_RUN)
         if (batch.isEmpty()) return
         scope.launch {
@@ -625,6 +663,30 @@ object LibraryStore {
         }
     }
 
+    private fun retryNativeSavedSync(runtime: LegacyLibraryRuntime, ticket: LibraryWriteTicket, service: AccountService) {
+        scope.launch {
+            try {
+                aniListSyncMutex.withLock {
+                    val snapshot = runtime.snapshot(ticket)
+                    val savedIds = snapshot.watchlist.mapTo(mutableSetOf()) { it.anilistId }
+                    val delivered = mutableMapOf<Int, Boolean>()
+                    for (id in snapshot.pendingSavedSync.take(MAX_SAVED_SYNC_RETRIES_PER_RUN)) {
+                        runtime.awaitReady(ticket)
+                        val saved = id in savedIds
+                        try { pushSavedState(service, id, saved); delivered[id] = saved }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (error: Exception) { DiagnosticsLog.throwable("${service.label} saved sync failed id=$id", error) }
+                    }
+                    if (delivered.isNotEmpty()) {
+                        runtime.mutate(ticket) { account -> settleLegacySaves(account, delivered) }
+                        refreshRemoteLibrary(force = true)
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Saved title retry failed", error) }
+        }
+    }
+
     private fun markSavedSyncPending(anilistIds: Collection<Int>) {
         val updated = pendingSavedSync + anilistIds
         if (updated == pendingSavedSync) return
@@ -648,7 +710,23 @@ object LibraryStore {
      * addedAt; the whole batch syncs to the signed-in list service in one push rather than per
      * title. Returns how many entries were actually new.
      */
-    fun importWatchlist(entries: List<WatchlistEntry>): Int {
+    suspend fun importWatchlist(entries: List<WatchlistEntry>, ticket: LibraryWriteTicket? = null): Int {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val sync = SettingsStore.syncSavedToAniList.value
+            val captured = ticket ?: runtime.capture()
+            val added = runtime.mutate(captured) { account -> changeLegacySaves(account, entries, emptySet(), sync).size }
+            if (added > 0) scope.launch {
+                try { runtime.awaitReady(captured); ReleaseSyncScheduler.runNow(appContext); retryPendingSavedSync() }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { DiagnosticsLog.throwable("Imported saves follow-up failed", error) }
+            }
+            return added
+        }
+        return withContext(Dispatchers.IO) { importWatchlistLegacy(entries) }
+    }
+
+    private fun importWatchlistLegacy(entries: List<WatchlistEntry>): Int {
         val current = _watchlist.value
         val existing = current.mapTo(mutableSetOf()) { it.anilistId }
         val now = System.currentTimeMillis()
@@ -670,7 +748,7 @@ object LibraryStore {
      * the ones the account has since lost. [knownRemoteIds] and [previousRemoteIds] are what let
      * [mergeWatchlistEntries] tell a removal apart from a save that has simply never been pushed.
      */
-    fun hydrateWatchlistFromAniList(
+    private fun hydrateWatchlistFromAniList(
         entries: List<WatchlistEntry>,
         knownRemoteIds: Set<Int> = emptySet(),
         previousRemoteIds: Set<Int> = emptySet(),

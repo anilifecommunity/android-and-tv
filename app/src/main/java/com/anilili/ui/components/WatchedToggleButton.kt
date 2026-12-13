@@ -220,7 +220,7 @@ fun WatchedToggleButton(
                     if (!savedRowSurvivesMoveTo(status)) {
                         LibraryStore.watchlist.value
                             .firstOrNull { it.anilistId == anilistId }
-                            ?.let(LibraryStore::toggleWatchlist)
+                            ?.let { LibraryStore.toggleWatchlist(it, ticket) }
                     }
                     LibraryStore.refreshRemoteLibrary(force = true)
                     DiagnosticsLog.event(

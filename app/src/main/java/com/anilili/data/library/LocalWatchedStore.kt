@@ -168,7 +168,7 @@ object LocalWatchedStore {
         DiagnosticsLog.event("Local watched ${if (watched) "marked" else "cleared"} id=${entry.anilistId}")
         if (!watched) return
         LibraryStore.watchlist.value.firstOrNull { it.anilistId == entry.anilistId }
-            ?.let(LibraryStore::toggleWatchlist)
+            ?.let { LibraryStore.toggleWatchlist(it) }
         LibraryStore.removeHistory(entry.anilistId, dismissRemoteSeed = false)
     }
 
@@ -199,7 +199,7 @@ object LocalWatchedStore {
         write(listOf(entry) + _entries.value)
         DiagnosticsLog.event("Local watched marked id=$anilistId reason=finished episodes=${totalEpisodes ?: "unknown"}")
         // A finished title is not a save any more, as it stops being one on the account.
-        saved?.let(LibraryStore::toggleWatchlist)
+        saved?.let(LibraryStore::toggleWatchlistLegacy)
     }
 
     /** Merge marks from a backup; a title marked on both devices keeps this one's. */

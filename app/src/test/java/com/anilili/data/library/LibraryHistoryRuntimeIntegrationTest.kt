@@ -233,4 +233,41 @@ class LibraryHistoryRuntimeIntegrationTest {
         try { LibraryStore.setEpisodeWatched(42, 3.0, true, ticket = ticket); fail("Stale manual mark succeeded") } catch (_: StaleAccountScopeException) { }
         profile = "profile"; assertEquals(before, stored()); assertEquals(before.history, LibraryStore.history.value)
     }
+
+    @Test fun savedChoicesAndPendingDeliveryCommitTogetherAndNegativeCatalogueIdsStayLocal() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.toggleWatchlist(WatchlistEntry(42, "Saved title", null))
+        assertFalse(LibraryStore.isInWatchlist(42)); assertEquals(listOf(42), stored().pendingSavedSync)
+        LibraryStore.toggleWatchlist(WatchlistEntry(42, "Saved again", null))
+        assertTrue(LibraryStore.isInWatchlist(42)); assertEquals(listOf(42), stored().pendingSavedSync)
+        LibraryStore.toggleWatchlist(WatchlistEntry(-7, "Local catalogue", null))
+        assertTrue(LibraryStore.isInWatchlist(-7)); assertEquals(listOf(42), stored().pendingSavedSync)
+        assertEquals(stored().watchlist, LibraryStore.watchlist.value)
+    }
+
+    @Test fun bulkSaveIsAwaitedAtomicAndPreservesExistingOrderAndMetadata() = runBlocking<Unit> {
+        runtime.initialize(source)
+        assertEquals(2, LibraryStore.importWatchlist(listOf(WatchlistEntry(43, "New", null), WatchlistEntry(42, "Losing replacement", null),
+            WatchlistEntry(44, "Other", null), WatchlistEntry(43, "Duplicate", null))))
+        assertEquals(listOf(43, 44, 42), LibraryStore.watchlist.value.map { it.anilistId })
+        assertEquals("Saved title", LibraryStore.watchlist.value.last().title)
+        assertEquals(listOf(43, 44), stored().pendingSavedSync)
+        val before = stored(); failReadback = true
+        try { LibraryStore.importWatchlist(listOf(WatchlistEntry(45, "Not committed", null))); fail("Failed import succeeded") }
+        catch (_: IOException) { }
+        failReadback = false; assertEquals(before, stored()); assertEquals(before.watchlist, LibraryStore.watchlist.value)
+    }
+
+    @Test fun savedChoiceCannotPublishBeforeCommitOrFollowADifferentProfile() = runBlocking<Unit> {
+        runtime.initialize(source); val before = stored(); failReadback = true
+        try { LibraryStore.toggleWatchlist(WatchlistEntry(42, "Saved", null)); fail("Failed save succeeded") }
+        catch (_: IOException) { }
+        failReadback = false; assertEquals(before, stored()); assertEquals(before.watchlist, LibraryStore.watchlist.value)
+        val ticket = LibraryStore.captureWriteTicket(); profile = "other"
+        try { LibraryStore.toggleWatchlist(WatchlistEntry(42, "Saved", null), ticket); fail("Stale save succeeded") }
+        catch (_: StaleAccountScopeException) { }
+        try { LibraryStore.importWatchlist(listOf(WatchlistEntry(45, "Not committed", null)), ticket); fail("Stale import succeeded") }
+        catch (_: StaleAccountScopeException) { }
+        profile = "profile"; assertEquals(before, stored())
+    }
 }

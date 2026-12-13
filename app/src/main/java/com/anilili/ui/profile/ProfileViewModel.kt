@@ -194,6 +194,7 @@ class ProfileViewModel : ViewModel() {
         bytes: ByteArray,
         onProgress: (MalImportProgress) -> Unit = {},
     ): MalImportSummary = withContext(Dispatchers.IO) {
+        val libraryTicket = LibraryStore.captureWriteTicket()
         val startedAt = System.nanoTime()
         var stage = MalImportStage.PARSING
         DiagnosticsLog.event(
@@ -286,7 +287,7 @@ class ProfileViewModel : ViewModel() {
             reportMalImportProgress(onProgress, MalImportProgress(stage))
             // Nothing is written until every AniList batch succeeds. Cancellation or a timeout
             // therefore leaves the existing watchlist unchanged instead of half-imported.
-            val added = LibraryStore.importWatchlist(entries)
+            val added = LibraryStore.importWatchlist(entries, libraryTicket)
             val summary = MalImportSummary(
                 totalEntries = parsed.size,
                 added = added,
