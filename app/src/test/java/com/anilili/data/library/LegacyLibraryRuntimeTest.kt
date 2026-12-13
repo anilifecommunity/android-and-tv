@@ -1,0 +1,156 @@
+package com.anilili.data.library
+
+import android.app.Application
+import com.anilili.data.privacy.IncognitoMode
+import com.anilili.data.storage.*
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.serialization.encodeToString
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class LegacyLibraryRuntimeTest {
+    private lateinit var database: MediaDatabase
+    private val name = "library-runtime.db"
+    private var profile = "profile"
+    private val history = HistoryEntry(42, "Title", null, 3.0, provider = "chosen", category = "sub", updatedAt = 10,
+        positionMs = 30, durationMs = 1000, watchedEpisodes = setOf(1.0), inferredWatchedBefore = 3.0, unwatchedEpisodes = setOf(2.0))
+    private val source get() = LegacyMediaSnapshot(mapOf("history" to storageJson.encodeToString(listOf(history))))
+    private val published = CopyOnWriteArrayList<LegacyLibraryState>()
+    private val reads = AtomicInteger()
+    @Before fun open() = runBlocking<Unit> {
+        val context = RuntimeEnvironment.getApplication(); context.getDatabasePath(name).parentFile!!.mkdirs()
+        database = MediaDatabase(context, name)
+        IncognitoMode.init(context); assertTrue(IncognitoMode.set(false))
+    }
+    @After fun close() = runBlocking<Unit> { IncognitoMode.set(false); database.close(); RuntimeEnvironment.getApplication().deleteDatabase(name) }
+    private fun runtime(publish: (LegacyLibraryState) -> Unit = { published += it },
+        read: MediaDatabase.Transaction.() -> LegacyLibraryState = { reads.incrementAndGet(); legacyLibraryState() }) =
+        LegacyLibraryRuntime(database, { profile }, publish, read)
+    private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
+    private suspend fun all() = database.transaction("profile") { LocalCollection.entries.associateWith { entities(it, limit = 1000) } to outbox(true) }
+
+    @Test fun firstWriterWaitsForInitializationAndEveryPublishedViewAlreadyExistsOnDisk() = runBlocking<Unit> {
+        val owner = runtime(publish = { view ->
+            assertEquals(view, runBlocking { stored() })
+            published += view
+        })
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            owner.mutate { account -> changeLegacySaves(account, listOf(WatchlistEntry(7, "Saved", null)), emptySet(), false) }
+        }
+        assertFalse(pending.isCompleted); assertTrue(published.isEmpty())
+        owner.initialize(source)
+        assertEquals(setOf(7), pending.await()); assertEquals(listOf(7), published.last().watchlist.map { it.anilistId })
+        assertTrue(owner.readiness.value is LegacyLibraryReadiness.Ready)
+    }
+
+    @Test fun clockTicksPublishExactlyTheTypedViewWithoutWholeLibraryReads() = runBlocking<Unit> {
+        val owner = runtime(); owner.initialize(source)
+        assertEquals(1, reads.get())
+        for (number in listOf(3.0, 2.5, 0.0000001, 2_147_483_648.0) + (10..39).map(Int::toDouble)) {
+            assertTrue(owner.checkpoint(42, number, 777, 1000, false))
+            assertEquals(stored(), published.last())
+        }
+        assertEquals(1, reads.get())
+        val count = published.size; val revision = database.changes.value
+        assertFalse(owner.checkpoint(42, 39.0, 777, 1000, false))
+        assertEquals(count, published.size); assertEquals(revision, database.changes.value)
+        assertFalse(owner.checkpoint(42, 1.0, 800, 1000, false))
+        assertFalse(owner.checkpoint(42, 3.0, 800, 1000, true))
+        assertEquals(count, published.size); assertEquals(1, reads.get())
+    }
+
+    @Test fun outsideWriteIsLoadedOnceBeforeTheNextClockAndNoStateIsLost() = runBlocking<Unit> {
+        val owner = runtime(); owner.initialize(source)
+        val account = database.accountScope("profile")
+        database.transaction("profile") { changeLegacySaves(account, listOf(WatchlistEntry(7, "Outside", null)), emptySet(), false) }
+        assertTrue(owner.checkpoint(42, 3.0, 444, 1000, false))
+        assertEquals(2, reads.get()); assertEquals(stored(), published.last())
+        assertEquals(7, published.last().watchlist.single().anilistId)
+        assertTrue(owner.checkpoint(42, 3.0, 555, 1000, false)); assertEquals(2, reads.get())
+    }
+
+    @Test fun outsideCommitDuringPublicationCannotBeMistakenForTheOwnersOwnRevision() = runBlocking<Unit> {
+        val events = Channel<LegacyLibraryState>(Channel.UNLIMITED)
+        var inject = false
+        val account = database.accountScope("profile")
+        val owner = runtime(publish = { view ->
+            if (inject) {
+                inject = false
+                runBlocking { database.transaction("profile") {
+                    changeLegacySaves(account, listOf(WatchlistEntry(7, "Racing", null)), emptySet(), false)
+                } }
+            }
+            published += view; events.trySend(view)
+        })
+        owner.initialize(source)
+        val observer = launch(Dispatchers.Default) { owner.observeChanges() }
+        try {
+            inject = true
+            assertTrue(owner.checkpoint(42, 3.0, 888, 1000, false))
+            val caughtUp = withTimeout(5000) {
+                var view = events.receive()
+                while (view.watchlist.none { it.anilistId == 7 }) view = events.receive()
+                view
+            }
+            assertEquals(stored(), caughtUp); assertEquals(2, reads.get())
+        } finally { observer.cancelAndJoin(); events.close() }
+    }
+
+    @Test fun failedMutationOrReadbackPublishesNothingAndKeepsClaimedOperationsAcrossReopen() = runBlocking<Unit> {
+        var failRead = false
+        database.importLegacyProfile("profile", source)
+        val rows = database.transaction("profile") { LocalCollection.entries.flatMap { entities(it, limit = 1000) } }
+        database.transaction("profile") {
+            activateBinding(CloudBinding("account", "remote")); rows.forEach { put(it) }; claimOutbox()
+        }
+        val owner = runtime(read = { if (failRead) throw IOException("fixture readback"); reads.incrementAndGet(); legacyLibraryState() })
+        owner.initialize(source)
+        val ticket = owner.capture(); val before = all(); val count = published.size; val revision = database.changes.value
+        assertTrue(before.second.isNotEmpty()); assertTrue(before.second.all { it.sent })
+        failRead = true
+        try { owner.mutate(ticket) { account -> changeLegacySaves(account, listOf(WatchlistEntry(7, "Fail", null)), emptySet(), true) }
+            fail("Failed readback committed") } catch (_: IOException) { }
+        failRead = false
+        assertEquals(before, all()); assertEquals(count, published.size); assertEquals(revision, database.changes.value)
+        try { owner.mutate(ticket) { account ->
+            changeLegacySaves(account, listOf(WatchlistEntry(8, "Fail", null)), emptySet(), true)
+            throw IOException("fixture mutation")
+        }; fail("Interrupted write committed") } catch (_: IOException) { }
+        assertEquals(before, all()); assertEquals(count, published.size)
+        database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
+        assertEquals(before, all())
+    }
+
+    @Test fun failedInitializationCanRetryButOldTicketsAndWrongProfilesCannotWrite() = runBlocking<Unit> {
+        val owner = runtime(); val stale = owner.capture()
+        try { owner.initialize(LegacyMediaSnapshot(mapOf("history" to "not-json"))); fail("Invalid source initialized") }
+        catch (_: IllegalArgumentException) { }
+        assertTrue(owner.readiness.value is LegacyLibraryReadiness.Failed); assertTrue(published.isEmpty())
+        owner.initialize(source)
+        val before = all(); val count = published.size
+        try { owner.mutate(stale) { account -> changeLegacySaves(account, listOf(WatchlistEntry(7, "Stale", null)), emptySet(), false) }
+            fail("Old generation wrote") } catch (_: StaleAccountScopeException) { }
+        val ticket = owner.capture(); profile = "other"
+        try { owner.checkpoint(42, 3.0, 777, 1000, false, ticket); fail("Old profile wrote") } catch (_: StaleAccountScopeException) { }
+        profile = "profile"
+        assertEquals(before, all()); assertEquals(count, published.size)
+        val binding = CloudBinding("account", "remote")
+        database.transaction("profile") { activateBinding(binding) }
+        val bound = all()
+        try { owner.mutate(ticket) { account -> changeLegacySaves(account, listOf(WatchlistEntry(7, "Wrong account", null)), emptySet(), false) }
+            fail("Old binding wrote") } catch (_: StaleAccountScopeException) { }
+        assertEquals(bound, all()); assertEquals(count, published.size)
+    }
+}

@@ -1,6 +1,7 @@
 package com.anilili.data.library
 
 import com.anilili.data.model.MediaListEntry
+import java.math.BigDecimal
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +28,7 @@ data class EpisodeResume(
 
 /** Stable map key for an episode number: "7" for a whole one, "7.5" for a special. */
 internal fun episodeKey(number: Double): String =
-    if (number % 1.0 == 0.0) number.toInt().toString() else number.toString()
+    BigDecimal.valueOf(number).stripTrailingZeros().toPlainString()
 
 /** One "continue watching" record per anime — the last episode watched + resume position. */
 @Serializable

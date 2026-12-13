@@ -2,7 +2,6 @@ package com.anilili.data.storage
 
 import com.anilili.data.library.*
 import com.anilili.data.model.legacyAndroidAnimeRef
-import java.math.BigDecimal
 import java.security.MessageDigest
 import kotlinx.serialization.json.*
 
@@ -237,7 +236,7 @@ private fun setting(type: LocalCollection, key: String, value: JsonElement) =
     LocalEntity(type, buildJsonObject { put("key", key); put("value", value) })
 internal fun legacyOrdinal(number: Double): String {
     require(number.isFinite() && number >= 0)
-    return BigDecimal.valueOf(number).stripTrailingZeros().toPlainString().also { require(it.length <= 64) }
+    return episodeKey(number).also { require(it.length <= 64) }
 }
 private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
     .joinToString("") { "%02x".format(it) }
