@@ -17,7 +17,7 @@ import kotlinx.serialization.json.long
 
 /** Ephemeral permission for one originating profile/session, never persisted or sent to a provider. */
 class LibraryWriteTicket internal constructor(internal val profile: String, internal val generation: Long,
-    internal val account: AccountScope?) {
+    internal val account: AccountScope?, internal val tracker: com.anilili.data.auth.TrackerSession? = com.anilili.data.auth.AccountService.captureSession()) {
     override fun toString() = "LibraryWriteTicket"
 }
 
@@ -33,6 +33,7 @@ internal class LegacyLibraryRuntime(
     private val activeProfile: () -> String,
     private val publish: (LegacyLibraryState) -> Unit,
     private val readState: MediaDatabase.Transaction.() -> LegacyLibraryState = { legacyLibraryState() },
+    private val activeTracker: () -> com.anilili.data.auth.TrackerSession? = { com.anilili.data.auth.AccountService.captureSession() },
 ) {
     private val mutex = Mutex()
     private val _readiness = MutableStateFlow<LegacyLibraryReadiness>(LegacyLibraryReadiness.Loading)
@@ -44,7 +45,7 @@ internal class LegacyLibraryRuntime(
     fun capture(): LibraryWriteTicket {
         val profile = activeProfile()
         val ready = (_readiness.value as? LegacyLibraryReadiness.Ready)?.ticket
-        return LibraryWriteTicket(profile, generation, ready?.account?.takeIf { ready.profile == profile })
+        return LibraryWriteTicket(profile, generation, ready?.account?.takeIf { ready.profile == profile }, activeTracker())
     }
 
     suspend fun initialize(snapshot: LegacyMediaSnapshot) = initialize { snapshot }
@@ -60,7 +61,7 @@ internal class LegacyLibraryRuntime(
                 if (needsImport) database.importLegacyProfile(ticket.profile, loadSnapshot())
                 val loaded = database.transaction(ticket.profile) {
                     val account = accountScope()
-                    val session = LibraryWriteTicket(ticket.profile, ticket.generation, account)
+                    val session = LibraryWriteTicket(ticket.profile, ticket.generation, account, ticket.tracker)
                     verify(ticket, session)
                     Loaded(session, readState(), database.changes.value)
                 }
@@ -78,7 +79,10 @@ internal class LegacyLibraryRuntime(
 
     suspend fun awaitReady(ticket: LibraryWriteTicket = capture()): LibraryWriteTicket {
         return when (val state = readiness.first { it !is LegacyLibraryReadiness.Loading }) {
-            is LegacyLibraryReadiness.Ready -> state.ticket.also { verify(ticket, it) }
+            is LegacyLibraryReadiness.Ready -> state.ticket.let {
+                verify(ticket, it)
+                LibraryWriteTicket(it.profile, it.generation, it.account, ticket.tracker)
+            }
             is LegacyLibraryReadiness.Failed -> throw state.cause
             LegacyLibraryReadiness.Loading -> error("Unreachable library readiness")
         }
@@ -87,6 +91,7 @@ internal class LegacyLibraryRuntime(
     private fun verify(ticket: LibraryWriteTicket, session: LibraryWriteTicket) {
         if (ticket.generation != generation || session.generation != generation ||
             ticket.profile != activeProfile() || session.profile != ticket.profile ||
+            ticket.tracker != activeTracker() ||
             ticket.account != null && ticket.account != session.account) throw StaleAccountScopeException()
     }
 
@@ -95,7 +100,9 @@ internal class LegacyLibraryRuntime(
         if (ready is LegacyLibraryReadiness.Failed) throw ready.cause
         check(ready is LegacyLibraryReadiness.Ready) { "Local library is not ready" }
         verify(ticket, ready.ticket)
-        return ready.ticket
+        val current = LibraryWriteTicket(ready.ticket.profile, ready.ticket.generation, ready.ticket.account, ticket.tracker)
+        if (current.tracker != ready.ticket.tracker) _readiness.value = LegacyLibraryReadiness.Ready(current)
+        return current
     }
 
     suspend fun <T> mutate(ticket: LibraryWriteTicket = capture(), onCommitted: (T) -> Unit = {},
@@ -110,8 +117,9 @@ internal class LegacyLibraryRuntime(
                     val account = requireNotNull(current.account)
                     requireAccountScope(account)
                     val result = action(account)
+                    val state = readState()
                     verify(ticket, current)
-                    Commit(result, readState(), database.changes.value + if (changed) 1 else 0)
+                    Commit(result, state, database.changes.value + if (changed) 1 else 0)
                 }
                 publishCommitted(ticket, current, committed.state, committed.revision)
                 // Ephemeral snapshot metadata must advance under the same publication fence.
@@ -178,8 +186,15 @@ internal class LegacyLibraryRuntime(
     suspend fun observeChanges() {
         combine(database.changes, readiness) { revision, ready -> revision to ready }.collect { (revision, ready) ->
             if (ready is LegacyLibraryReadiness.Ready && revision > publishedRevision) {
-                try { refresh(ready.ticket) }
+                try { refresh(capture()) }
                 catch (error: CancellationException) { throw error }
+                catch (stale: StaleAccountScopeException) {
+                    try { refresh(capture()) }
+                    catch (error: CancellationException) { throw error }
+                    catch (error: Throwable) {
+                        if (ready.ticket.generation == generation) _readiness.value = LegacyLibraryReadiness.Failed(error)
+                    }
+                }
                 catch (error: Throwable) {
                     if (ready.ticket.generation == generation) _readiness.value = LegacyLibraryReadiness.Failed(error)
                 }

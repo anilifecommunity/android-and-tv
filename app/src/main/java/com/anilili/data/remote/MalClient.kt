@@ -239,12 +239,22 @@ class MalClient(
     private suspend fun get(url: String): String = execute(authed(url).get().build())
 
     private suspend fun authed(url: String): Request.Builder {
+        val context = kotlinx.coroutines.currentCoroutineContext()[com.anilili.data.auth.TrackerRequestContext]
+        context?.requireCurrent()
+        val origin = if (context != null) context.session else com.anilili.data.auth.AccountService.captureSession()
+        if ((context != null || origin != null) && origin?.service != com.anilili.data.auth.AccountService.MAL) throw com.anilili.data.storage.StaleAccountScopeException()
+        origin?.requireCurrent()
         val token = accessTokenProvider() ?: error("Not logged in to MyAnimeList")
+        origin?.requireCurrent()
         return Request.Builder().url(url.toHttpUrl()).header("Authorization", "Bearer $token")
+            .tag(com.anilili.data.auth.TrackerSession::class.java, origin)
     }
 
-    private fun execute(request: Request): String =
-        client.newCall(request).execute().use { response ->
+    private fun execute(request: Request): String {
+        val origin = request.tag(com.anilili.data.auth.TrackerSession::class.java)
+        origin?.requireCurrent()
+        return client.newCall(request).execute().use { response ->
+            origin?.requireCurrent()
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 DiagnosticsLog.event("MAL HTTP ${response.code} ${request.method} ${request.url.encodedPath}")
@@ -252,6 +262,7 @@ class MalClient(
             }
             text
         }
+    }
 
     companion object {
         private const val API = "https://api.myanimelist.net/v2"

@@ -136,6 +136,14 @@ object LibraryStore {
 
     internal fun captureWriteTicket(): LibraryWriteTicket? = nativeRuntime?.capture()
 
+    internal suspend fun <T> accountRequest(ticket: LibraryWriteTicket? = captureWriteTicket(), action: suspend () -> T): T {
+        val runtime = nativeRuntime
+        val captured = ticket ?: runtime?.capture()
+        if (runtime != null) runtime.awaitReady(requireNotNull(captured))
+        val tracker = if (captured == null) AccountService.captureSession() else captured.tracker
+        return com.anilili.data.auth.withTrackerSession(tracker, action)
+    }
+
     /** Called by the single runtime only after disk commit; no facade writes independently. */
     internal fun acceptCommitted(state: LegacyLibraryState) {
         _history.value = state.history; _watchlist.value = state.watchlist
@@ -674,7 +682,7 @@ object LibraryStore {
                     for (id in snapshot.pendingSavedSync.take(MAX_SAVED_SYNC_RETRIES_PER_RUN)) {
                         runtime.awaitReady(ticket)
                         val saved = id in savedIds
-                        try { pushSavedState(service, id, saved); delivered[id] = saved }
+                        try { accountRequest(ticket) { pushSavedState(service, id, saved) }; delivered[id] = saved }
                         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (error: Exception) { DiagnosticsLog.throwable("${service.label} saved sync failed id=$id", error) }
                     }
@@ -1046,7 +1054,7 @@ object LibraryStore {
             runCatching {
                 aniListSyncMutex.withLock {
                     var customListNames: List<String>? = null
-                    val entries = when (service) {
+                    val entries = accountRequest(ticket) { when (service) {
                         AccountService.ANILIST -> {
                             val viewerId = AuthManager.viewerId() ?: AppGraph.repository.viewer()?.id
                                 ?: error("Couldn't load your AniList account")
@@ -1058,7 +1066,7 @@ object LibraryStore {
                                 .distinctBy { it.id }
                         }
                         AccountService.MAL -> AppGraph.repository.malAnimeList()
-                    }
+                    } }
                     hydrateRemoteLibrary(entries, customListNames, service, ticket)
                     com.anilili.diagnostics.DiagnosticsLog.event(
                         "${service.label} library refreshed statuses=${_remoteStatuses.value.size}",

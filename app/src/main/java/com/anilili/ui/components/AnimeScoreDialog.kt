@@ -60,7 +60,7 @@ internal fun AnimeScoreDialog(
         DiagnosticsLog.event("List score requested service=${service.label} id=$anilistId score=$score")
         scope.launch {
             runCatching {
-                AppGraph.repository.updateAnimeListScore(anilistId, score)
+                LibraryStore.accountRequest(ticket) { AppGraph.repository.updateAnimeListScore(anilistId, score) }
                 LibraryStore.updateRemoteScore(anilistId, score, ticket)
             }.onSuccess {
                     onDismiss()

@@ -324,10 +324,10 @@ object CustomListStore {
                 if (sending.isEmpty) return@withLock
                 try {
                     if (runtime != null) runtime.awaitReady(requireNotNull(ticket))
-                    val kept = when (service) {
+                    val kept = LibraryStore.accountRequest(ticket) { when (service) {
                         AccountService.ANILIST -> pushToAniList(sending)
                         AccountService.MAL -> pushToMal(sending)
-                    }
+                    } }
                     if (runtime != null) runtime.mutate(requireNotNull(ticket)) { account -> settleLegacyListOps(account, sending, kept) }
                     else synchronized(this@CustomListStore) { commitListsAndOps(_lists.value, ops.minus(sending, kept)) }
                     settledOps = ops

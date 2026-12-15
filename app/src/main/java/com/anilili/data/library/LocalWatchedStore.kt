@@ -247,7 +247,7 @@ object LocalWatchedStore {
                     if (entry !in _entries.value) return@forEach
                     try {
                         if (runtime != null) runtime.awaitReady(requireNotNull(captured))
-                        AppGraph.repository.setAnimeWatched(entry.anilistId, true, entry.episodes)
+                        LibraryStore.accountRequest(captured) { AppGraph.repository.setAnimeWatched(entry.anilistId, true, entry.episodes) }
                         if (runtime != null) runtime.mutate(requireNotNull(captured)) { account ->
                             val state = legacyLibraryState()
                             replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == entry.anilistId } +

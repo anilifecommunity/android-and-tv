@@ -7,6 +7,8 @@ enum class AccountService(val label: String) {
     ;
 
     companion object {
+        internal fun captureSession(): TrackerSession? = AuthManager.session() ?: MalAuthManager.session()
+
         /** AniList wins if both somehow hold tokens (pre-MAL installs can only have AniList). */
         val active: AccountService?
             get() = when {

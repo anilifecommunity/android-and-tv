@@ -63,11 +63,11 @@ internal fun savedRowSurvivesMoveTo(status: String): Boolean = status == "PLANNI
  * the viewer asked for the title to be off their list and it is — so callers close on it either way,
  * and the repository's diagnostics event is what records which of the two happened.
  */
-internal suspend fun deleteAnimeListEntry(anilistId: Int, from: String): Result<Boolean> {
+internal suspend fun deleteAnimeListEntry(anilistId: Int, from: String,
+    ticket: com.anilili.data.library.LibraryWriteTicket? = LibraryStore.captureWriteTicket()): Result<Boolean> {
     DiagnosticsLog.event("List entry removal requested from=$from id=$anilistId")
-    val ticket = LibraryStore.captureWriteTicket()
     return runCatching {
-            val deleted = AppGraph.repository.deleteAnimeListEntry(anilistId)
+            val deleted = LibraryStore.accountRequest(ticket) { AppGraph.repository.deleteAnimeListEntry(anilistId) }
             LibraryStore.updateRemoteStatus(anilistId, null, ticket)
             LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
             LibraryStore.watchlist.value
@@ -195,10 +195,12 @@ fun AnimeListActionsDialog(
         )
         scope.launch {
             runCatching {
+                LibraryStore.accountRequest(libraryTicket) {
                 if (status == "COMPLETED" && completedMarksWatched) {
                     AppGraph.repository.setAnimeWatched(anilistId, true, totalEpisodes)
                 } else {
                     AppGraph.repository.updateAnimeListStatus(anilistId, status)
+                }
                 }
                     LibraryStore.updateRemoteStatus(anilistId, status, libraryTicket)
                     if (status != "CURRENT" && status != "REPEATING") {
@@ -238,7 +240,7 @@ fun AnimeListActionsDialog(
         deleting = true
         errorMessage = null
         scope.launch {
-            deleteAnimeListEntry(anilistId, from = kicker)
+            deleteAnimeListEntry(anilistId, from = kicker, ticket = libraryTicket)
                 .onSuccess {
                     onMoved()
                     onDismiss()

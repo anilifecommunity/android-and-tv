@@ -31,15 +31,21 @@ object AuthManager {
 
     private val _token = MutableStateFlow<String?>(null)
     val token = _token.asStateFlow()
+    private var generation = 0L
+    private var sessionKey: String? = null
 
+    @Synchronized
     fun init(context: Context) {
         appContext = context.applicationContext
         tokenStore = SecureTokenStore(appContext)
         pendingStore = SecureTokenStore(appContext, SecureTokenStore.KEY_ANILIST_PENDING_AUTH)
         _token.value = tokenStore.load()?.takeUnless(::isJwtExpired)
+        generation++
+        sessionKey = _token.value?.let(::trackerSessionKey)
         if (_token.value == null) tokenStore.clear()
     }
 
+    @Synchronized
     fun current(): String? {
         val value = _token.value ?: return null
         if (!isJwtExpired(value)) return value
@@ -48,6 +54,17 @@ object AuthManager {
     }
 
     val isLoggedIn: Boolean get() = current() != null
+    @Synchronized
+    internal fun session(): TrackerSession? {
+        current() ?: return null
+        return TrackerSession(AccountService.ANILIST, requireNotNull(sessionKey), generation)
+    }
+
+    @Synchronized
+    internal fun currentForSession(origin: TrackerSession): String {
+        if (session() != origin) throw com.anilili.data.storage.StaleAccountScopeException()
+        return requireNotNull(_token.value)
+    }
     val isConfigured: Boolean get() = CLIENT_ID.isNotBlank()
     fun viewerId(): Int? = current()?.let(::jwtSubject)
 
@@ -66,10 +83,13 @@ object AuthManager {
             .toString()
     }
 
+    @Synchronized
     fun setToken(token: String) {
         val normalized = token.trim()
         require(normalized.isNotEmpty()) { "AniList returned an empty token" }
         tokenStore.save(normalized)
+        generation++
+        sessionKey = trackerSessionKey(normalized)
         _token.value = normalized
         pendingStore.clear()
         AniListNotificationPushManager.clearDelivered(appContext)
@@ -126,10 +146,13 @@ object AuthManager {
         return validatedOAuthResult(url, OAuthService.ANILIST, expectedState, "access_token")
     }
 
+    @Synchronized
     private fun clearToken(scheduleSync: Boolean) {
         tokenStore.clear()
         pendingStore.clear()
         _token.value = null
+        generation++
+        sessionKey = null
         AniListNotificationPushManager.clearDelivered(appContext)
         if (scheduleSync) ReleaseSyncScheduler.runNow(appContext)
     }

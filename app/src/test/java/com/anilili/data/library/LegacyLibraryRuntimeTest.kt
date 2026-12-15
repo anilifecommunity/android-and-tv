@@ -42,6 +42,31 @@ class LegacyLibraryRuntimeTest {
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
     private suspend fun all() = database.transaction("profile") { LocalCollection.entries.associateWith { entities(it, limit = 1000) } to outbox(true) }
 
+    @Test fun trackerChangesRejectOldCallbacksButAdmitNewSessionsWithoutReimportingTheProfile() = runBlocking<Unit> {
+        var tracker: com.anilili.data.auth.TrackerSession? = null
+        var rotateDuringRead = false
+        val replacement = com.anilili.data.auth.TrackerSession(com.anilili.data.auth.AccountService.MAL, "replacement", 2)
+        val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, {
+            legacyLibraryState().also { if (rotateDuringRead) tracker = replacement }
+        }, activeTracker = { tracker })
+        owner.initialize(source); val guest = owner.capture()
+        tracker = com.anilili.data.auth.TrackerSession(com.anilili.data.auth.AccountService.ANILIST, "first", 1)
+        try { owner.mutate(guest) { account -> removeLegacyHistory(account, setOf(42)) }; fail("Old guest callback ran") }
+        catch (_: StaleAccountScopeException) { }
+        val observer = launch { owner.observeChanges() }
+        try {
+            owner.mutate { account -> changeLegacySaves(account, listOf(WatchlistEntry(7, "Saved", null)), emptySet(), false) }
+            yield(); assertTrue(owner.readiness.value is LegacyLibraryReadiness.Ready)
+            val before = stored(); rotateDuringRead = true
+            try { owner.mutate { account -> removeLegacyHistory(account, setOf(42)) }; fail("Changed tracker session committed") }
+            catch (_: StaleAccountScopeException) { }
+            rotateDuringRead = false
+            assertEquals(before, stored()); assertEquals(before, published.last())
+            owner.mutate { account -> removeLegacyHistory(account, setOf(42)) }
+            assertTrue(stored().history.isEmpty()); assertEquals(stored(), published.last())
+        } finally { observer.cancelAndJoin() }
+    }
+
     @Test fun snapshotMetadataAdvancesAfterCommittedPublicationAndNeverForARolledBackSnapshot() = runBlocking<Unit> {
         var broken = false
         val owner = runtime(read = { if (broken) throw IOException("Readback failed"); legacyLibraryState() })

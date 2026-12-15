@@ -2186,6 +2186,7 @@ private fun SavedAnimeCard(
     val context = LocalContext.current
     val poster = rememberPosterElements()
     val scope = rememberCoroutineScope()
+    val libraryTicket = remember(entry.id) { LibraryStore.captureWriteTicket() }
     val service = AccountService.active
     var actionsVisible by remember { mutableStateOf(false) }
     var confirmingDelete by remember(entry.id) { mutableStateOf(false) }
@@ -2222,7 +2223,7 @@ private fun SavedAnimeCard(
                     // flight would abandon it half-done — the entry gone from AniList, the device
                     // still showing it — and the refresh that fixes the grid is in here too.
                     withContext(NonCancellable) {
-                        deleteAnimeListEntry(entry.id, from = "my_library_card")
+                        deleteAnimeListEntry(entry.id, from = "my_library_card", ticket = libraryTicket)
                             .onSuccess { onListChanged() }
                             .onFailure { error ->
                                 // A poster has nowhere to put a sentence and the card stays exactly

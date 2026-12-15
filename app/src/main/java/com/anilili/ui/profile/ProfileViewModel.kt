@@ -100,7 +100,7 @@ class ProfileViewModel : ViewModel() {
             if (refresh && _profile.value is UiState.Success) _isRefreshing.value = true else _profile.value = UiState.Loading
             try {
                 var customListNames: List<String>? = null
-                val (viewer, allEntries) = when (service) {
+                val (viewer, allEntries) = LibraryStore.accountRequest(libraryTicket) { when (service) {
                     AccountService.ANILIST -> {
                         val viewer = repo.viewer() ?: error("Couldn't load your AniList profile")
                         val collection = repo.userAnimeList(viewer.id)
@@ -108,7 +108,7 @@ class ProfileViewModel : ViewModel() {
                         viewer to collection.allEntries()
                     }
                     AccountService.MAL -> repo.malViewer() to repo.malAnimeList()
-                }
+                } }
                 LibraryStore.hydrateRemoteLibrary(allEntries, customListNames, service, libraryTicket)
                 // Entries kept in custom lists only belong to no status section.
                 val entries = allEntries.filterNot { it.hiddenFromStatusLists }

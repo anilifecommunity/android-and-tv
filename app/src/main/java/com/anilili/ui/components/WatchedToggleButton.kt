@@ -210,7 +210,7 @@ fun WatchedToggleButton(
             )
             scope.launch {
                 runCatching {
-                    AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes)
+                    LibraryStore.accountRequest(ticket) { AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes) }
                     val status = if (target) "COMPLETED" else "CURRENT"
                     LibraryStore.updateRemoteStatus(anilistId, status, ticket)
                     if (target) LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)

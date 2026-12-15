@@ -60,9 +60,11 @@ class ListProgressSyncWorker(
         }
 
         return try {
+            LibraryStore.accountRequest(libraryTicket) {
             when (service) {
                 AccountService.MAL -> syncMal(anilistId, progress, totalEpisodes, libraryTicket)
                 AccountService.ANILIST -> syncAniList(anilistId, progress, resolvedTotal(anilistId, totalEpisodes), libraryTicket)
+            }
             }
             Result.success()
         } catch (error: CancellationException) {
