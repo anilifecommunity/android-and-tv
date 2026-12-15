@@ -43,7 +43,8 @@ internal fun MediaBackup.prepare(): PreparedMediaBackup {
         require(bytes <= AppBackup.MAX_SOURCE_BYTES) { "Backup is too large" }
         val collection = LocalCollection.entries.firstOrNull { it.name == row.collection }
         require(collection in backupCollections) { "Unsupported backup collection" }
-        LocalEntity(requireNotNull(collection), row.value).also(::validateBackupEntity)
+        // Freeze caller-owned JSON containers as well as validating values.
+        LocalEntity(requireNotNull(collection), storageJson.parseToJsonElement(row.value.toString()).jsonObject).also(::validateBackupEntity)
     }
     require(entities.distinctBy { it.collection to it.key }.size == entities.size) { "Duplicate backup records" }
     val byKey = entities.associateBy { it.collection to it.key }
@@ -55,16 +56,20 @@ internal fun MediaBackup.prepare(): PreparedMediaBackup {
             LocalCollection.ANIME_LOCAL -> {
                 val role = row.value.getValue("role").jsonPrimitive.content
                 val ref = row.ref
-                if (role in setOf("saved", "watched", "history")) requireRow(LocalCollection.LIBRARY, "${ref!!.kind}:${ref.mediaKey}")
+                if (role in setOf("saved", "watched", "history")) {
+                    val library = requireRow(LocalCollection.LIBRARY, "${ref!!.kind}:${ref.mediaKey}")
+                    if (role != "history") require(library.value[if (role == "saved") "savedAt" else "watchedAt"]?.jsonPrimitive?.longOrNull != null)
+                }
                 if (role == "history") {
                     val library = requireRow(LocalCollection.LIBRARY, "${ref!!.kind}:${ref.mediaKey}")
                     val unit = library.value.getValue("currentUnitId").jsonPrimitive.content
+                    require(unit.startsWith("legacy-episode:") && legacyOrdinal(unit.removePrefix("legacy-episode:").toDouble()) == unit.removePrefix("legacy-episode:"))
                     requireRow(LocalCollection.PROGRESS, "${ref.kind}:${ref.mediaKey}:unit:$unit")
                 }
                 if (role == "unit") requireRow(LocalCollection.PROGRESS,
                     "${ref!!.kind}:${ref.mediaKey}:unit:${row.value.getValue("unitId").jsonPrimitive.content}")
-                if (role == "list-alias") requireRow(LocalCollection.LIST, requireNotNull(row.parentId))
-                if (role == "member") requireRow(LocalCollection.LIST_MEMBER, "${row.parentId}:${ref!!.kind}:${ref.mediaKey}")
+                if (role == "list-alias") require(requireRow(LocalCollection.LIST, requireNotNull(row.parentId)).value["createdAt"]?.jsonPrimitive?.longOrNull != null)
+                if (role == "member") require(requireRow(LocalCollection.LIST_MEMBER, "${row.parentId}:${ref!!.kind}:${ref.mediaKey}").value["addedAt"]?.jsonPrimitive?.longOrNull != null)
             }
             else -> Unit
         }
