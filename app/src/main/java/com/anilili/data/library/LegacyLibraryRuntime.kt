@@ -41,6 +41,7 @@ internal class LegacyLibraryRuntime(
     @Volatile private var generation = 0L
     @Volatile private var publishedRevision = -1L
     private var cache: LegacyLibraryState? = null
+    private var preparedInitialization: Loaded? = null
     private var publishedTrackerIdentity: String? = null
     /** Memory-only facade metadata, reset under the same committed publication fence. */
     internal var onTrackerChanged: () -> Unit = {}
@@ -51,9 +52,9 @@ internal class LegacyLibraryRuntime(
         return LibraryWriteTicket(profile, generation, ready?.account?.takeIf { ready.profile == profile }, activeTracker())
     }
 
-    suspend fun initialize(snapshot: LegacyMediaSnapshot) = initialize { snapshot }
+    suspend fun initialize(snapshot: LegacyMediaSnapshot, deferReadiness: Boolean = false) = initialize(deferReadiness) { snapshot }
 
-    suspend fun initialize(loadSnapshot: suspend () -> LegacyMediaSnapshot) = withContext(Dispatchers.IO) {
+    suspend fun initialize(deferReadiness: Boolean = false, loadSnapshot: suspend () -> LegacyMediaSnapshot) = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (_readiness.value is LegacyLibraryReadiness.Ready) return@withLock
             if (_readiness.value is LegacyLibraryReadiness.Failed) generation++
@@ -71,14 +72,49 @@ internal class LegacyLibraryRuntime(
                     verify(ticket, session)
                     Loaded(session, state, database.changes.value + if (changed) 1 else 0)
                 }
-                publishCommitted(ticket, loaded.ticket, loaded.state, loaded.revision)
-                _readiness.value = LegacyLibraryReadiness.Ready(loaded.ticket)
+                if (deferReadiness) preparedInitialization = loaded
+                else {
+                    publishCommitted(ticket, loaded.ticket, loaded.state, loaded.revision)
+                    _readiness.value = LegacyLibraryReadiness.Ready(loaded.ticket)
+                }
             } catch (error: Throwable) {
+                preparedInitialization = null
                 _readiness.value = LegacyLibraryReadiness.Failed(error)
                 throw error
             }
         }
     }
+
+    /** Startup settings have been applied; now admit writers and publish the prepared native view. */
+    internal suspend fun finishInitialization(onReady: () -> Unit = {}) = withContext(Dispatchers.IO) { mutex.withLock {
+        if (_readiness.value is LegacyLibraryReadiness.Ready) { onReady(); return@withLock }
+        try {
+            val prepared = requireNotNull(preparedInitialization) { "Native library has not been prepared" }
+            val ticket = prepared.ticket
+            withContext(NonCancellable) {
+                val loaded = database.transaction(ticket.profile) {
+                    val current = LibraryWriteTicket(ticket.profile, ticket.generation, accountScope(), ticket.tracker)
+                    verify(ticket, current)
+                    val state = if (database.changes.value == prepared.revision) prepared.state else readState()
+                    verify(ticket, current)
+                    Loaded(current, state, database.changes.value)
+                }
+                publishCommitted(ticket, loaded.ticket, loaded.state, loaded.revision)
+                preparedInitialization = null
+                _readiness.value = LegacyLibraryReadiness.Ready(loaded.ticket)
+                onReady()
+            }
+        } catch (error: Throwable) {
+            preparedInitialization = null
+            _readiness.value = LegacyLibraryReadiness.Failed(error)
+            throw error
+        }
+    } }
+
+    internal suspend fun failInitialization(error: Throwable) = withContext(Dispatchers.IO) { mutex.withLock {
+        preparedInitialization = null
+        _readiness.value = LegacyLibraryReadiness.Failed(error)
+    } }
 
     suspend fun awaitReady(ticket: LibraryWriteTicket = capture()): LibraryWriteTicket {
         return when (val state = readiness.first { it !is LegacyLibraryReadiness.Loading }) {

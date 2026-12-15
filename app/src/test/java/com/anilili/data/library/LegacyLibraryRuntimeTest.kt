@@ -42,6 +42,34 @@ class LegacyLibraryRuntimeTest {
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
     private suspend fun all() = database.transaction("profile") { LocalCollection.entries.associateWith { entities(it, limit = 1000) } to outbox(true) }
 
+    @Test fun preparedStartupAdmitsNoWriterOrViewUntilSettingsFinishAndIncludesInterveningNativeChanges() = runBlocking<Unit> {
+        val owner = runtime(); owner.initialize(source, deferReadiness = true)
+        assertTrue(owner.readiness.value is LegacyLibraryReadiness.Loading); assertTrue(published.isEmpty())
+        val writer = async(start = CoroutineStart.UNDISPATCHED) { owner.mutate { account -> removeLegacyHistory(account, setOf(42)) } }
+        assertFalse(writer.isCompleted)
+        database.transaction("profile") { changeLegacySaves(accountScope(), listOf(WatchlistEntry(7, "External native row", null)), emptySet(), false) }
+        var signaled = false
+        owner.finishInitialization {
+            assertEquals(listOf(7), published.last().watchlist.map { it.anilistId })
+            signaled = true
+        }
+        writer.await()
+        assertTrue(signaled); assertTrue(stored().history.isEmpty())
+        assertEquals(stored(), published.last())
+    }
+
+    @Test fun preparedStartupCannotPublishAnotherProfileAndRetryDoesNotRecaptureOldPreferences() = runBlocking<Unit> {
+        val owner = runtime(); var captures = 0
+        owner.initialize(deferReadiness = true) { captures++; source }
+        profile = "other"
+        try { owner.finishInitialization(); fail("Wrong profile published prepared data") } catch (_: StaleAccountScopeException) { }
+        assertTrue(published.isEmpty()); assertTrue(owner.readiness.value is LegacyLibraryReadiness.Failed)
+        profile = "profile"
+        owner.initialize(deferReadiness = true) { captures++; error("Recovery input was read twice") }
+        owner.finishInitialization()
+        assertEquals(1, captures); assertEquals(stored(), published.single())
+    }
+
     private fun tracker(key: Char, generation: Long = 1L) = com.anilili.data.auth.TrackerSession(
         com.anilili.data.auth.AccountService.ANILIST, key.toString().repeat(64), generation)
 

@@ -35,6 +35,8 @@ import com.anilili.data.model.WatchedFilter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.cancel
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -1347,37 +1350,76 @@ object SettingsStore {
     private val _preferredProvider = MutableStateFlow(DEFAULT_PREFERRED_PROVIDER)
     val preferredProvider = _preferredProvider.asStateFlow()
     private val loaded = MutableStateFlow(false)
+    private var initializationJob: Job? = null
+    private var startupHooks: SettingsStartupHooks? = null
+    private var captureGate: CaptureBeforeWritesDataStore? = null
 
-    fun init(context: Context) {
+    fun init(context: Context) = init(context, null)
+
+    internal fun init(context: Context, hooks: SettingsStartupHooks?) {
         val app = context.applicationContext
         appContext = app
         conservativeMemory = hasConservativeMemoryBudget(app)
-        store = PreferenceDataStoreFactory.create(
+        val actor = PreferenceDataStoreFactory.create(
             scope = scope,
             produceFile = { app.preferencesDataStoreFile("anilili_settings") },
         )
-        scope.launch {
+        startupHooks = hooks
+        captureGate = if (hooks == null) null else CaptureBeforeWritesDataStore(actor)
+        store = captureGate ?: actor
+        if (hooks != null) loaded.value = false
+        startInitialization()
+    }
+
+    /** Retry the failed pipeline, not a second DataStore factory for the same file. */
+    internal fun retryInitialization() {
+        check(startupHooks != null) { "Native settings startup is not configured" }
+        loaded.value = false
+        startInitialization()
+    }
+
+    private fun startInitialization() {
+        initializationJob?.cancel()
+        val hooks = startupHooks
+        val gate = captureGate
+        initializationJob = scope.launch {
+          try {
+            hooks?.beforeMigrations?.invoke { store.data.first() }
+            gate?.allowWrites()
+            suspend fun step(name: String, action: suspend () -> Unit) {
+                try { action() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (error: Throwable) {
+                    if (hooks != null) throw error
+                    CrashReporter.logNonFatal(name, error)
+                }
+            }
             // Before the first read is applied, so a switched-to profile never shows the previous
             // profile's copy of these for a frame.
             com.anilili.data.profiles.Profiles.outgoingSettingsFile?.let { outgoing ->
-                runCatching { carryDeviceSettings(outgoing) }
-                    .onFailure { CrashReporter.logNonFatal("Device settings carry-over failed", it) }
+                step("Device settings carry-over failed") { carryDeviceSettings(outgoing) }
             }
-            runCatching { migrateLegacyPreferences(app) }
-                .onFailure { CrashReporter.logNonFatal("Settings migration failed", it) }
-            runCatching { store.edit(::migrateLayoutPreferences) }
-                .onFailure { CrashReporter.logNonFatal("Layout migration failed", it) }
-            runCatching { store.edit(::normalizeContentSelection) }
-                .onFailure { CrashReporter.logNonFatal("Content availability migration failed", it) }
-            runCatching { seedHoldToSpeedFromLegacyGestures() }
-                .onFailure { CrashReporter.logNonFatal("Hold-to-speed seed failed", it) }
+            step("Settings migration failed") { migrateLegacyPreferences(appContext) }
+            step("Layout migration failed") { store.edit(::migrateLayoutPreferences) }
+            step("Content availability migration failed") { store.edit(::normalizeContentSelection) }
+            step("Hold-to-speed seed failed") { seedHoldToSpeedFromLegacyGestures() }
+            var announcedReady = false
             store.data
                 .catch { error ->
-                    // A settings read must never take the process down; fall back to defaults.
+                    if (hooks != null) throw error
                     if (error !is IOException) CrashReporter.logNonFatal("Settings read failed", error)
                     emit(emptyPreferences())
                 }
-                .collect(::applyPreferences)
+                .collect { preferences ->
+                    applyPreferences(preferences, announceLoaded = hooks == null)
+                    if (!announcedReady) { announcedReady = true; hooks?.ready?.invoke() }
+                    if (hooks != null) loaded.value = true
+                }
+          } catch (cancelled: CancellationException) { throw cancelled }
+          catch (error: Throwable) {
+              if (hooks != null) hooks.failed(error)
+              else CrashReporter.logNonFatal("Settings initialization failed", error)
+          }
         }
     }
 
@@ -2163,6 +2205,31 @@ object SettingsStore {
         }
     }
 
+    /** Exact supported safe fields only; private/device-specific settings keep their current owner. */
+    internal fun captureLegacySnapshot(preferences: Preferences, library: Map<String, *>, legacySettings: Map<String, *>) =
+        com.anilili.data.storage.captureLegacyMedia(library, buildJsonObject {
+            fun boolean(key: Preferences.Key<Boolean>, legacyName: String? = null): Boolean? = preferences[key]
+                ?: legacyName?.let { name -> legacySettings[name]?.let { require(it is Boolean); it } }
+            boolean(AUTOPLAY, "autoplay")?.let { put("autoPlayNext", JsonPrimitive(it)) }
+            boolean(PREFER_DUB, "prefer_dub")?.let { put("defaultAudioMode", JsonPrimitive(if (it) "DUB" else "SUB")) }
+            boolean(AUTO_SKIP_FILLER)?.let { put("skipFiller", JsonPrimitive(it)) }
+            boolean(SHOW_SKIP_BUTTON)?.let { put("showSkipButton", JsonPrimitive(it)) }
+            boolean(HIDE_ADULT_CONTENT)?.let { put("hideAdultContent", JsonPrimitive(it)) }
+            boolean(SUBTITLES_WITH_DUB)?.let { put("subtitlesOnDub", JsonPrimitive(it)) }
+            boolean(SUBTITLES_BY_DEFAULT)?.let { put("showSubtitlesByDefault", JsonPrimitive(it)) }
+            preferences[SKIP_BUTTON_SECONDS]?.let { put("skipSeconds", JsonPrimitive(it)) }
+            preferences[WATCHED_THRESHOLD_PERCENT]?.let { put("watchedThreshold", JsonPrimitive(it)) }
+            val quality = when (preferences[DEFAULT_QUALITY]) {
+                "auto" -> "auto"
+                "360" -> "360p"
+                "480" -> "480p"
+                "720" -> "720p"
+                "1080" -> "1080p"
+                else -> null // Highest is an Android-only choice; never turn it into Auto.
+            }
+            quality?.let { put("defaultQuality", JsonPrimitive(it)) }
+        }, preferences[LIBRARY_VIEW_NAMES], preferences[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS])
+
     /**
      * Make this device's settings the ones in [values], and report how many landed.
      *
@@ -2258,7 +2325,7 @@ object SettingsStore {
         edgeStyle = CaptionEdgeStyle.fromStored(prefs[CAPTION_EDGE_STYLE]),
     )
 
-    private fun applyPreferences(prefs: Preferences) {
+    private fun applyPreferences(prefs: Preferences, announceLoaded: Boolean = true) {
         _autoplay.value = prefs[AUTOPLAY] ?: true
         _playOnOpen.value = prefs[PLAY_ON_OPEN] ?: true
         _openEpisodesInExternalPlayer.value = prefs[OPEN_EPISODES_IN_EXTERNAL_PLAYER] ?: false
@@ -2387,7 +2454,7 @@ object SettingsStore {
         _playerClock.value = prefs[PLAYER_CLOCK] ?: true
         _tvDoubleBackToExit.value = prefs[TV_DOUBLE_BACK_TO_EXIT] ?: true
         _lastWorkingPipeOrigin.value = prefs[LAST_PIPE_ORIGIN].orEmpty()
-        loaded.value = true
+        if (announceLoaded) loaded.value = true
     }
 
     /** Copies [DEVICE_KEYS] from the profile just switched away from into the live file. */
@@ -2416,15 +2483,16 @@ object SettingsStore {
         if (current[MIGRATED] == true) return
         val legacy = context.getSharedPreferences("anilili_settings", Context.MODE_PRIVATE)
         store.edit { prefs ->
-            prefs[AUTOPLAY] = legacy.getBoolean("autoplay", true)
-            prefs[AUTO_SYNC] = legacy.getBoolean("auto_sync_anilist", true)
-            prefs[PREFER_DUB] = legacy.getBoolean("prefer_dub", false)
-            prefs[RELEASE_NOTIFICATIONS] = true
-            prefs[SYNC_SAVED_TO_ANILIST] = true
-            prefs[AUTO_SKIP_INTRO_OUTRO] = false
+            if (prefs[AUTOPLAY] == null) prefs[AUTOPLAY] = legacy.getBoolean("autoplay", true)
+            if (prefs[AUTO_SYNC] == null) prefs[AUTO_SYNC] = legacy.getBoolean("auto_sync_anilist", true)
+            if (prefs[PREFER_DUB] == null) prefs[PREFER_DUB] = legacy.getBoolean("prefer_dub", false)
+            if (prefs[RELEASE_NOTIFICATIONS] == null) prefs[RELEASE_NOTIFICATIONS] = true
+            if (prefs[SYNC_SAVED_TO_ANILIST] == null) prefs[SYNC_SAVED_TO_ANILIST] = true
+            if (prefs[AUTO_SKIP_INTRO_OUTRO] == null) prefs[AUTO_SKIP_INTRO_OUTRO] = false
             prefs[MIGRATED] = true
         }
-        legacy.edit().clear().apply()
+        // Only these three values were consumed; unrelated legacy input is not ours to erase.
+        legacy.edit().remove("autoplay").remove("auto_sync_anilist").remove("prefer_dub").apply()
     }
 
     /**
