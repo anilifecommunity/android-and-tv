@@ -737,7 +737,13 @@ internal fun holdToSpeedSeed(stored: Boolean?, legacyPlayerGestures: Boolean?): 
 /** Transactional DataStore preferences shared by playback and the Library settings UI. */
 object SettingsStore {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val acceptedWrites = ProfileSettingsWrites(scope) { error ->
+        DiagnosticsLog.throwable("Settings change remains unsaved", error)
+    }
+    private lateinit var profileStore: ProfileSettingsDataStore
     private lateinit var store: DataStore<Preferences>
+
+    private fun launchWrite(write: suspend () -> Unit) { acceptedWrites.enqueue(write) }
 
     /** Held only to re-ask the television question once the persisted half of it has been read. */
     @Volatile private var appContext: Context? = null
@@ -1310,7 +1316,7 @@ object SettingsStore {
     fun setHiddenMalTags(value: Set<String>) {
         val normalized = value.map(String::trim).filterTo(sortedSetOf()) { it.isNotEmpty() }
         _hiddenMalTags.value = normalized
-        scope.launch { store.edit { it[HIDDEN_MAL_TAGS] = normalized.joinToString(",") } }
+        launchWrite { store.edit { it[HIDDEN_MAL_TAGS] = normalized.joinToString(",") } }
     }
 
     /** Empty keeps every discovered language visible; otherwise only this shortlist gets chips. */
@@ -1371,7 +1377,8 @@ object SettingsStore {
         )
         startupHooks = hooks
         captureGate = if (hooks == null) null else CaptureBeforeWritesDataStore(actor)
-        store = captureGate ?: actor
+        profileStore = ProfileSettingsDataStore(captureGate ?: actor)
+        store = profileStore
         if (hooks != null) loaded.value = false
         startInitialization()
     }
@@ -1443,7 +1450,7 @@ object SettingsStore {
 
     fun setBrowseHideWatched(value: WatchedFilter) {
         _browseHideWatched.value = value
-        scope.launch { store.edit { it[BROWSE_HIDE_WATCHED] = value.storedValue } }
+        launchWrite { store.edit { it[BROWSE_HIDE_WATCHED] = value.storedValue } }
     }
     fun setPauseDetailsOverlay(value: Boolean) = save(PAUSE_DETAILS_OVERLAY, value, _pauseDetailsOverlay)
     fun setAutoSyncAniList(value: Boolean) = save(AUTO_SYNC, value, _autoSyncAniList)
@@ -1459,23 +1466,23 @@ object SettingsStore {
     fun setSkipButtonSeconds(seconds: Int) {
         val clamped = seconds.coerceIn(SKIP_BUTTON_MIN_SECONDS, SKIP_BUTTON_MAX_SECONDS)
         _skipButtonSeconds.value = clamped
-        scope.launch { store.edit { it[SKIP_BUTTON_SECONDS] = clamped } }
+        launchWrite { store.edit { it[SKIP_BUTTON_SECONDS] = clamped } }
     }
     fun setWatchedThresholdPercent(percent: Int) {
         val clamped = percent.coerceIn(WATCHED_THRESHOLD_MIN_PERCENT, WATCHED_THRESHOLD_MAX_PERCENT)
         _watchedThresholdPercent.value = clamped
-        scope.launch { store.edit { it[WATCHED_THRESHOLD_PERCENT] = clamped } }
+        launchWrite { store.edit { it[WATCHED_THRESHOLD_PERCENT] = clamped } }
     }
     fun setDefaultPlaybackSpeed(speed: Float) {
         val clamped = coercePlaybackSpeed(speed)
         _defaultPlaybackSpeed.value = clamped
-        scope.launch { store.edit { it[DEFAULT_PLAYBACK_SPEED_KEY] = clamped } }
+        launchWrite { store.edit { it[DEFAULT_PLAYBACK_SPEED_KEY] = clamped } }
     }
     fun setHoldToSpeedEnabled(value: Boolean) = save(HOLD_TO_SPEED_ENABLED, value, _holdToSpeedEnabled)
     fun setHoldPlaybackSpeed(speed: Float) {
         val clamped = coercePlaybackSpeed(speed)
         _holdPlaybackSpeed.value = clamped
-        scope.launch { store.edit { it[HOLD_PLAYBACK_SPEED] = clamped } }
+        launchWrite { store.edit { it[HOLD_PLAYBACK_SPEED] = clamped } }
     }
     fun setHideAdultContent(value: Boolean) = save(HIDE_ADULT_CONTENT, value, _hideAdultContent)
     fun setBlurEpisodeImages(value: Boolean) = save(BLUR_EPISODE_IMAGES, value, _blurEpisodeImages)
@@ -1484,12 +1491,12 @@ object SettingsStore {
     fun setShowSeriesLogos(value: Boolean) = save(SHOW_SERIES_LOGOS, value, _showSeriesLogos)
     fun setSecondaryAudioLanguage(value: PreferredAudioLanguage) {
         _secondaryAudioLanguage.value = value
-        scope.launch { store.edit { it[SECONDARY_AUDIO_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[SECONDARY_AUDIO_LANGUAGE] = value.storedValue } }
     }
 
     fun setSecondarySubtitleLanguage(value: PreferredSubtitleLanguage) {
         _secondarySubtitleLanguage.value = value
-        scope.launch { store.edit { it[SECONDARY_SUBTITLE_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[SECONDARY_SUBTITLE_LANGUAGE] = value.storedValue } }
     }
 
     fun setShowLoadingOverlay(value: Boolean) = save(SHOW_LOADING_OVERLAY, value, _showLoadingOverlay)
@@ -1512,7 +1519,7 @@ object SettingsStore {
         }
         _subtitlesByDefault.value = subtitlesByDefault
         _subtitlesWithDub.value = subtitlesWithDub
-        scope.launch {
+        launchWrite {
             store.edit { prefs ->
                 prefs[SUBTITLES_BY_DEFAULT] = subtitlesByDefault
                 prefs[SUBTITLES_WITH_DUB] = subtitlesWithDub
@@ -1526,7 +1533,7 @@ object SettingsStore {
     fun setDiagnosticDetail(value: DiagnosticDetail) {
         _diagnosticDetail.value = value
         DiagnosticsLog.setCaptureMode(value.storedValue)
-        scope.launch { store.edit { it[DIAGNOSTIC_DETAIL] = value.storedValue } }
+        launchWrite { store.edit { it[DIAGNOSTIC_DETAIL] = value.storedValue } }
     }
     fun setStaticAppChrome(value: Boolean) = save(STATIC_APP_CHROME, value, _staticAppChrome)
     fun setGlass(section: GlassSection, value: Boolean) =
@@ -1535,7 +1542,7 @@ object SettingsStore {
     /** Every [GlassSection] at once, in one write, for the section's master switch. */
     fun setAllGlass(value: Boolean) {
         _glass.values.forEach { it.value = value }
-        scope.launch { store.edit { prefs -> GLASS_KEYS.values.forEach { prefs[it] = value } } }
+        launchWrite { store.edit { prefs -> GLASS_KEYS.values.forEach { prefs[it] = value } } }
     }
     fun setSearchAsYouType(value: Boolean) = save(SEARCH_AS_YOU_TYPE, value, _searchAsYouType)
     fun setVideoLaunchIntro(value: Boolean) = save(VIDEO_LAUNCH_INTRO, value, _videoLaunchIntro)
@@ -1544,7 +1551,7 @@ object SettingsStore {
 
     fun setDiscordStatus(value: DiscordStatus) {
         _discordStatus.value = value
-        scope.launch { store.edit { it[DISCORD_STATUS] = value.storedValue } }
+        launchWrite { store.edit { it[DISCORD_STATUS] = value.storedValue } }
     }
 
     fun setCaptionBackgroundOpacity(percent: Int) =
@@ -1612,7 +1619,7 @@ object SettingsStore {
             else put(animeId, delayMs.coerceIn(-MAX_CAPTION_DELAY_MS, MAX_CAPTION_DELAY_MS))
         }.toMap()
         _persistentCaptionDelays.value = next
-        scope.launch { store.edit { it[PERSISTENT_CAPTION_DELAYS] = encodePersistentCaptionDelays(next) } }
+        launchWrite { store.edit { it[PERSISTENT_CAPTION_DELAYS] = encodePersistentCaptionDelays(next) } }
     }
 
     fun setScheduleCalendarView(value: Boolean) =
@@ -1620,75 +1627,75 @@ object SettingsStore {
 
     fun setHomeTab(value: String) {
         _homeTab.value = value
-        scope.launch { store.edit { it[HOME_TAB] = value } }
+        launchWrite { store.edit { it[HOME_TAB] = value } }
     }
 
     fun setDefaultQuality(value: DefaultQuality) {
         _defaultQuality.value = value
-        scope.launch { store.edit { it[DEFAULT_QUALITY] = value.storedValue } }
+        launchWrite { store.edit { it[DEFAULT_QUALITY] = value.storedValue } }
     }
 
     fun setPreferredAudioLanguage(value: PreferredAudioLanguage) {
         _preferredAudioLanguage.value = value
-        scope.launch { store.edit { it[PREFERRED_AUDIO_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[PREFERRED_AUDIO_LANGUAGE] = value.storedValue } }
     }
 
     fun setPreferredSubtitleLanguage(value: PreferredSubtitleLanguage) {
         _preferredSubtitleLanguage.value = value
-        scope.launch { store.edit { it[PREFERRED_SUBTITLE_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[PREFERRED_SUBTITLE_LANGUAGE] = value.storedValue } }
     }
 
     /** Blank restores "follow the device"; anything else is normalised the way the API wants it. */
     fun setSubtitleSearchLanguages(value: String) {
         val normalized = normalizeSubtitleLanguages(value)
         _subtitleSearchLanguages.value = normalized
-        scope.launch { store.edit { it[SUBTITLE_SEARCH_LANGUAGES] = normalized } }
+        launchWrite { store.edit { it[SUBTITLE_SEARCH_LANGUAGES] = normalized } }
     }
 
     fun setPlayerContentScale(value: PlayerContentScale) {
         _playerContentScale.value = value
-        scope.launch { store.edit { it[PLAYER_CONTENT_SCALE] = value.storedValue } }
+        launchWrite { store.edit { it[PLAYER_CONTENT_SCALE] = value.storedValue } }
     }
 
     fun setPlaybackBufferSize(value: PlaybackBufferSize) {
         _playbackBufferSize.value = value
-        scope.launch { store.edit { it[PLAYBACK_BUFFER_SIZE] = value.storedValue } }
+        launchWrite { store.edit { it[PLAYBACK_BUFFER_SIZE] = value.storedValue } }
     }
 
     fun setVideoCacheSize(value: VideoCacheSize) {
         _videoCacheSize.value = value
-        scope.launch { store.edit { it[VIDEO_CACHE_SIZE] = value.storedValue } }
+        launchWrite { store.edit { it[VIDEO_CACHE_SIZE] = value.storedValue } }
     }
 
     fun setUiScale(value: UiScale) {
         _uiScale.value = value
-        scope.launch { store.edit { it[UI_SCALE] = value.storedValue } }
+        launchWrite { store.edit { it[UI_SCALE] = value.storedValue } }
     }
 
     fun setTvOverscanPercent(value: Int) {
         val clamped = value.coerceIn(0, MAX_TV_OVERSCAN_PERCENT)
         _tvOverscanPercent.value = clamped
-        scope.launch { store.edit { it[TV_OVERSCAN_PERCENT] = clamped } }
+        launchWrite { store.edit { it[TV_OVERSCAN_PERCENT] = clamped } }
     }
 
     fun setThemeBackground(value: ThemeBackground) {
         _themeBackground.value = value
-        scope.launch { store.edit { it[THEME_BACKGROUND] = value.storedValue } }
+        launchWrite { store.edit { it[THEME_BACKGROUND] = value.storedValue } }
     }
 
     fun setThemeAccent(value: ThemeAccent) {
         _themeAccent.value = value
-        scope.launch { store.edit { it[THEME_ACCENT] = value.storedValue } }
+        launchWrite { store.edit { it[THEME_ACCENT] = value.storedValue } }
     }
 
     fun setThemeStyle(value: ThemeStyle) {
         _themeStyle.value = value
-        scope.launch { store.edit { it[THEME_STYLE] = value.storedValue } }
+        launchWrite { store.edit { it[THEME_STYLE] = value.storedValue } }
     }
 
     fun setThemeContrast(value: ThemeContrast) {
         _themeContrast.value = value
-        scope.launch { store.edit { it[THEME_CONTRAST] = value.storedValue } }
+        launchWrite { store.edit { it[THEME_CONTRAST] = value.storedValue } }
     }
 
     fun setPlayerAccent(value: Boolean) = save(PLAYER_ACCENT, value, _playerAccent)
@@ -1698,7 +1705,7 @@ object SettingsStore {
     /** Chooses which kind of background is drawn; the stored anime and image are left as they are. */
     fun setAppBackdropSource(value: AppBackdropSource) {
         _appBackdropSource.value = value
-        scope.launch { store.edit { it[APP_BACKDROP_SOURCE] = value.storedValue } }
+        launchWrite { store.edit { it[APP_BACKDROP_SOURCE] = value.storedValue } }
     }
 
     /** Stores [url] (one of [title]'s backdrops) and makes the anime backdrop the background. */
@@ -1706,7 +1713,7 @@ object SettingsStore {
         _appBackdropAnimeUrl.value = url
         _appBackdropAnimeTitle.value = title
         _appBackdropSource.value = AppBackdropSource.ANIME
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[APP_BACKDROP_ANIME_URL] = url
                 if (title == null) it.remove(APP_BACKDROP_ANIME_TITLE) else it[APP_BACKDROP_ANIME_TITLE] = title
@@ -1719,7 +1726,7 @@ object SettingsStore {
     fun setAppBackdropImage(url: String) {
         _appBackdropImage.value = url
         _appBackdropSource.value = AppBackdropSource.IMAGE
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[APP_BACKDROP_IMAGE] = url
                 it[APP_BACKDROP_SOURCE] = AppBackdropSource.IMAGE.storedValue
@@ -1729,7 +1736,7 @@ object SettingsStore {
 
     fun setAppBackdropDim(value: AppBackdropDim) {
         _appBackdropDim.value = value
-        scope.launch { store.edit { it[APP_BACKDROP_DIM] = value.storedValue } }
+        launchWrite { store.edit { it[APP_BACKDROP_DIM] = value.storedValue } }
     }
 
     fun setAppBackdropBlur(value: Boolean) = save(APP_BACKDROP_BLUR, value, _appBackdropBlur)
@@ -1775,7 +1782,7 @@ object SettingsStore {
         val opaque = argb or 0xFF000000.toInt()
         _themeCustomSeed.value = opaque
         _themeAccent.value = ThemeAccent.CUSTOM
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[THEME_CUSTOM_SEED] = opaque
                 it[THEME_ACCENT] = ThemeAccent.CUSTOM.storedValue
@@ -1792,7 +1799,7 @@ object SettingsStore {
         _themeAccent.value = preset.accent
         _themeStyle.value = preset.style
         _themeContrast.value = preset.contrast
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[THEME_BACKGROUND] = preset.background.storedValue
                 it[THEME_ACCENT] = preset.accent.storedValue
@@ -1809,7 +1816,7 @@ object SettingsStore {
         _themeStyle.value = ThemeStyle.VIVID
         _themeContrast.value = ThemeContrast.STANDARD
         _playerAccent.value = false
-        scope.launch {
+        launchWrite {
             store.edit {
                 it.remove(THEME_BACKGROUND)
                 it.remove(THEME_ACCENT)
@@ -1822,12 +1829,12 @@ object SettingsStore {
 
     fun setFormFactorPreference(value: FormFactorPreference) {
         _formFactorPreference.value = value
-        scope.launch { store.edit { it[FORM_FACTOR_PREFERENCE] = value.storedValue } }
+        launchWrite { store.edit { it[FORM_FACTOR_PREFERENCE] = value.storedValue } }
     }
 
     fun setAppLayoutMode(value: AppLayoutMode) {
         _appLayoutMode.value = value
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[APP_LAYOUT_MODE] = value.storedValue
                 it[APP_LAYOUT_MIGRATION_VERSION] = 1
@@ -1935,19 +1942,19 @@ object SettingsStore {
 
     fun setLibraryViewNames(value: String) {
         _libraryViewNames.value = value
-        scope.launch { store.edit { it[LIBRARY_VIEW_NAMES] = value } }
+        launchWrite { store.edit { it[LIBRARY_VIEW_NAMES] = value } }
     }
 
     fun setHiddenLibraryCustomListKeys(value: String) {
         _hiddenLibraryCustomListKeys.value = value
-        scope.launch { store.edit { it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS] = value } }
+        launchWrite { store.edit { it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS] = value } }
     }
 
     fun renameHiddenLibraryList(fromKey: String, toKey: String? = null) {
         _hiddenLibraryCustomListKeys.value = updatedHiddenLibraryListKeys(
             _hiddenLibraryCustomListKeys.value, fromKey, toKey,
         )
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS] = updatedHiddenLibraryListKeys(
                     it[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS].orEmpty(), fromKey, toKey,
@@ -1965,7 +1972,7 @@ object SettingsStore {
     fun setDohProvider(value: DohProvider) {
         _dohProvider.value = value
         AppDns.select(value)
-        scope.launch { store.edit { it[DOH_PROVIDER] = value.storedValue } }
+        launchWrite { store.edit { it[DOH_PROVIDER] = value.storedValue } }
     }
 
     /**
@@ -1977,54 +1984,54 @@ object SettingsStore {
         if (_leanbackLauncherSeen.value) return
         pendingLeanbackLaunch = true
         _leanbackLauncherSeen.value = true
-        if (::store.isInitialized && initializationJob?.isActive == true) scope.launch { store.edit { it[LEANBACK_LAUNCHER_SEEN] = true } }
+        if (::store.isInitialized && initializationJob?.isActive == true) launchWrite { store.edit { it[LEANBACK_LAUNCHER_SEEN] = true } }
     }
 
     fun setDownloadHardSubsOnly(value: Boolean) = save(DOWNLOAD_HARD_SUBS_ONLY, value, _downloadHardSubsOnly)
 
     fun setDownloadQuality(value: DownloadQuality) {
         _downloadQuality.value = value
-        scope.launch { store.edit { it[DOWNLOAD_QUALITY] = value.storedValue } }
+        launchWrite { store.edit { it[DOWNLOAD_QUALITY] = value.storedValue } }
     }
 
     fun setExternalPlayerPackage(value: String) {
         _externalPlayerPackage.value = value
-        scope.launch { store.edit { it[EXTERNAL_PLAYER_PACKAGE] = value } }
+        launchWrite { store.edit { it[EXTERNAL_PLAYER_PACKAGE] = value } }
     }
 
     fun setDownloadDestination(value: DownloadDestination) {
         _downloadDestination.value = value
-        scope.launch { store.edit { it[DOWNLOAD_DESTINATION] = value.storedValue } }
+        launchWrite { store.edit { it[DOWNLOAD_DESTINATION] = value.storedValue } }
     }
 
     fun setEpisodeLayout(value: EpisodeLayout) {
         _episodeLayout.value = value
-        scope.launch { store.edit { it[EPISODE_LAYOUT] = value.storedValue } }
+        launchWrite { store.edit { it[EPISODE_LAYOUT] = value.storedValue } }
     }
 
     fun setEpisodeOrder(value: EpisodeOrder) {
         _episodeOrder.value = value
-        scope.launch { store.edit { it[EPISODE_ORDER] = value.storedValue } }
+        launchWrite { store.edit { it[EPISODE_ORDER] = value.storedValue } }
     }
 
     fun setRelatedLayout(value: RelatedLayout) {
         _relatedLayout.value = value
-        scope.launch { store.edit { it[RELATED_LAYOUT] = value.storedValue } }
+        launchWrite { store.edit { it[RELATED_LAYOUT] = value.storedValue } }
     }
 
     fun setEpisodeDrawerLayout(value: EpisodeLayout) {
         _episodeDrawerLayout.value = value
-        scope.launch { store.edit { it[EPISODE_DRAWER_LAYOUT] = value.storedValue } }
+        launchWrite { store.edit { it[EPISODE_DRAWER_LAYOUT] = value.storedValue } }
     }
 
     fun setMenuLanguage(value: MenuLanguage) {
         _menuLanguage.value = value
-        scope.launch { store.edit { it[MENU_LANGUAGE] = value.storedValue } }
+        launchWrite { store.edit { it[MENU_LANGUAGE] = value.storedValue } }
     }
 
     fun setClockFormat(value: ClockFormat) {
         _clockFormat.value = value
-        scope.launch { store.edit { it[CLOCK_FORMAT] = value.storedValue } }
+        launchWrite { store.edit { it[CLOCK_FORMAT] = value.storedValue } }
     }
     /** Normalises, de-duplicates and caps a priority list, then mirrors the head into [preferredProvider]. */
     private fun applyServerPriority(value: List<String>) {
@@ -2045,12 +2052,12 @@ object SettingsStore {
 
     fun setPlayerGestures(value: Boolean) {
         _playerGestures.value = value
-        scope.launch { store.edit { it[PLAYER_GESTURES] = value } }
+        launchWrite { store.edit { it[PLAYER_GESTURES] = value } }
     }
 
     fun setPlayerSeekGesture(value: Boolean) {
         _playerSeekGesture.value = value
-        scope.launch { store.edit { it[PLAYER_SEEK_GESTURE] = value } }
+        launchWrite { store.edit { it[PLAYER_SEEK_GESTURE] = value } }
     }
 
     /**
@@ -2060,34 +2067,34 @@ object SettingsStore {
     fun setPlayerBrightness(value: Float) {
         val clamped = coercePlayerBrightness(value)
         _playerBrightness.value = clamped
-        scope.launch { store.edit { it[PLAYER_BRIGHTNESS] = clamped } }
+        launchWrite { store.edit { it[PLAYER_BRIGHTNESS] = clamped } }
     }
 
     fun setPlayerStatusBar(value: Boolean) {
         _playerStatusBar.value = value
-        scope.launch { store.edit { it[PLAYER_STATUS_BAR] = value } }
+        launchWrite { store.edit { it[PLAYER_STATUS_BAR] = value } }
     }
 
     fun setPlayerClock(value: Boolean) {
         _playerClock.value = value
-        scope.launch { store.edit { it[PLAYER_CLOCK] = value } }
+        launchWrite { store.edit { it[PLAYER_CLOCK] = value } }
     }
 
     fun setTvDoubleBackToExit(value: Boolean) {
         _tvDoubleBackToExit.value = value
-        scope.launch { store.edit { it[TV_DOUBLE_BACK_TO_EXIT] = value } }
+        launchWrite { store.edit { it[TV_DOUBLE_BACK_TO_EXIT] = value } }
     }
 
     fun setLastWorkingPipeOrigin(value: String) {
         if (_lastWorkingPipeOrigin.value == value) return
         _lastWorkingPipeOrigin.value = value
-        scope.launch { store.edit { it[LAST_PIPE_ORIGIN] = value } }
+        launchWrite { store.edit { it[LAST_PIPE_ORIGIN] = value } }
     }
 
     fun setServerPriority(value: List<String>) {
         applyServerPriority(value)
         val stored = _serverPriority.value.joinToString(",")
-        scope.launch { store.edit { it[SERVER_PRIORITY] = stored } }
+        launchWrite { store.edit { it[SERVER_PRIORITY] = stored } }
     }
 
     /**
@@ -2107,7 +2114,7 @@ object SettingsStore {
         applyServerPriority(_serverPriority.value.filterNot { it in disabled })
         val storedDisabled = disabled.joinToString(",")
         val storedPriority = _serverPriority.value.joinToString(",")
-        scope.launch {
+        launchWrite {
             store.edit {
                 it[DISABLED_PROVIDERS] = storedDisabled
                 it[SERVER_PRIORITY] = storedPriority
@@ -2119,21 +2126,21 @@ object SettingsStore {
         val normalized = SourceFilterLanguage.entries.filterTo(linkedSetOf()) { it in value }
         _preferredSourceLanguages.value = normalized
         val stored = encodeSourceFilterLanguages(normalized)
-        scope.launch { store.edit { it[PREFERRED_SOURCE_LANGUAGES] = stored } }
+        launchWrite { store.edit { it[PREFERRED_SOURCE_LANGUAGES] = stored } }
     }
 
     fun setHiddenPosterElements(value: Set<PosterElement>) {
         val normalized = PosterElement.entries.filterTo(linkedSetOf()) { it in value }
         _hiddenPosterElements.value = normalized
         val stored = encodeHiddenPosterElements(normalized)
-        scope.launch { store.edit { it[HIDDEN_POSTER_ELEMENTS] = stored } }
+        launchWrite { store.edit { it[HIDDEN_POSTER_ELEMENTS] = stored } }
     }
 
     /** Null resets Home to the app's default order, and keeps following it. */
     fun setHomeLayout(value: String?) {
         val normalized = value?.takeIf(String::isNotBlank)
         _homeLayout.value = normalized
-        scope.launch {
+        launchWrite {
             store.edit { if (normalized == null) it.remove(HOME_LAYOUT) else it[HOME_LAYOUT] = normalized }
         }
     }
@@ -2155,6 +2162,30 @@ object SettingsStore {
     /** Guarantees cold-start consumers see the persisted preference instead of the in-memory default. */
     suspend fun awaitLoaded() {
         loaded.first { it }
+    }
+
+    internal suspend fun quiesceForProfileSwitch() = restoreMutex.withLock {
+        awaitLoaded()
+        acceptedWrites.quiesce()
+        try {
+            val barrier = java.util.UUID.randomUUID().toString()
+            profileStore.quiesce { before -> before.toMutablePreferences().apply { this[SETTINGS_WRITE_BARRIER] = barrier } }
+            awaitAppliedBarrier(barrier)
+        } catch (error: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) { profileStore.resume(); acceptedWrites.resume() }
+            throw error
+        }
+    }
+
+    internal suspend fun resumeAfterFailedProfileSwitch() {
+        profileStore.resume()
+        acceptedWrites.resume()
+    }
+
+    private suspend fun awaitAppliedBarrier(barrier: String) {
+        val result = combine(appliedWriteBarrier, initializationFailure) { marker, failure -> marker to failure }
+            .first { (marker, failure) -> marker == barrier || failure != null }
+        result.second?.let { throw it }
     }
 
     internal suspend fun isExtensionSourceEnabled(ownerKey: String): Boolean {
@@ -2288,9 +2319,7 @@ object SettingsStore {
         }
         // The same actor/collector applies every restored setting before tracker/login follow-ups.
         // Later ordinary edits retain the marker, so StateFlow conflation cannot strand this wait.
-        val result = combine(appliedWriteBarrier, initializationFailure) { marker, failure -> marker to failure }
-            .first { (marker, failure) -> marker == barrier || failure != null }
-        result.second?.let { throw it }
+        awaitAppliedBarrier(barrier)
         applied
     }
 
@@ -2350,13 +2379,13 @@ object SettingsStore {
 
     private fun save(key: Preferences.Key<Boolean>, value: Boolean, state: MutableStateFlow<Boolean>) {
         state.value = value
-        scope.launch { store.edit { it[key] = value } }
+        launchWrite { store.edit { it[key] = value } }
     }
 
     private fun editCaptionStyle(transform: (CaptionStyle) -> CaptionStyle) {
         val next = transform(_captionStyle.value)
         _captionStyle.value = next
-        scope.launch {
+        launchWrite {
             store.edit { prefs ->
                 prefs[CAPTION_BACKGROUND_OPACITY] = next.backgroundOpacityPercent
                 prefs[CAPTION_BACKGROUND_COLOR] = next.backgroundColor.storedValue

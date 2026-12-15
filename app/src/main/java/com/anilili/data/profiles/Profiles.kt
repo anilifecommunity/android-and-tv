@@ -16,7 +16,6 @@ import com.anilili.data.backup.AppBackup
 import com.anilili.data.backup.prepare
 import com.anilili.diagnostics.DiagnosticsLog
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -86,7 +85,6 @@ object Profiles {
     private const val KEY_REMOVALS = "pending_profile_removals_v1"
     private const val KEY_RECOVERY = "pending_profile_recovery_v1"
     private const val PROFILE_DIR = "profiles"
-    private const val SETTINGS_WRITE_GRACE_MS = 400L
     const val MAX_PROFILES = 5
     const val MAX_NAME_LENGTH = 20
     const val MASTER_CODE_LENGTH = 8
@@ -115,6 +113,8 @@ object Profiles {
     private var removals = emptyList<PendingProfileRemoval>()
     private val _removingIds = MutableStateFlow<Set<String>>(emptySet())
     val removingIds = _removingIds.asStateFlow()
+    private val _restartRequired = MutableStateFlow(false)
+    internal val restartRequired = _restartRequired.asStateFlow()
     private val _pendingRecovery = MutableStateFlow<PendingProfileRecovery?>(null)
     internal val pendingRecovery = _pendingRecovery.asStateFlow()
     private lateinit var appContext: Context
@@ -555,36 +555,68 @@ object Profiles {
         check(prefs.getString(KEY_PENDING, null) == null) { "A profile restart is already pending" }
         if (id == _activeId.value || _profiles.value.none { it.id == id }) return@withLock false
         DiagnosticsLog.event("Profiles switch requested to=$id")
-        withContext(Dispatchers.IO) {
-            // Progress still queued for the outgoing account would otherwise run after the restart
-            // and be delivered to whoever is signed in then — the next profile's account.
-            runCatching { ListProgressSyncWorker.cancelAll(appContext) }
-                .onFailure { DiagnosticsLog.throwable("Profiles list-progress cancel failed", it) }
-            runCatching { com.anilili.data.remote.SimklSyncWorker.cancelAll(appContext) }
-                .onFailure { DiagnosticsLog.throwable("Profiles Simkl sync cancel failed", it) }
-            // The launcher's Continue Watching row is the outgoing person's.
-            WatchNextManager.removeAll(appContext)
-            // An empty commit waits for every queued apply() on that file, so the snapshot in the next
-            // process sees what was last written rather than what was last flushed.
-            PROFILE_PREFS.forEach { name ->
-                if (!appContext.getSharedPreferences(name, Context.MODE_PRIVATE).edit().commit()) {
-                    throw IOException("Profile changes could not be saved")
+        var settingsPaused = false
+        var restartWriteAttempted = false
+        try {
+            com.anilili.data.AppGraph.awaitApplicationReady(appContext)
+            withContext(Dispatchers.Main.immediate) { com.anilili.playback.PlaybackService.pauseForProfileSwitch() }
+            com.anilili.data.library.LibraryStore.quiescePlaybackForProfileSwitch()
+            com.anilili.data.AppGraph.quiesceSourceProgressForProfileSwitch()
+            SettingsStore.quiesceForProfileSwitch()
+            settingsPaused = true
+            withContext(Dispatchers.IO) {
+                // Durable native progress stays with its original profile. The remaining legacy
+                // Simkl worker cancellation is replaced by scoped delivery in the C04 audit.
+                ListProgressSyncWorker.cancelProfile(appContext, storageProfileId)
+                com.anilili.data.remote.SimklSyncWorker.cancelAll(appContext)
+                WatchNextManager.removeAll(appContext)
+                // An empty commit also awaits older apply() writes to each outgoing file.
+                PROFILE_PREFS.forEach { name ->
+                    if (!appContext.getSharedPreferences(name, Context.MODE_PRIVATE).edit().commit()) {
+                        throw IOException("Profile changes could not be saved")
+                    }
                 }
             }
-            // Settings saves are fire-and-forget DataStore writes; a change made a moment ago
-            // (the picker is one press from Settings) gets time to land before the process goes.
-            delay(SETTINGS_WRITE_GRACE_MS)
-            if (!prefs.edit().putString(KEY_PENDING, id).remove(KEY_SWITCH_SAVED).commit()) {
-                throw IOException("Profile switch request could not be saved")
+            // Once recorded, finish the handoff even if the picker coroutine is cancelled.
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                withContext(Dispatchers.IO) {
+                    restartWriteAttempted = true
+                    if (!prefs.edit().putString(KEY_PENDING, id).remove(KEY_SWITCH_SAVED).commit()) {
+                        throw IOException("Profile switch request could not be saved")
+                    }
+                }
+                activity.startActivity(
+                    Intent(activity, ProfileRestartActivity::class.java)
+                        .putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid())
+                        .putExtra(ProfileRestartActivity.EXTRA_LEANBACK_SEEN, SettingsStore.leanbackLauncherSeen.value),
+                )
+                activity.finishAffinity()
             }
+            true
+        } catch (error: Throwable) {
+            withContext(NonCancellable) {
+                val originalStillOwnsFiles = !restartWriteAttempted || withContext(Dispatchers.IO) {
+                    prefs.edit().remove(KEY_PENDING).remove(KEY_SWITCH_SAVED).commit()
+                }
+                if (originalStillOwnsFiles) {
+                    if (settingsPaused) SettingsStore.resumeAfterFailedProfileSwitch()
+                    com.anilili.data.library.LibraryStore.resumePlaybackAfterFailedProfileSwitch()
+                } else {
+                    _restartRequired.value = true
+                    throw IOException("Profile restart could not finish. Restart Anilife before changing settings.", error)
+                }
+            }
+            throw error
         }
-        activity.startActivity(
-            Intent(activity, ProfileRestartActivity::class.java)
-                .putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid())
-                .putExtra(ProfileRestartActivity.EXTRA_LEANBACK_SEEN, SettingsStore.leanbackLauncherSeen.value),
-        )
+    }
+
+    /** No live file swap: the next process reads the actual durable switch journal. */
+    internal fun restartAfterFailedSwitch(activity: Activity) {
+        check(_restartRequired.value) { "A restart is not required" }
+        activity.startActivity(Intent(activity, ProfileRestartActivity::class.java)
+            .putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid())
+            .putExtra(ProfileRestartActivity.EXTRA_LEANBACK_SEEN, SettingsStore.leanbackLauncherSeen.value))
         activity.finishAffinity()
-        true
     }
 
     internal fun hashPin(pin: String, salt: String = newSalt()): String {

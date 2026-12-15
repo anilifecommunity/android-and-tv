@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun ApplicationStartupGate(activity: Activity, onReady: () -> Unit, content: @Composable () -> Unit) {
     val state by AppGraph.applicationStartupState.collectAsState()
+    val restartRequired by Profiles.restartRequired.collectAsState()
     val screens = rememberSaveableStateHolder()
     var admitted by remember(state) { mutableStateOf(false) }
     LaunchedEffect(state) {
@@ -48,7 +49,20 @@ internal fun ApplicationStartupGate(activity: Activity, onReady: () -> Unit, con
             runCatching { com.anilili.playback.PlaybackService.pauseActivePlayback() }
         }
     }
-    if (state is LibraryStartupState.Ready && admitted) screens.SaveableStateProvider("ready-app", content)
+    if (restartRequired) {
+        var message by remember { mutableStateOf<String?>(null) }
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Restart Anilife", style = MaterialTheme.typography.headlineMedium)
+                MidnightHelper("The profile switch couldn't finish saving. Restart to check the saved profiles safely.")
+                MidnightFilledAction("Restart Anilife", onClick = {
+                    try { Profiles.restartAfterFailedSwitch(activity) }
+                    catch (_: Exception) { message = "Restart couldn't open. Close and reopen Anilife." }
+                }, destructive = false)
+                message?.let { MidnightInlineNotice(it, tone = MidnightNoticeTone.WARNING) }
+            }
+        }
+    } else if (state is LibraryStartupState.Ready && admitted) screens.SaveableStateProvider("ready-app", content)
     else ApplicationStartupScreen(activity, state, AppGraph::retryApplicationStartup)
 }
 

@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -287,6 +288,18 @@ fun DownloadedEpisodeScreen(
     val currentMetadata by rememberUpdatedState(playable?.metadata)
     val currentNext by rememberUpdatedState(nextEpisode)
     val currentStreamUrl by rememberUpdatedState(playable?.stream?.url)
+
+    SideEffect {
+        historyWriter.beforeQuiesce = {
+            val meta = currentMetadata
+            val number = meta?.episodeNumber?.trim()?.toDoubleOrNull()
+            val clock = currentStreamUrl?.let(PlaybackService::positionForStream)
+            if (meta != null && number != null && clock != null && clock.first > 0L) {
+                seedOfflineHistory()
+                historyWriter.submit { ticket -> LibraryStore.updateProgress(meta.anilistId, number, clock.first, clock.second, ticket) }
+            }
+        }
+    }
 
     var chromeVisible by remember { mutableStateOf(!device.isTv) }
 

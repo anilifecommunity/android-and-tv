@@ -1043,6 +1043,16 @@ class PlaybackService : MediaSessionService() {
         }?.let { player -> player.currentMediaItem?.mediaId?.let { Triple(it,
             player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L)) } }
 
+        /** Main-thread final sample; never borrow the clock of a newly selected stream. */
+        internal fun positionForStream(url: String): Pair<Long, Long>? = activePlayer?.takeIf {
+            it.currentMediaItem?.mediaId == url
+        }?.let { it.currentPosition.coerceAtLeast(0L) to it.duration.coerceAtLeast(0L) }
+
+        internal fun pauseForProfileSwitch() {
+            suppressMediaButtonResume = true
+            activePlayer?.pause() // A profile restart must also settle a cast route.
+        }
+
         internal fun stopSourcePlayback(key: String) {
             if (activeSourceProxyKey == key) {
                 stopActivePlayback()

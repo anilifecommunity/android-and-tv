@@ -1,5 +1,7 @@
 package com.anilili.ui.watch
 
+import com.anilili.playback.PlaybackService
+
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -364,7 +366,7 @@ class WatchViewModel : ViewModel() {
         DiagnosticsLog.throwable("Playback history save failed", error)
         val data = (_state.value as? UiState.Success)?.data
         if (data != null) _state.value = UiState.Success(data.copy(notice = "Playback progress could not be saved. Check storage, then retry."))
-    }
+    }.also { it.beforeQuiesce = ::commitPlaybackPosition }
 
     /** Live status line for the initial loading screen ("main source is down, trying others…"). */
     private val _loadingStatus = MutableStateFlow<String?>(null)
@@ -2053,6 +2055,11 @@ class WatchViewModel : ViewModel() {
      */
     fun commitPlaybackPosition() {
         val data = (_state.value as? UiState.Success)?.data ?: return
+        data.chosenStream?.url?.let(PlaybackService::positionForStream)?.let { (position, duration) ->
+            lastKnownNumber = data.current.number
+            lastKnownPositionMs = position
+            lastKnownDurationMs = duration
+        }
         val number = lastKnownNumber ?: return
         if (number != data.current.number || lastKnownPositionMs <= 0) return
         lastProgressSave = System.currentTimeMillis()

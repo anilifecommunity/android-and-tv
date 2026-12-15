@@ -118,19 +118,21 @@ object AppGraph {
     internal val sourceLists by lazy { com.anilili.data.library.SourceListStore(mediaDatabase) }
     private val sourceProgressScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     private fun sourceProgressStamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
-    internal val sourceNovelProgress by lazy { ReadingProgressWriter<NovelProgressMark>(sourceProgressScope,
+    private val sourceNovelProgressHolder = lazy { ReadingProgressWriter<NovelProgressMark>(sourceProgressScope,
         accept = { sourceProgressStamp() == it.stamp }, save = {
             it.account?.let { account -> requireReadingAccount(account) }
             readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000, it.privateSession,
                 textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor, history = it.history)
         }, failed = {}) }
-    internal val sourceImageProgress by lazy { ReadingProgressWriter<ImageProgressMark>(sourceProgressScope,
+    internal val sourceNovelProgress by sourceNovelProgressHolder
+    private val sourceImageProgressHolder = lazy { ReadingProgressWriter<ImageProgressMark>(sourceProgressScope,
         accept = { sourceProgressStamp() == it.stamp }, save = {
             requireReadingAccount(it.account)
             readingProgress.save(it.profileId, it.media, it.unitId, it.page, it.total, it.privateSession,
                 pageFraction = it.fraction, pageId = it.pageId, account = it.account, history = it.history)
         }, failed = {}) }
-    internal val sourceVideoPlayback by lazy { com.anilili.playback.SourceVideoPlayback(
+    internal val sourceImageProgress by sourceImageProgressHolder
+    private val sourceVideoPlaybackHolder = lazy { com.anilili.playback.SourceVideoPlayback(
         sourceProgressScope,
         stamp = ::sourceProgressStamp,
         verify = { video -> withContext(Dispatchers.Default) {
@@ -142,6 +144,13 @@ object AppGraph {
             requireReadingAccount(video.account)
             videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession, history = video.history)
         }, incognito = { com.anilili.data.privacy.IncognitoMode.on }) }
+    internal val sourceVideoPlayback by sourceVideoPlaybackHolder
+
+    internal suspend fun quiesceSourceProgressForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
+        if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.run { capture(); flush()?.await() }
+        if (sourceNovelProgressHolder.isInitialized()) sourceNovelProgress.flush()?.await()
+        if (sourceImageProgressHolder.isInitialized()) sourceImageProgress.flush()?.await()
+    }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }
     internal val readerPreferences by lazy { com.anilili.data.reading.ReaderPreferencesStore(mediaDatabase) }

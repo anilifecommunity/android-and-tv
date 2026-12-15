@@ -53,8 +53,35 @@ object LibraryStore {
     @Volatile private var nativeRuntime: LegacyLibraryRuntime? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    internal fun playbackWriter(failed: (Exception) -> Unit) = LibraryPlaybackWriter(playbackScope, captureWriteTicket(),
-        { com.anilili.data.privacy.IncognitoMode.on }, failed)
+    private val playbackWriters = linkedSetOf<LibraryPlaybackWriter>()
+    private var playbackSwitchPending = false
+    internal fun playbackWriter(failed: (Exception) -> Unit): LibraryPlaybackWriter =
+        LibraryPlaybackWriter(playbackScope, captureWriteTicket(),
+            { com.anilili.data.privacy.IncognitoMode.on }, failed,
+            settled = { playbackWriters.remove(it) }).also {
+            if (playbackSwitchPending) it.pauseAdmission()
+            playbackWriters.add(it)
+        }
+
+    internal suspend fun quiescePlaybackForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
+        playbackSwitchPending = true
+        val seen = mutableSetOf<LibraryPlaybackWriter>()
+        try {
+            while (true) {
+                val batch = playbackWriters.filter { it !in seen }
+                if (batch.isEmpty()) break
+                for (writer in batch) { writer.quiesce(); seen.add(writer) }
+            }
+        } catch (error: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) { resumePlaybackAfterFailedProfileSwitch() }
+            throw error
+        }
+    }
+
+    internal suspend fun resumePlaybackAfterFailedProfileSwitch() = withContext(Dispatchers.Main.immediate) {
+        playbackSwitchPending = false
+        playbackWriters.forEach { it.resume() }
+    }
     private val aniListSyncMutex = Mutex()
     private val accountRequestMutexes = AccountService.entries.associateWith { Mutex() }
     private var remoteRefreshJob: Job? = null
