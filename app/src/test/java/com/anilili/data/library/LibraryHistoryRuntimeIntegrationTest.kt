@@ -78,7 +78,8 @@ class LibraryHistoryRuntimeIntegrationTest {
     }
 
     @Test fun providerRequestsQueuedBeforeAGenerationFenceRecheckAfterTakingTheMutex() = runBlocking<Unit> {
-        AuthManager.setToken("fixture-provider-request")
+        com.anilili.data.auth.SecureTokenStore(context).save("fixture-provider-request")
+        AuthManager.init(context)
         runtime.initialize(source)
         val ticket = LibraryStore.captureWriteTicket()
         val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
@@ -95,7 +96,11 @@ class LibraryHistoryRuntimeIntegrationTest {
             assertTrue(first.await().exceptionOrNull() is StaleAccountScopeException)
             assertTrue(queued.await().exceptionOrNull() is StaleAccountScopeException)
             assertFalse(queuedRan)
-        } finally { release.complete(Unit); AuthManager.logout() }
+        } finally {
+            release.complete(Unit)
+            com.anilili.data.auth.SecureTokenStore(context).clear()
+            AuthManager.init(context)
+        }
     }
 
     @Test fun coldRemovalWaitsAndPublishesOnlyTheCommittedHistoryWithoutDeletingSavedClocksOrLists() = runBlocking<Unit> {
