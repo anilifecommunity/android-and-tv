@@ -147,7 +147,8 @@ object BackupManager {
         com.anilili.data.storage.validateLocalId(profileId)
         val frozen = validatedDocument(document)
         val media = frozen.media?.prepare() ?: frozen.prepareLegacyMedia(profileId)
-        return frozen.copy(version = AppBackup.VERSION, credentials = null, watchlist = emptyList(), history = emptyList(),
+        return frozen.copy(version = AppBackup.VERSION, settings = SettingsStore.approvedBackupSettings(frozen.settings),
+            credentials = null, watchlist = emptyList(), history = emptyList(),
             customLists = emptyList(), watched = emptyList(),
             media = MediaBackup(media.rows.map { BackupMediaRow(it.collection.name, it.value) }, media.listKinds))
     }

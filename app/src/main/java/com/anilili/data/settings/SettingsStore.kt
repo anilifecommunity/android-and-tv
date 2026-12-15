@@ -2305,6 +2305,13 @@ object SettingsStore {
         } }
     }
 
+    /** Unknown historical/future fields may be ignored on read, never staged as recovery credentials. */
+    internal fun approvedBackupSettings(values: JsonObject): JsonObject {
+        validateBackupSettings(values)
+        val allowed = backupKeys.mapTo(mutableSetOf()) { it.name }
+        return JsonObject(values.filterKeys { it in allowed })
+    }
+
     internal fun applyRestoredSettings(prefs: MutablePreferences, values: JsonObject): Int {
         var applied = 0
         backupKeys.forEach { prefs -= it }

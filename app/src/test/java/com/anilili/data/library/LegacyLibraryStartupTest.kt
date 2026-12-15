@@ -156,12 +156,15 @@ class LegacyLibraryStartupTest {
         withTimeout(5000) { coordinator.state.first { it is LibraryStartupState.Failed } }
         val actor = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
         SettingsStore.setDefaultQuality(DefaultQuality.P720) // This ordinary write remains behind failed capture.
-        val source = BackupDocument(settings = buildJsonObject { put("default_quality", "1080") }, history = listOf(history),
+        val source = BackupDocument(settings = buildJsonObject {
+            put("default_quality", "1080"); put("unknown_private_field", "private-setting-not-for-staging")
+        }, history = listOf(history),
             credentials = SealedCredentials(ciphertext = "sealed-login-must-not-be-staged"))
         val recovered = BackupManager.recoveryDocument(source, "recovered-profile")
         assertNull(recovered.credentials); assertEquals(2, recovered.version)
         val encoded = AppBackup.encode(recovered)
         assertFalse(encoded.contains("sealed-login-must-not-be-staged"))
+        assertFalse(encoded.contains("private-setting-not-for-staging"))
         val pending = PendingProfileRecovery(LocalProfile("recovered-profile", "Recovered viewer"), recoveryBackupHash(encoded.toByteArray()))
         val files = ProfileRecoveryFiles(java.io.File(context.filesDir, "profiles"))
         withTimeout(5000) {
@@ -181,6 +184,63 @@ class LegacyLibraryStartupTest {
             SettingsStore.writeInactiveBackupSettings(files.settingsFile(pending.profile.id), buildJsonObject { put("default_quality", "720") })
         }.isFailure)
         assertEquals(recovered, files.readInput(pending))
+    }
+
+    @Test fun applicationBootstrapRetriesCriticalIOAndKeepsOneSettingsActorAfterLaterNativeFailure() = runBlocking<Unit> {
+        var refuseBootstrap = true; var bootstraps = 0; var factories = 0
+        val application = ApplicationStartup(observerScope, bootstrap = {
+            bootstraps++
+            if (refuseBootstrap) throw IOException("Critical IO unavailable")
+            coordinator
+        }, initializeSettings = { hooks -> factories++; SettingsStore.init(context, hooks) })
+        application.start()
+        withTimeout(5000) { application.state.first { it is LibraryStartupState.Failed } }
+        assertTrue(published.isEmpty()); assertEquals(0, factories)
+        refuseBootstrap = false
+        application.retry(); application.start()
+        withTimeout(5000) { application.awaitReady() }
+        assertEquals(2, bootstraps); assertEquals(1, factories)
+        assertEquals(AppLayoutMode.LEGACY, SettingsStore.appLayoutMode.value)
+        val actor = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
+        assertTrue(prefs.edit().putString("history", "original input must not replay").commit())
+        runtime.failInitialization(IOException("Native observer unavailable"))
+        withTimeout(5000) { application.state.first { it is LibraryStartupState.Failed } }
+        application.retry()
+        withTimeout(5000) { application.awaitReady() }
+        assertEquals(2, bootstraps); assertEquals(1, factories)
+        assertSame(actor, ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store"))
+        assertEquals(listOf(history), published.last().history)
+    }
+
+    @Test fun settingsFactorySetupFailureDoesNotRepeatBootstrapOrLetALoadingObserverEraseFailure() = runBlocking<Unit> {
+        var factories = 0; var bootstraps = 0
+        val application = ApplicationStartup(observerScope, bootstrap = { bootstraps++; coordinator }, initializeSettings = { hooks ->
+            if (++factories == 1) throw IOException("Refused before creating settings actor")
+            SettingsStore.init(context, hooks)
+        })
+        application.start()
+        withTimeout(5000) { application.state.first { it is LibraryStartupState.Failed } }
+        assertTrue(runCatching { withTimeout(5000) { application.awaitReady() } }.exceptionOrNull() is IOException)
+        application.retry()
+        withTimeout(5000) { application.awaitReady() }
+        assertEquals(1, bootstraps); assertEquals(2, factories)
+        assertEquals(listOf(history), published.last().history)
+    }
+
+    @Test fun globalReadyWaitsForAppliedSettingsAndLateFailureCancelsThatWait() = runBlocking<Unit> {
+        val admitReady = CompletableDeferred<Unit>()
+        val application = ApplicationStartup(observerScope, bootstrap = { coordinator }, initializeSettings = { hooks -> SettingsStore.init(context, hooks) },
+            awaitAppliedSettings = { SettingsStore.awaitLoaded(); admitReady.await() })
+        application.start()
+        withTimeout(5000) { coordinator.state.first { it is LibraryStartupState.Ready } }
+        assertTrue(application.state.value is LibraryStartupState.Loading)
+        runtime.failInitialization(IOException("Native failure before global admission"))
+        withTimeout(5000) { application.state.first { it is LibraryStartupState.Failed } }
+        assertTrue(runCatching { application.awaitReady() }.exceptionOrNull() is IOException)
+        admitReady.complete(Unit)
+        application.retry()
+        withTimeout(5000) { application.awaitReady() }
+        assertEquals(listOf(history), published.last().history)
     }
 
     @Test fun laterNativeReadinessFailureOffersRetryWithoutReplayingLegacyMediaOrCreatingAnotherSettingsActor() = runBlocking<Unit> {
