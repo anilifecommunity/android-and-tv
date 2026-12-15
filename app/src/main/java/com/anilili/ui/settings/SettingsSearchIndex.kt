@@ -143,6 +143,8 @@ internal fun settingsSearchEntries(isTv: Boolean): List<SettingsSearchEntry> = b
         "content", "Content",
         listOf(
             "Hide adult content" to listOf("adult", "nsfw", "hentai", "mature", "filter"),
+            "Movies & TV" to listOf("movies", "films", "series", "television", "content", "enable", "disable"),
+            "Comics" to listOf("manga", "manhwa", "manhua", "webtoons", "reading", "content", "enable", "disable"),
             "Only episodes you can watch" to
                 listOf(
                     "continue watching", "home", "episode", "airing", "tomorrow", "upcoming",

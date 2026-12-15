@@ -7,6 +7,14 @@ import org.junit.Test
 
 class SettingsSearchIndexTest {
 
+    @Test fun optionalContentSwitchesAreDiscoverableOnPhoneAndTv() {
+        for (tv in listOf(false, true)) {
+            val choices = settingsSearchEntries(tv)
+            for (query in listOf("movies", "series")) assertTrue(searchSettings(query, choices).any { it.title == "Movies & TV" && it.sectionId == "content" })
+            for (query in listOf("manga", "manhwa", "webtoons")) assertTrue(searchSettings(query, choices).any { it.title == "Comics" && it.sectionId == "content" })
+        }
+    }
+
     private val entries = settingsSearchEntries(isTv = true)
 
     @Test fun privacyChoiceIsDiscoverableOnPhoneAndTv() {

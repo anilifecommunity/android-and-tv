@@ -142,6 +142,7 @@ import com.anilili.data.settings.SKIP_BUTTON_MAX_SECONDS
 import com.anilili.data.settings.SKIP_BUTTON_MIN_SECONDS
 import com.anilili.R
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.settings.ContentMode
 import com.anilili.data.settings.SourceFilterLanguage
 import com.anilili.data.settings.SubtitleSearchLanguage
 import com.anilili.data.settings.ThemeAccent
@@ -413,6 +414,8 @@ fun SettingsScreen(
     val diagnosticDetail by SettingsStore.diagnosticDetail.collectAsState()
     val diagnosticsUploadStatus by DiagnosticsUploadManager.status.collectAsState()
     val hideAdultContent by SettingsStore.hideAdultContent.collectAsState()
+    val contentAvailability by SettingsStore.contentAvailability.collectAsState()
+    val contentProfileId by com.anilili.data.profiles.Profiles.activeId.collectAsState()
     val hideAiringTomorrowFromContinue by SettingsStore.hideAiringTomorrowFromContinue.collectAsState()
     val blurEpisodeImages by SettingsStore.blurEpisodeImages.collectAsState()
     val showSeriesLogos by SettingsStore.showSeriesLogos.collectAsState()
@@ -437,6 +440,19 @@ fun SettingsScreen(
     val badgedSections = if (pendingUpdate != null) setOf("app") else emptySet()
     val profile = (profileState as? UiState.Success<AniListProfile>)?.data
     val scope = rememberCoroutineScope()
+    var optionalContentSaving by remember(contentProfileId) { mutableStateOf(false) }
+    var optionalContentError by remember(contentProfileId) { mutableStateOf<String?>(null) }
+    fun setOptionalContent(mode: ContentMode, enabled: Boolean) {
+        if (optionalContentSaving) return
+        optionalContentSaving = true; optionalContentError = null
+        val profile = contentProfileId ?: "default"
+        scope.launch {
+            try { SettingsStore.setContentModeEnabled(mode, enabled, profile) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { optionalContentError = "The content setting could not be saved. Check storage, then retry." }
+            finally { optionalContentSaving = false }
+        }
+    }
     val historyTicket = remember { LibraryStore.captureWriteTicket() }
     var historyClearing by remember { mutableStateOf(false) }
     var historyClearError by remember { mutableStateOf<String?>(null) }
@@ -2684,6 +2700,27 @@ fun SettingsScreen(
             }
 
             settingsSection("content", openSectionId) {
+                item { MidnightHelper("Anime is always available. Enable the additional content modes you want to use.") }
+                item(key = "Movies & TV") {
+                    MidnightSettingSwitchRow(
+                        title = "Movies & TV",
+                        description = "Show non-anime movies and series in the content menu",
+                        checked = contentAvailability.moviesAndTv,
+                        enabled = !optionalContentSaving,
+                        onCheckedChange = { setOptionalContent(ContentMode.MOVIE_TV, it) },
+                    )
+                }
+                item(key = "Comics") {
+                    MidnightSettingSwitchRow(
+                        title = "Comics",
+                        description = "Show manga, manhwa, manhua, webtoons and comics in the content menu",
+                        checked = contentAvailability.comics,
+                        enabled = !optionalContentSaving,
+                        onCheckedChange = { setOptionalContent(ContentMode.COMICS, it) },
+                    )
+                }
+                if (optionalContentSaving) item { MidnightInlineNotice("Saving content preference…") }
+                optionalContentError?.let { message -> item { MidnightInlineNotice(message, tone = MidnightNoticeTone.ERROR) } }
                 item(key = "Hide adult content") {
                     MidnightSettingSwitchRow(
                         title = "Hide adult content",

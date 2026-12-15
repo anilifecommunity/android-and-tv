@@ -8,6 +8,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ContentModeTest {
+    @Test fun optionalModesAreOffByDefaultAndAnimeIsAlwaysAvailable() {
+        assertEquals(listOf(ContentMode.ANIME), ContentAvailability().modes)
+        assertEquals(listOf(ContentMode.ANIME, ContentMode.MOVIE_TV), ContentAvailability(moviesAndTv = true).modes)
+        assertEquals(listOf(ContentMode.ANIME, ContentMode.COMICS), ContentAvailability(comics = true).modes)
+        assertEquals(ContentMode.entries, ContentAvailability(true, true).modes)
+        for (movies in listOf(false, true)) for (comics in listOf(false, true)) {
+            assertTrue(ContentAvailability(movies, comics).allows(ContentMode.ANIME))
+        }
+    }
+
+    @Test fun disabledSelectionFallsBackToAnimeWhileEnabledFiltersAndTypedTitlesStayIntact() {
+        val movie = ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV)
+        val comic = ContentSelection(ContentMode.COMICS, comicFormat = ComicFormat.MANHWA)
+        assertEquals(ContentSelection(), ContentAvailability().effective(movie))
+        assertEquals(ContentSelection(), ContentAvailability().effective(comic))
+        assertEquals(movie, ContentAvailability(moviesAndTv = true).effective(movie))
+        assertEquals(comic, ContentAvailability(comics = true).effective(comic))
+        val title = ref(MediaKind.MANGA, "MANHWA")
+        assertTrue(comic.matches(title)); assertFalse(ContentAvailability().effective(comic).matches(title))
+        assertEquals(MediaKind.MANGA, title.kind); assertEquals("MANHWA", title.format)
+    }
+
     private fun ref(kind: MediaKind, format: String? = null): MediaRef {
         val source = MediaSourceRef("quickjs", "fixture", "fixture", "same", IdentityProvenance("fixture"))
         return MediaRef(kind, source.mediaKey(kind), emptyList(), format, source)

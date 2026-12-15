@@ -20,6 +20,17 @@ internal enum class ContentMode(val storedValue: String, val kinds: Set<MediaKin
 
 internal enum class ComicFormat { MANGA, MANHWA, MANHUA, WEBTOON, COMIC }
 
+/** Optional navigation families are explicit per-profile choices; Anime is always available. */
+internal data class ContentAvailability(val moviesAndTv: Boolean = false, val comics: Boolean = false) {
+    fun allows(mode: ContentMode): Boolean = when (mode) {
+        ContentMode.ANIME -> true
+        ContentMode.MOVIE_TV -> moviesAndTv
+        ContentMode.COMICS -> comics
+    }
+    val modes: List<ContentMode> get() = ContentMode.entries.filter(::allows)
+    fun effective(selection: ContentSelection): ContentSelection = if (allows(selection.mode)) selection else ContentSelection()
+}
+
 internal data class ContentSelection(val mode: ContentMode = ContentMode.ANIME, val streamingKind: MediaKind? = null,
     val comicFormat: ComicFormat? = null) {
     init { require(streamingKind == null || streamingKind in setOf(MediaKind.MOVIE, MediaKind.TV)) }

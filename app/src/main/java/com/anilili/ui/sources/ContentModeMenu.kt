@@ -56,6 +56,7 @@ internal class ContentModeMenuState(private val scope: CoroutineScope, private v
 internal fun ContentModeMenu(onDismiss: () -> Unit, onSelected: () -> Unit) {
     val profile by Profiles.activeId.collectAsState()
     val language by SettingsStore.menuLanguage.collectAsState()
+    val availability by SettingsStore.contentAvailability.collectAsState()
     key(profile) {
         val selection by produceState<ContentSelection?>(null) {
             SettingsStore.awaitLoaded()
@@ -70,9 +71,13 @@ internal fun ContentModeMenu(onDismiss: () -> Unit, onSelected: () -> Unit) {
             if (current == null) {
                 Text(if (language.usesSpanish()) "Cargando contenido…" else "Loading content choices…")
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-            } else ContentMode.entries.forEach { mode ->
+            } else availability.modes.forEach { mode ->
                 MidnightChoiceRow(mode.label(language), mode == current.mode,
                     { state.choose(ContentSelection(mode)) { onSelected(); onDismiss() } }, enabled = !state.saving)
+            }
+            if (current != null && availability.modes.size == 1) {
+                Text(if (language.usesSpanish()) "Activa Películas y TV o Cómics en Ajustes → Contenido."
+                    else "Enable Movies & TV or Comics in Settings → Content.")
             }
             if (state.saving) {
                 Text(if (language.usesSpanish()) "Guardando contenido…" else "Saving content choice…")

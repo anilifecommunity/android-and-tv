@@ -1331,6 +1331,8 @@ object SettingsStore {
     val libraryViewNames = _libraryViewNames.asStateFlow()
     private val _contentSelection = MutableStateFlow(ContentSelection())
     internal val contentSelection = _contentSelection.asStateFlow()
+    private val _contentAvailability = MutableStateFlow(ContentAvailability())
+    internal val contentAvailability = _contentAvailability.asStateFlow()
     private val _hiddenLibraryCustomListKeys = MutableStateFlow("")
     val hiddenLibraryCustomListKeys = _hiddenLibraryCustomListKeys.asStateFlow()
 
@@ -1365,6 +1367,8 @@ object SettingsStore {
                 .onFailure { CrashReporter.logNonFatal("Settings migration failed", it) }
             runCatching { store.edit(::migrateLayoutPreferences) }
                 .onFailure { CrashReporter.logNonFatal("Layout migration failed", it) }
+            runCatching { store.edit(::normalizeContentSelection) }
+                .onFailure { CrashReporter.logNonFatal("Content availability migration failed", it) }
             runCatching { seedHoldToSpeedFromLegacyGestures() }
                 .onFailure { CrashReporter.logNonFatal("Hold-to-speed seed failed", it) }
             store.data
@@ -1790,6 +1794,8 @@ object SettingsStore {
         inherited -= CONTENT_MODE
         inherited -= CONTENT_STREAMING_KIND
         inherited -= CONTENT_COMIC_FORMAT
+        inherited -= CONTENT_MOVIES_TV_ENABLED
+        inherited -= CONTENT_COMICS_ENABLED
         migrateLayoutPreferences(inherited)
         to.parentFile?.mkdirs()
         val staged = File(to.parentFile, "${to.name}.new-profile")
@@ -1817,11 +1823,36 @@ object SettingsStore {
         awaitLoaded()
         store.edit { prefs ->
             check(expectedProfileId == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Content profile changed" }
+            check(contentAvailability(prefs).allows(value.mode)) { "Enable this content mode in Settings first" }
             prefs[CONTENT_MODE] = value.mode.storedValue
             if (value.streamingKind == null) prefs -= CONTENT_STREAMING_KIND
             else prefs[CONTENT_STREAMING_KIND] = value.streamingKind.name
             if (value.comicFormat == null) prefs -= CONTENT_COMIC_FORMAT
             else prefs[CONTENT_COMIC_FORMAT] = value.comicFormat.name
+        }
+    }
+
+    private fun contentAvailability(prefs: Preferences) = ContentAvailability(
+        moviesAndTv = prefs[CONTENT_MOVIES_TV_ENABLED] ?: false,
+        comics = prefs[CONTENT_COMICS_ENABLED] ?: false,
+    )
+
+    private fun normalizeContentSelection(prefs: MutablePreferences) {
+        val selected = ContentSelection.fromStored(prefs[CONTENT_MODE], prefs[CONTENT_STREAMING_KIND], prefs[CONTENT_COMIC_FORMAT])
+        if (!contentAvailability(prefs).allows(selected.mode)) {
+            prefs[CONTENT_MODE] = ContentMode.ANIME.storedValue
+            prefs -= CONTENT_STREAMING_KIND
+            prefs -= CONTENT_COMIC_FORMAT
+        }
+    }
+
+    internal suspend fun setContentModeEnabled(mode: ContentMode, enabled: Boolean, expectedProfileId: String) {
+        require(mode != ContentMode.ANIME) { "Anime is always enabled" }
+        awaitLoaded()
+        store.edit { prefs ->
+            check(expectedProfileId == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Content profile changed" }
+            prefs[if (mode == ContentMode.MOVIE_TV) CONTENT_MOVIES_TV_ENABLED else CONTENT_COMICS_ENABLED] = enabled
+            normalizeContentSelection(prefs)
         }
     }
 
@@ -2176,6 +2207,7 @@ object SettingsStore {
             applied++
         }
         migrateLayoutPreferences(prefs)
+        normalizeContentSelection(prefs)
         return applied
     }
 
@@ -2308,7 +2340,9 @@ object SettingsStore {
             AppLayoutMode.fromStored(prefs[APP_LAYOUT_MODE])
         } else AppLayoutMode.LEGACY
         _libraryViewNames.value = prefs[LIBRARY_VIEW_NAMES]
-        _contentSelection.value = ContentSelection.fromStored(prefs[CONTENT_MODE], prefs[CONTENT_STREAMING_KIND], prefs[CONTENT_COMIC_FORMAT])
+        val availability = contentAvailability(prefs)
+        _contentSelection.value = availability.effective(ContentSelection.fromStored(prefs[CONTENT_MODE], prefs[CONTENT_STREAMING_KIND], prefs[CONTENT_COMIC_FORMAT]))
+        _contentAvailability.value = availability
         _hiddenLibraryCustomListKeys.value = prefs[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS].orEmpty()
         _leanbackLauncherSeen.value = prefs[LEANBACK_LAUNCHER_SEEN] ?: false
         // Both of the above feed AppGraph.isTv, which was seeded from the device's signals alone on
@@ -2494,6 +2528,8 @@ object SettingsStore {
     private val CONTENT_MODE = stringPreferencesKey("content_mode")
     private val CONTENT_STREAMING_KIND = stringPreferencesKey("content_streaming_kind")
     private val CONTENT_COMIC_FORMAT = stringPreferencesKey("content_comic_format")
+    private val CONTENT_MOVIES_TV_ENABLED = booleanPreferencesKey("content_movies_tv_enabled")
+    private val CONTENT_COMICS_ENABLED = booleanPreferencesKey("content_comics_enabled")
     private val HIDDEN_LIBRARY_CUSTOM_LIST_KEYS = stringPreferencesKey("hidden_library_custom_list_keys")
     private val LEANBACK_LAUNCHER_SEEN = booleanPreferencesKey("leanback_launcher_seen")
     private val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
@@ -2554,6 +2590,8 @@ object SettingsStore {
     // Boolean from an Int, and guessing from the JSON is how a String ends up under a Boolean key.
 
     private val BACKUP_BOOLEAN_KEYS = listOf(
+        CONTENT_MOVIES_TV_ENABLED,
+        CONTENT_COMICS_ENABLED,
         AUTOPLAY,
         BROWSE_HEADER_COLLAPSED,
         PLAY_ON_OPEN,

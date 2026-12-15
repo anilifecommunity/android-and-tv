@@ -6,6 +6,8 @@ import android.os.Build
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import java.io.File
+import okio.buffer
+import okio.sink
 import com.anilili.data.auth.SecureTokenStore
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,8 +38,11 @@ class SourceSettingsStoreTest {
         SettingsStore.init(RuntimeEnvironment.getApplication())
         withTimeout(5000) { SettingsStore.awaitLoaded() }
         assertEquals(ContentSelection(), SettingsStore.contentSelection.value)
+        assertEquals(ContentAvailability(), SettingsStore.contentAvailability.value)
         val selection = ContentSelection(ContentMode.MOVIE_TV, com.anilili.data.model.MediaKind.TV)
         val profile = com.anilili.data.profiles.Profiles.activeId.value ?: "default"
+        assertTrue(runCatching { SettingsStore.setContentSelection(selection, profile) }.isFailure)
+        SettingsStore.setContentModeEnabled(ContentMode.MOVIE_TV, true, profile)
         SettingsStore.setContentSelection(selection, profile)
         val backup = SettingsStore.backupSettings()
         assertEquals(JsonPrimitive("movie_tv"), backup["content_mode"])
@@ -49,6 +54,7 @@ class SourceSettingsStoreTest {
         SettingsStore.restoreSettings(backup)
         withTimeout(5000) { SettingsStore.contentSelection.first { it == selection } }
         val comics = ContentSelection(ContentMode.COMICS, comicFormat = ComicFormat.MANHWA)
+        SettingsStore.setContentModeEnabled(ContentMode.COMICS, true, profile)
         SettingsStore.setContentSelection(comics, profile)
         val reading = SettingsStore.backupSettings()
         assertEquals(JsonPrimitive("comics"), reading["content_mode"])
@@ -69,12 +75,97 @@ class SourceSettingsStoreTest {
             SettingsStore.restoreSettings(buildJsonObject {
                 put("content_mode", legacy); put("content_streaming_kind", "TV"); put("content_comic_format", "MANHWA")
             })
+            withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection() } }
+            assertFalse(SettingsStore.backupSettings()["content_comics_enabled"] == JsonPrimitive(true))
+            SettingsStore.restoreSettings(buildJsonObject {
+                put("content_mode", legacy); put("content_streaming_kind", "TV"); put("content_comic_format", "MANHWA")
+                put("content_comics_enabled", true)
+            })
             withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection(ContentMode.COMICS) } }
         }
         SettingsStore.restoreSettings(reading)
         withTimeout(5000) { SettingsStore.contentSelection.first { it == comics } }
         SettingsStore.restoreSettings(buildJsonObject { put("content_mode", "novel") })
         withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection() } }
+    }
+
+    @Test fun optionalFamiliesAreIndependentAndDisablingTheActiveOneCommitsAnimeFallback() = runBlocking<Unit> {
+        SettingsStore.init(RuntimeEnvironment.getApplication())
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        val profile = com.anilili.data.profiles.Profiles.activeId.value ?: "default"
+        SettingsStore.setContentModeEnabled(ContentMode.MOVIE_TV, true, profile)
+        SettingsStore.setContentModeEnabled(ContentMode.COMICS, true, profile)
+        assertEquals(ContentSelection(), SettingsStore.contentSelection.value)
+        val comics = ContentSelection(ContentMode.COMICS, comicFormat = ComicFormat.MANHUA)
+        SettingsStore.setContentSelection(comics, profile)
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == comics } }
+        SettingsStore.setContentModeEnabled(ContentMode.MOVIE_TV, false, profile)
+        assertEquals("comics", SettingsStore.backupSettings()["content_mode"]?.jsonPrimitive?.content)
+        assertEquals(JsonPrimitive("MANHUA"), SettingsStore.backupSettings()["content_comic_format"])
+        SettingsStore.setContentModeEnabled(ContentMode.COMICS, false, profile)
+        val off = SettingsStore.backupSettings()
+        assertEquals(JsonPrimitive("anime"), off["content_mode"])
+        assertEquals(JsonPrimitive(false), off["content_movies_tv_enabled"])
+        assertEquals(JsonPrimitive(false), off["content_comics_enabled"])
+        assertNull(off["content_streaming_kind"]); assertNull(off["content_comic_format"])
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection() } }
+        for (enabled in listOf(false, true)) assertTrue(runCatching { SettingsStore.setContentModeEnabled(ContentMode.ANIME, enabled, profile) }.isFailure)
+        assertTrue(runCatching { SettingsStore.setContentModeEnabled(ContentMode.COMICS, true, "retired-$profile") }.isFailure)
+        assertEquals(off, SettingsStore.backupSettings())
+        SettingsStore.setContentModeEnabled(ContentMode.COMICS, true, profile)
+        SettingsStore.setContentSelection(comics, profile)
+        val saved = SettingsStore.backupSettings()
+        SettingsStore.restoreSettings(JsonObject(emptyMap()))
+        withTimeout(5000) { SettingsStore.contentAvailability.first { it == ContentAvailability() } }
+        assertEquals(ContentSelection(), SettingsStore.contentSelection.value)
+        SettingsStore.restoreSettings(saved)
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == comics } }
+        withTimeout(5000) { SettingsStore.contentAvailability.first { it == ContentAvailability(comics = true) } }
+    }
+
+    @Test fun failedOptOutDoesNotHideTheActiveModeOrPublishAnUnsavedSwitch() = runBlocking<Unit> {
+        SettingsStore.init(RuntimeEnvironment.getApplication())
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        val profile = com.anilili.data.profiles.Profiles.activeId.value ?: "default"
+        SettingsStore.setContentModeEnabled(ContentMode.MOVIE_TV, true, profile)
+        val movie = ContentSelection(ContentMode.MOVIE_TV, com.anilili.data.model.MediaKind.MOVIE)
+        SettingsStore.setContentSelection(movie, profile)
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == movie } }
+        val before = SettingsStore.backupSettings()
+        val original = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
+        val failing = object : DataStore<Preferences> by original {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw java.io.IOException("fixture")
+        }
+        ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", failing)
+        try {
+            assertTrue(runCatching { SettingsStore.setContentModeEnabled(ContentMode.MOVIE_TV, false, profile) }.isFailure)
+            assertEquals(movie, SettingsStore.contentSelection.value)
+            assertTrue(SettingsStore.contentAvailability.value.moviesAndTv)
+        } finally { ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", original) }
+        assertEquals(before, SettingsStore.backupSettings())
+    }
+
+    @Test fun existingProfileWithNoOptInsStartsInAnimeWithoutChangingOtherPreferences() = runBlocking<Unit> {
+        val context = RuntimeEnvironment.getApplication()
+        val file = File(context.filesDir, "datastore/anilili_settings.preferences_pb")
+        file.parentFile!!.mkdirs()
+        val prefs = androidx.datastore.preferences.core.mutablePreferencesOf(
+            androidx.datastore.preferences.core.stringPreferencesKey("content_mode") to "comics",
+            androidx.datastore.preferences.core.stringPreferencesKey("content_comic_format") to "MANHWA",
+            androidx.datastore.preferences.core.booleanPreferencesKey("show_skip_button") to false,
+        )
+        file.outputStream().use { output ->
+            val sink = output.sink().buffer()
+            sink.use { androidx.datastore.preferences.core.PreferencesSerializer.writeTo(prefs, it) }
+        }
+        SettingsStore.init(context)
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        assertEquals(ContentSelection(), SettingsStore.contentSelection.value)
+        assertEquals(ContentAvailability(), SettingsStore.contentAvailability.value)
+        val backup = SettingsStore.backupSettings()
+        assertEquals(JsonPrimitive("anime"), backup["content_mode"])
+        assertNull(backup["content_comic_format"])
+        assertEquals(JsonPrimitive(false), backup["show_skip_button"])
     }
     @Test fun concurrentEditorsAndStaleProfilesCannotOverwriteEncryptedConfiguration() = runBlocking<Unit> {
         SettingsStore.init(RuntimeEnvironment.getApplication())
