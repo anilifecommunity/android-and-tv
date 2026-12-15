@@ -145,6 +145,24 @@ class SourceSettingsStoreTest {
         assertEquals(before, SettingsStore.backupSettings())
     }
 
+    @Test fun malformedBackupOptInsCannotEnableOptionalFamilies() = runBlocking<Unit> {
+        SettingsStore.init(RuntimeEnvironment.getApplication())
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        for (invalid in listOf(JsonPrimitive("true"), JsonPrimitive(1), JsonNull)) {
+            SettingsStore.restoreSettings(buildJsonObject {
+                put("content_mode", "comics")
+                put("content_movies_tv_enabled", invalid); put("content_comics_enabled", invalid)
+            })
+            val backedUp = SettingsStore.backupSettings()
+            assertNull(backedUp["content_movies_tv_enabled"]); assertNull(backedUp["content_comics_enabled"])
+            assertEquals(JsonPrimitive("anime"), backedUp["content_mode"])
+        }
+        SettingsStore.restoreSettings(buildJsonObject {
+            put("content_mode", "comics"); put("content_comics_enabled", true)
+        })
+        withTimeout(5000) { SettingsStore.contentSelection.first { it == ContentSelection(ContentMode.COMICS) } }
+    }
+
     @Test fun existingProfileWithNoOptInsStartsInAnimeWithoutChangingOtherPreferences() = runBlocking<Unit> {
         val context = RuntimeEnvironment.getApplication()
         val file = File(context.filesDir, "datastore/anilili_settings.preferences_pb")

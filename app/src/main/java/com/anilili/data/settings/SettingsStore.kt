@@ -2186,7 +2186,7 @@ object SettingsStore {
         var applied = 0
         backupKeys.forEach { prefs -= it }
         BACKUP_BOOLEAN_KEYS.forEach { key ->
-            val value = values.primitive(key.name)?.booleanOrNull ?: return@forEach
+            val value = values.primitive(key.name)?.takeUnless { it.isString }?.booleanOrNull ?: return@forEach
             prefs[key] = value
             applied++
         }
