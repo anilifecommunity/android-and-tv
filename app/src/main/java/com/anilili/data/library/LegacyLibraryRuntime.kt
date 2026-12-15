@@ -136,6 +136,28 @@ internal class LegacyLibraryRuntime(
 
     private fun trackerIdentity(ticket: LibraryWriteTicket) = ticket.tracker?.let { "${it.service.name}:${it.key}" } ?: "guest"
 
+    /** Physical clocks survive tracker reconnects; remote responses still use strict old tickets. */
+    internal suspend fun <T> withPhysicalTicket(origin: LibraryWriteTicket, action: suspend (LibraryWriteTicket) -> T): T {
+        repeat(2) {
+            val ready = when (val state = readiness.first { it !is LegacyLibraryReadiness.Loading }) {
+                is LegacyLibraryReadiness.Ready -> state.ticket
+                is LegacyLibraryReadiness.Failed -> throw state.cause
+                LegacyLibraryReadiness.Loading -> error("Unreachable library readiness")
+            }
+            if (origin.account == null || origin.profile != activeProfile() || origin.profile != ready.profile || origin.account != ready.account) {
+                throw StaleAccountScopeException()
+            }
+            val current = LibraryWriteTicket(ready.profile, ready.generation, ready.account, activeTracker())
+            try { return action(current) }
+            catch (stale: StaleAccountScopeException) {
+                if (origin.profile != activeProfile() || database.accountScope(origin.profile) != origin.account) throw stale
+            }
+        }
+        // Repeated tracker churn is retryable storage work, not proof that a physical clock was
+        // saved. The bounded playback writer retains this accepted action for a later attempt.
+        throw java.io.IOException("Tracker changed while saving playback; retry the save")
+    }
+
     /** Freeze admission before credentials change; recover the actual committed identity even on cancellation. */
     suspend fun <T> changeTracker(action: suspend () -> T): T {
         val origin = awaitReady(capture())

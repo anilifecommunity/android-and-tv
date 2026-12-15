@@ -62,6 +62,21 @@ class LibraryHistoryRuntimeIntegrationTest {
     }
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
 
+    @Test fun theActualPlaybackFacadeKeepsThePhysicalClockWhenItsOriginalTrackerChanges() = runBlocking<Unit> {
+        var tracker: com.anilili.data.auth.TrackerSession? = null
+        val owner = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, activeTracker = { tracker })
+        LibraryStore.init(context, owner); owner.initialize(source)
+        val playing = LibraryStore.captureWriteTicket()
+        owner.changeTracker { tracker = com.anilili.data.auth.TrackerSession(AccountService.ANILIST, "a".repeat(64), 1) }
+        LibraryStore.updateProgress(42, 3.0, 75, 100, playing)
+        assertEquals(75L, LibraryStore.historyFor(42)!!.resumeFor(3.0)!!.positionMs)
+        assertEquals(stored().history, LibraryStore.history.value)
+        val before = stored()
+        try { LibraryStore.confirmRemoteProgress(42, "COMPLETED", 4, playing); fail("Old provider ACK adopted current tracker") }
+        catch (_: StaleAccountScopeException) {}
+        assertEquals(before, stored())
+    }
+
     @Test fun coldRemovalWaitsAndPublishesOnlyTheCommittedHistoryWithoutDeletingSavedClocksOrLists() = runBlocking<Unit> {
         val recovery = prefs.all.toMap()
         val remove = async(start = CoroutineStart.UNDISPATCHED) { LibraryStore.removeHistory(42, false) }

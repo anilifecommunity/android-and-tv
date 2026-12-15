@@ -73,6 +73,48 @@ class LegacyLibraryRuntimeTest {
     private fun tracker(key: Char, generation: Long = 1L) = com.anilili.data.auth.TrackerSession(
         com.anilili.data.auth.AccountService.ANILIST, key.toString().repeat(64), generation)
 
+    @Test fun physicalClocksSurviveTrackerReplacementWhileOldRemoteResponsesRemainRejected() = runBlocking<Unit> {
+        var active = tracker('a')
+        val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, activeTracker = { active })
+        owner.initialize(source); val playing = owner.capture()
+        owner.changeTracker { active = tracker('b') }
+        assertTrue(owner.withPhysicalTicket(playing) { current -> owner.checkpoint(42, 3.0, 777, 1000, false, current) })
+        assertEquals(777L, stored().history.single().resumeFor(3.0)!!.positionMs)
+        val before = all()
+        try { owner.mutate(playing) { account -> removeLegacyHistory(account, setOf(42)) }; fail("Old remote response was rebound") }
+        catch (_: StaleAccountScopeException) {}
+        assertEquals(before, all())
+    }
+
+    @Test fun physicalRebasingNeverCrossesAProfileOrCloudBinding() = runBlocking<Unit> {
+        val owner = runtime(); owner.initialize(source); val playing = owner.capture()
+        profile = "other"
+        try { owner.withPhysicalTicket(playing) { fail("Other profile admitted") }; fail("Profile guard lost") }
+        catch (_: StaleAccountScopeException) {}
+        profile = "profile"
+        database.transaction(profile) { activateBinding(CloudBinding("account", "remote")) }
+        val before = all()
+        try { owner.withPhysicalTicket(playing) { owner.checkpoint(42, 3.0, 999, 1000, false, it) }; fail("Cloud binding guard lost") }
+        catch (_: StaleAccountScopeException) {}
+        assertEquals(before, all())
+    }
+
+    @Test fun repeatedTrackerChurnRetainsAnAcceptedClockForRetryInsteadOfPretendingItWasSaved() = runBlocking<Unit> {
+        var active = tracker('a'); var churn = true
+        val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, activeTracker = { active })
+        owner.initialize(source); val playing = owner.capture()
+        val writer = LibraryPlaybackWriter(this, playing, { false }, {})
+        val save = writer.submit { origin -> owner.withPhysicalTicket(requireNotNull(origin)) { current ->
+            if (churn) active = tracker(if (active.key.first() == 'a') 'b' else 'a', 2)
+            owner.checkpoint(42, 3.0, 777, 1000, false, current)
+        } }
+        try { save.await(); fail("Churn claimed a saved clock") } catch (_: IOException) {}
+        assertTrue(writer.saveFailed.value)
+        assertEquals(30L, stored().history.single().positionMs)
+        churn = false; writer.quiesce(); writer.close()
+        assertEquals(777L, stored().history.single().positionMs)
+    }
+
     private suspend fun seedAccountSnapshot(owner: LegacyLibraryRuntime) {
         owner.mutate { account ->
             upsertLegacyHistory(account, history.copy(anilistId = 43, fromRemote = true), automatic = false, privateSession = false)

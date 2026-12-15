@@ -242,9 +242,12 @@ object LibraryStore {
     suspend fun upsertHistory(entry: HistoryEntry, automatic: Boolean = false, ticket: LibraryWriteTicket? = null) {
         val runtime = nativeRuntime
         if (runtime == null) return withContext(Dispatchers.IO) { upsertHistoryLegacy(entry, automatic) }
-        val captured = ticket ?: runtime.capture()
+        val origin = ticket ?: runtime.capture()
         val privateSession = com.anilili.data.privacy.IncognitoMode.on
-        val changed = runtime.mutate(captured) { account -> upsertLegacyHistory(account, entry, automatic, privateSession) }
+        suspend fun write(captured: LibraryWriteTicket) = captured to runtime.mutate(captured) { account ->
+            upsertLegacyHistory(account, entry, automatic, privateSession)
+        }
+        val (captured, changed) = if (automatic && !entry.fromRemote) runtime.withPhysicalTicket(origin, ::write) else write(origin)
         if (changed) historyFor(entry.anilistId)?.let { committed -> scope.launch {
             try { runtime.awaitReady(captured); WatchNextManager.publish(appContext, committed) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -284,8 +287,10 @@ object LibraryStore {
     suspend fun updateProgress(anilistId: Int, episodeNumber: Double, positionMs: Long, durationMs: Long, ticket: LibraryWriteTicket? = null) {
         val runtime = nativeRuntime
         if (runtime != null) {
-            val captured = ticket ?: runtime.capture()
-            val changed = runtime.checkpoint(anilistId, episodeNumber, positionMs, durationMs, com.anilili.data.privacy.IncognitoMode.on, captured)
+            val origin = ticket ?: runtime.capture()
+            val (captured, changed) = runtime.withPhysicalTicket(origin) { current ->
+                current to runtime.checkpoint(anilistId, episodeNumber, positionMs, durationMs, com.anilili.data.privacy.IncognitoMode.on, current)
+            }
             if (changed) historyFor(anilistId)?.let { row -> scope.launch {
                 try { runtime.awaitReady(captured); WatchNextManager.publish(appContext, row) }
                 catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -325,7 +330,8 @@ object LibraryStore {
     ): Boolean {
         val runtime = nativeRuntime
         if (runtime != null) {
-            val captured = ticket ?: runtime.capture()
+            val origin = ticket ?: runtime.capture()
+            val (captured, result) = runtime.withPhysicalTicket(origin) { captured ->
             val service = AccountService.active
             val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
             val privateSession = com.anilili.data.privacy.IncognitoMode.on
@@ -335,6 +341,8 @@ object LibraryStore {
                 nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes, privateSession, service == null,
                 if (service == null) null else DismissedRemoteRow(anilistId, remoteProgress[anilistId]), queueSaved,
                 deliveryTargets = targets, deliveryThresholdPercent = threshold) }
+            captured to result
+            }
             if (result == LegacyCompletionResult.COMPLETED) resumePendingProgress(captured)
             if (result != LegacyCompletionResult.IGNORED) {
                 val row = historyFor(anilistId)
