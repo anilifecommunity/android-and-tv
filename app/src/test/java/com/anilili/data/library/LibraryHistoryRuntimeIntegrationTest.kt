@@ -32,6 +32,7 @@ class LibraryHistoryRuntimeIntegrationTest {
     private lateinit var runtime: LegacyLibraryRuntime
     private var profile = "profile"
     private var failReadback = false
+    private var publications = 0
     private val row = HistoryEntry(42, "Current title", null, 3.0, provider = "chosen", category = "sub",
         positionMs = 30, durationMs = 100, updatedAt = 20, watchedEpisodes = setOf(1.0),
         resumePoints = mapOf("2.50" to EpisodeResume(40, 100)))
@@ -47,7 +48,7 @@ class LibraryHistoryRuntimeIntegrationTest {
         com.anilili.data.privacy.IncognitoMode.init(context)
         runBlocking { assertTrue(com.anilili.data.privacy.IncognitoMode.set(false)) }
         assertTrue(prefs.edit().clear().putString("history", "untouched recovery input").commit())
-        runtime = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, {
+        runtime = LegacyLibraryRuntime(database, { profile }, { state -> publications++; LibraryStore.acceptCommitted(state) }, {
             if (failReadback) throw IOException("Storage readback failed")
             legacyLibraryState()
         })
@@ -308,5 +309,105 @@ class LibraryHistoryRuntimeIntegrationTest {
         assertEquals(before, stored()); assertEquals(original, prefs.all)
         assertEquals(before.watchlist, LibraryStore.watchlist.value); assertEquals(before.customLists, CustomListStore.lists.value)
         assertEquals(before.watched, LocalWatchedStore.entries.value); assertEquals(before.activityDays, WatchActivityStore.days.value)
+    }
+
+    @Test fun confirmedDeletionPublishesCacheScoreSaveHistoryAndIntentCleanupOnce() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.updateRemoteStatus(42, "CURRENT"); LibraryStore.updateRemoteScore(42, 8)
+        LibraryStore.toggleWatchlist(WatchlistEntry(42, "Saved", null)); LibraryStore.toggleWatchlist(WatchlistEntry(42, "Saved", null))
+        assertEquals(listOf(42), stored().pendingSavedSync)
+        val count = publications
+        LibraryStore.confirmRemoteListChange(42, null)
+        val state = stored()
+        assertEquals(count + 1, publications)
+        assertTrue(state.history.isEmpty()); assertTrue(state.watchlist.isEmpty())
+        assertTrue(state.remoteStatuses.isEmpty()); assertTrue(state.remoteScores.isEmpty()); assertTrue(state.pendingSavedSync.isEmpty())
+        assertTrue(state.watched.isEmpty()); assertTrue(state.activityDays.isEmpty())
+        database.transaction("profile") { assertEquals(30L, entity(LocalCollection.PROGRESS, "ANIME:al-42:unit:legacy-episode:3")!!.value.getValue("positionMs").jsonPrimitive.long) }
+    }
+
+    @Test fun failedOrStaleConfirmedMoveCannotPublishPartialCleanup() = runBlocking<Unit> {
+        runtime.initialize(source); LibraryStore.updateRemoteStatus(42, "CURRENT"); LibraryStore.updateRemoteScore(42, 8)
+        val before = stored(); val count = publications; failReadback = true
+        try { LibraryStore.confirmRemoteListChange(42, "COMPLETED"); fail("Failed move succeeded") } catch (_: IOException) { }
+        failReadback = false
+        assertEquals(before, stored()); assertEquals(count, publications)
+        assertEquals(before.history, LibraryStore.history.value); assertEquals(before.watchlist, LibraryStore.watchlist.value)
+        assertEquals(mapOf(42 to "CURRENT"), LibraryStore.remoteStatuses.value)
+        val ticket = LibraryStore.captureWriteTicket(); profile = "other"
+        try { LibraryStore.confirmRemoteListChange(42, "COMPLETED", ticket); fail("Stale move succeeded") } catch (_: StaleAccountScopeException) { }
+        profile = "profile"; assertEquals(before, stored()); assertEquals(count, publications)
+    }
+
+    @Test fun confirmedDeletionCannotBeResurrectedByPendingCustomListAdds() = runBlocking<Unit> {
+        runtime.initialize(source)
+        CustomListStore.setMember("Keep", WatchlistEntry(42, "Remove", null), true)
+        CustomListStore.setMember("Keep", WatchlistEntry(43, "Retain", null), true)
+        val before = stored()
+        assertTrue(42 in before.customListOps.adds.getValue("keep"))
+        LibraryStore.confirmRemoteListChange(42, null)
+        val state = stored()
+        assertEquals(listOf(43), state.customLists.single().entries.map { it.anilistId })
+        assertEquals(listOf(43), state.customListOps.adds.getValue("keep"))
+        assertEquals(state.customLists, CustomListStore.lists.value)
+        assertEquals(before.customLists.single().createdAt, state.customLists.single().createdAt)
+        database.close(); database = MediaDatabase(context, name)
+        assertEquals(state, stored())
+    }
+
+    @Test fun planningAndWatchingMovesKeepOnlyTheirAppropriateLocalRowsWithoutPlaybackActivity() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.confirmRemoteListChange(42, "PLANNING", planningEntry = WatchlistEntry(42, "Should keep richer saved card", null))
+        assertEquals("Saved title", LibraryStore.watchlist.value.single().title); assertNull(LibraryStore.historyFor(42))
+        LibraryStore.restoreHistory(listOf(row))
+        LibraryStore.confirmRemoteListChange(42, "REPEATING")
+        assertEquals(listOf(row), LibraryStore.history.value); assertFalse(LibraryStore.isInWatchlist(42))
+        LibraryStore.confirmRemoteListChange(43, "PLANNING", planningEntry = WatchlistEntry(43, "New planned title", null))
+        assertTrue(LibraryStore.isInWatchlist(43)); assertEquals(mapOf(42 to "REPEATING", 43 to "PLANNING"), LibraryStore.remoteStatuses.value)
+        assertTrue(WatchActivityStore.days.value.isEmpty()); assertTrue(LocalWatchedStore.entries.value.isEmpty())
+    }
+
+    @Test fun providerOperationsWaitForThePreviousRequestsNativePublication() = runBlocking<Unit> {
+        com.anilili.data.auth.SecureTokenStore(context).save("fixture-operation-owner")
+        AuthManager.init(context)
+        val release = CompletableDeferred<Unit>(); val entered = CompletableDeferred<Unit>()
+        try {
+            runtime.initialize(source)
+            val ticket = LibraryStore.captureWriteTicket()
+            val first = async(start = CoroutineStart.UNDISPATCHED) { LibraryStore.accountRequest(ticket) {
+                entered.complete(Unit); release.await(); LibraryStore.confirmRemoteListChange(42, "COMPLETED", ticket)
+            } }
+            entered.await()
+            val next = async(start = CoroutineStart.UNDISPATCHED) { LibraryStore.accountRequest(ticket) {
+                assertEquals("COMPLETED", LibraryStore.remoteStatuses.value[42])
+                assertFalse(LibraryStore.isInWatchlist(42)); assertNull(LibraryStore.historyFor(42))
+            } }
+            assertFalse(next.isCompleted)
+            release.complete(Unit); first.await(); next.await()
+        } finally {
+            release.complete(Unit)
+            com.anilili.data.auth.SecureTokenStore(context).clear(); AuthManager.init(context)
+        }
+    }
+
+    @Test fun confirmedProgressCacheAndFinalRowCleanupPublishTogetherAndRespectNewerRewatches() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.confirmRemoteProgress(42, "COMPLETED", 2)
+        assertEquals(listOf(row), LibraryStore.history.value)
+        val count = publications
+        LibraryStore.confirmRemoteProgress(42, "COMPLETED", 3)
+        assertEquals(count + 1, publications)
+        assertNull(LibraryStore.historyFor(42)); assertEquals("COMPLETED", LibraryStore.remoteStatuses.value[42])
+        assertTrue(LocalWatchedStore.entries.value.isEmpty()); assertTrue(WatchActivityStore.days.value.isEmpty())
+        database.transaction("profile") { assertEquals(30L, entity(LocalCollection.PROGRESS, "ANIME:al-42:unit:legacy-episode:3")!!.value.getValue("positionMs").jsonPrimitive.long) }
+    }
+
+    @Test fun failedProgressAcknowledgmentDoesNotLeaveAHalfUpdatedCache() = runBlocking<Unit> {
+        runtime.initialize(source); LibraryStore.updateRemoteStatus(42, "CURRENT")
+        val before = stored(); val count = publications; failReadback = true
+        try { LibraryStore.confirmRemoteProgress(42, "COMPLETED", 3); fail("Failed acknowledgment succeeded") } catch (_: IOException) { }
+        failReadback = false
+        assertEquals(before, stored()); assertEquals(count, publications)
+        assertEquals("CURRENT", LibraryStore.remoteStatuses.value[42]); assertEquals(before.history, LibraryStore.history.value)
     }
 }

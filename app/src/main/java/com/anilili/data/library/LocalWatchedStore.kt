@@ -247,14 +247,16 @@ object LocalWatchedStore {
                     if (entry !in _entries.value) return@forEach
                     try {
                         if (runtime != null) runtime.awaitReady(requireNotNull(captured))
-                        LibraryStore.accountRequest(captured) { AppGraph.repository.setAnimeWatched(entry.anilistId, true, entry.episodes) }
-                        if (runtime != null) runtime.mutate(requireNotNull(captured)) { account ->
-                            val state = legacyLibraryState()
-                            replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == entry.anilistId } +
-                                RemoteListStatus(entry.anilistId, "COMPLETED"), state.remoteScores)
-                            settleLegacyWatched(account, listOf(entry))
-                        } else {
-                            LibraryStore.updateRemoteStatus(entry.anilistId, "COMPLETED")
+                        LibraryStore.accountRequest(captured) {
+                            AppGraph.repository.setAnimeWatched(entry.anilistId, true, entry.episodes)
+                            if (runtime != null) runtime.mutate(requireNotNull(captured)) { account ->
+                                val state = legacyLibraryState()
+                                replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == entry.anilistId } +
+                                    RemoteListStatus(entry.anilistId, "COMPLETED"), state.remoteScores)
+                                settleLegacyWatched(account, listOf(entry))
+                            } else {
+                                LibraryStore.updateRemoteStatus(entry.anilistId, "COMPLETED")
+                            }
                         }
                         delivered += entry
                     } catch (cancelled: CancellationException) { throw cancelled }

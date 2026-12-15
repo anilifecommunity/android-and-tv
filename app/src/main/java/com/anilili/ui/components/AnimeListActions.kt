@@ -67,12 +67,11 @@ internal suspend fun deleteAnimeListEntry(anilistId: Int, from: String,
     ticket: com.anilili.data.library.LibraryWriteTicket? = LibraryStore.captureWriteTicket()): Result<Boolean> {
     DiagnosticsLog.event("List entry removal requested from=$from id=$anilistId")
     return runCatching {
-            val deleted = LibraryStore.accountRequest(ticket) { AppGraph.repository.deleteAnimeListEntry(anilistId) }
-            LibraryStore.updateRemoteStatus(anilistId, null, ticket)
-            LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
-            LibraryStore.watchlist.value
-                .firstOrNull { it.anilistId == anilistId }
-                ?.let { LibraryStore.toggleWatchlist(it, ticket) }
+            val deleted = LibraryStore.accountRequest(ticket) {
+                val deleted = AppGraph.repository.deleteAnimeListEntry(anilistId)
+                LibraryStore.confirmRemoteListChange(anilistId, null, ticket)
+                deleted
+            }
             LibraryStore.refreshRemoteLibrary(force = true)
             deleted
         }
@@ -196,20 +195,14 @@ fun AnimeListActionsDialog(
         scope.launch {
             runCatching {
                 LibraryStore.accountRequest(libraryTicket) {
-                if (status == "COMPLETED" && completedMarksWatched) {
-                    AppGraph.repository.setAnimeWatched(anilistId, true, totalEpisodes)
-                } else {
-                    AppGraph.repository.updateAnimeListStatus(anilistId, status)
-                }
-                }
-                    LibraryStore.updateRemoteStatus(anilistId, status, libraryTicket)
-                    if (status != "CURRENT" && status != "REPEATING") {
-                        LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = libraryTicket)
+                    if (status == "COMPLETED" && completedMarksWatched) {
+                        AppGraph.repository.setAnimeWatched(anilistId, true, totalEpisodes)
+                    } else {
+                        AppGraph.repository.updateAnimeListStatus(anilistId, status)
                     }
-                    if (!savedRowSurvivesMoveTo(status)) {
-                        savedEntry?.let { LibraryStore.toggleWatchlist(it, libraryTicket) }
-                    }
-                    LibraryStore.refreshRemoteLibrary(force = true)
+                    LibraryStore.confirmRemoteListChange(anilistId, status, libraryTicket, planningEntry = listEntry)
+                }
+                LibraryStore.refreshRemoteLibrary(force = true)
             }
                 .onSuccess {
                     DiagnosticsLog.event(

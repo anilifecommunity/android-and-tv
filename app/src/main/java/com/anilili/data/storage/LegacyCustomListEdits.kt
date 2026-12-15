@@ -176,3 +176,21 @@ internal fun MediaDatabase.Transaction.settleLegacyListOps(account: AccountScope
     writeListOps(previous, next)
     return true
 }
+
+/** A confirmed whole-account deletion must not be recreated by an older pending list add. */
+internal fun MediaDatabase.Transaction.forgetLegacyListTitle(account: AccountScope, anilistId: Int, keepEmptyMalList: Boolean) {
+    requireLocalMutation(); requireAccountScope(account)
+    val state = legacyLibraryState()
+    val ref = legacyAndroidAnimeRef(anilistId)
+    var next = state.customListOps.copy(
+        adds = state.customListOps.adds.mapValues { (_, ids) -> ids - anilistId }.filterValues { it.isNotEmpty() },
+        removes = state.customListOps.removes.mapValues { (_, ids) -> ids - anilistId }.filterValues { it.isNotEmpty() },
+    )
+    state.customLists.filter { list -> list.entries.any { it.anilistId == anilistId } }.forEach { list ->
+        val parent = requireNotNull(legacyList(state, list.name))
+        remove(LocalCollection.LIST_MEMBER, "${parent.key}:${ref.kind}:${ref.mediaKey}")
+        remove(LocalCollection.ANIME_LOCAL, "member:${parent.key}:$anilistId")
+        if (keepEmptyMalList && list.entries.size == 1) next = next.created(list.name)
+    }
+    writeListOps(state.customListOps, next)
+}

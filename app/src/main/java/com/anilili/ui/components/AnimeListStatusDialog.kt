@@ -73,10 +73,10 @@ fun AnimeListStatusDialog(
         )
         scope.launch {
             runCatching {
-                    LibraryStore.accountRequest(ticket) { AppGraph.repository.updateAnimeListStatus(anilistId, status) }
-                    LibraryStore.updateRemoteStatus(anilistId, status, ticket)
-                    if (status != "CURRENT" && status != "REPEATING") {
-                        LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
+                    LibraryStore.accountRequest(ticket) {
+                        AppGraph.repository.updateAnimeListStatus(anilistId, status)
+                        LibraryStore.confirmRemoteListChange(anilistId, status, ticket,
+                            planningEntry = com.anilili.data.library.WatchlistEntry(anilistId, title, artworkUrl))
                     }
                     LibraryStore.refreshRemoteLibrary(force = true)
                 }

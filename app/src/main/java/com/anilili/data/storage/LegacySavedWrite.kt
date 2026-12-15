@@ -84,7 +84,11 @@ internal fun MediaDatabase.Transaction.hydrateLegacySaves(account: AccountScope,
     requireLocalMutation(); requireAccountScope(account)
     require(entries.all { it.anilistId > 0 } && knownRemoteIds.all { it > 0 } && previousRemoteIds.all { it > 0 })
     val state = legacyLibraryState(); val now = System.currentTimeMillis()
-    val merged = mergeWatchlistEntries(state.watchlist, entries, knownRemoteIds, previousRemoteIds, addedAt = now)
+    val pending = state.pendingSavedSync.toSet()
+    val savedIds = state.watchlist.mapTo(mutableSetOf()) { it.anilistId }
+    // An in-flight read cannot undo a choice still waiting for its authenticated acknowledgment.
+    val eligible = entries.filterNot { it.anilistId in pending && it.anilistId !in savedIds }
+    val merged = mergeWatchlistEntries(state.watchlist, eligible, knownRemoteIds, previousRemoteIds - pending, addedAt = now)
     if (merged == state.watchlist) return false
     val retained = merged.map { it.anilistId }.toSet()
     state.watchlist.filter { it.anilistId !in retained }.forEach { removeSaved(it.anilistId, now) }

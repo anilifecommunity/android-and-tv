@@ -108,8 +108,7 @@ class ListProgressSyncWorker(
     private suspend fun syncMal(anilistId: Int, progress: Int, totalEpisodes: Int?, ticket: com.anilili.data.library.LibraryWriteTicket?) {
         when (val sync = AppGraph.repository.saveMalProgress(anilistId, progress, totalEpisodes)) {
             is MalProgressSyncResult.Updated -> {
-                sync.status?.let { LibraryStore.updateRemoteStatus(anilistId, it, ticket) }
-                if (sync.status == "COMPLETED") LibraryStore.finishedOnAccount(anilistId, sync.targetProgress, ticket)
+                LibraryStore.confirmRemoteProgress(anilistId, sync.status, sync.targetProgress, ticket)
                 DiagnosticsLog.event(
                     "MAL progress sync confirmed id=$anilistId malId=${sync.malId} " +
                         "target=$progress previous=${sync.previousProgress ?: "none"} " +
@@ -126,10 +125,9 @@ class ListProgressSyncWorker(
 
     private suspend fun syncAniList(anilistId: Int, progress: Int, totalEpisodes: Int?, ticket: com.anilili.data.library.LibraryWriteTicket?) {
         val update = AppGraph.repository.saveAniListProgress(anilistId, progress, totalEpisodes)
-        update?.status?.let { LibraryStore.updateRemoteStatus(anilistId, it, ticket) }
+        update?.status?.let { LibraryStore.confirmRemoteProgress(anilistId, it, update.progress, ticket) }
         // A status only comes back when this push changed it, so COMPLETED means it finished the
         // series just now — and the row has to go with it, or nothing ever takes it off.
-        if (update?.status == "COMPLETED") LibraryStore.finishedOnAccount(anilistId, update.progress, ticket)
         DiagnosticsLog.event(
             "AniList progress sync ${if (update == null) "skipped" else "confirmed"} " +
                 "id=$anilistId episode=$progress",

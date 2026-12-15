@@ -210,17 +210,10 @@ fun WatchedToggleButton(
             )
             scope.launch {
                 runCatching {
-                    LibraryStore.accountRequest(ticket) { AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes) }
                     val status = if (target) "COMPLETED" else "CURRENT"
-                    LibraryStore.updateRemoteStatus(anilistId, status, ticket)
-                    if (target) LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true, ticket = ticket)
-                    // The same tail the long-press menu runs, for the same reason: the device's
-                    // watchlist is its Planning list, so a title that has left Planning cannot
-                    // stay in it wearing a "Completed" caption.
-                    if (!savedRowSurvivesMoveTo(status)) {
-                        LibraryStore.watchlist.value
-                            .firstOrNull { it.anilistId == anilistId }
-                            ?.let { LibraryStore.toggleWatchlist(it, ticket) }
+                    LibraryStore.accountRequest(ticket) {
+                        AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes)
+                        LibraryStore.confirmRemoteListChange(anilistId, status, ticket)
                     }
                     LibraryStore.refreshRemoteLibrary(force = true)
                     DiagnosticsLog.event(

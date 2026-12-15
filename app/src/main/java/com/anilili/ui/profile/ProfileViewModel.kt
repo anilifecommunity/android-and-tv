@@ -100,16 +100,19 @@ class ProfileViewModel : ViewModel() {
             if (refresh && _profile.value is UiState.Success) _isRefreshing.value = true else _profile.value = UiState.Loading
             try {
                 var customListNames: List<String>? = null
-                val (viewer, allEntries) = LibraryStore.accountRequest(libraryTicket) { when (service) {
-                    AccountService.ANILIST -> {
-                        val viewer = repo.viewer() ?: error("Couldn't load your AniList profile")
-                        val collection = repo.userAnimeList(viewer.id)
-                        customListNames = collection?.customListNames
-                        viewer to collection.allEntries()
+                val (viewer, allEntries) = LibraryStore.accountRequest(libraryTicket) {
+                    val result = when (service) {
+                        AccountService.ANILIST -> {
+                            val viewer = repo.viewer() ?: error("Couldn't load your AniList profile")
+                            val collection = repo.userAnimeList(viewer.id)
+                            customListNames = collection?.customListNames
+                            viewer to collection.allEntries()
+                        }
+                        AccountService.MAL -> repo.malViewer() to repo.malAnimeList()
                     }
-                    AccountService.MAL -> repo.malViewer() to repo.malAnimeList()
-                } }
-                LibraryStore.hydrateRemoteLibrary(allEntries, customListNames, service, libraryTicket)
+                    LibraryStore.hydrateRemoteLibrary(result.second, customListNames, service, libraryTicket)
+                    result
+                }
                 // Entries kept in custom lists only belong to no status section.
                 val entries = allEntries.filterNot { it.hiddenFromStatusLists }
                 val watching = entries.filter { it.status == "CURRENT" }

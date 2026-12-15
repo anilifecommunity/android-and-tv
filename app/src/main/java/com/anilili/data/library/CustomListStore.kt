@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +37,7 @@ import java.io.IOException
 object CustomListStore {
     private const val KEY_LISTS = "custom_lists"
     private const val KEY_OPS = "custom_list_ops"
+    private const val MAX_TITLE_WRITES_PER_SLICE = 8
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private lateinit var prefs: SharedPreferences
@@ -320,19 +322,32 @@ object CustomListStore {
         val ticket = runtime?.capture()
         scope.launch {
             pushMutex.withLock {
-                val sending = ops
-                if (sending.isEmpty) return@withLock
+                if (ops.isEmpty) return@withLock
                 try {
                     if (runtime != null) runtime.awaitReady(requireNotNull(ticket))
-                    val kept = LibraryStore.accountRequest(ticket) { when (service) {
-                        AccountService.ANILIST -> pushToAniList(sending)
-                        AccountService.MAL -> pushToMal(sending)
-                    } }
-                    if (runtime != null) runtime.mutate(requireNotNull(ticket)) { account -> settleLegacyListOps(account, sending, kept) }
-                    else synchronized(this@CustomListStore) { commitListsAndOps(_lists.value, ops.minus(sending, kept)) }
-                    settledOps = ops
+                    val unmapped = mutableSetOf<Int>()
+                    var more: Boolean
+                    do {
+                        more = LibraryStore.accountRequest(ticket) {
+                            // Read only after acquiring the provider gate: a confirmed deletion or
+                            // a newer local choice may have changed the pending work while waiting.
+                            val sending = ops
+                            if (sending.isEmpty) return@accountRequest false
+                            val result = when (service) {
+                                AccountService.ANILIST -> pushToAniList(sending)
+                                AccountService.MAL -> pushToMal(sending, unmapped)
+                            }
+                            if (runtime != null) runtime.mutate(requireNotNull(ticket)) { account -> settleLegacyListOps(account, sending, result.kept) }
+                            else synchronized(this@CustomListStore) { commitListsAndOps(_lists.value, ops.minus(sending, result.kept)) }
+                            settledOps = if (result.more) null else result.kept
+                            result.more || ops != result.kept
+                        }
+                        // Release the provider gate between bounded slices so refreshes, scores
+                        // and explicit removals can run even during a multi-season list import.
+                        if (more) yield()
+                    } while (more)
                     DiagnosticsLog.event("${service.label} custom lists pushed outstanding=${!ops.isEmpty}")
-                    if (sending != kept) LibraryStore.refreshRemoteLibrary(force = true)
+                    LibraryStore.refreshRemoteLibrary(force = true)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -342,8 +357,10 @@ object CustomListStore {
         }
     }
 
-    /** Pushes [sending] to AniList; returns what could not be delivered and must stay pending. */
-    private suspend fun pushToAniList(sending: CustomListOps): CustomListOps {
+    private data class PushSlice(val kept: CustomListOps, val more: Boolean)
+
+    /** Replaying the remaining plan against a fresh read skips titles already delivered. */
+    private suspend fun pushToAniList(sending: CustomListOps): PushSlice {
         val repo = AppGraph.repository
         val collection = repo.aniListCollectionForCustomLists()
         val remoteNames = collection.customListNames
@@ -355,27 +372,30 @@ object CustomListStore {
             .distinctBy { it.media!!.id }
             .associate { it.media!!.id to RemoteMembership(it.id, it.customLists, it.hiddenFromStatusLists) }
         val changes = plannedEntryChanges(remote, sending, names, ::isCatalogueNativeMediaId)
-        val writes = changes.filterIsInstance<CustomListEntryChange.Write>()
-        val deletes = changes.filterIsInstance<CustomListEntryChange.Delete>()
+        val slice = changes.take(MAX_TITLE_WRITES_PER_SLICE)
+        val writes = slice.filterIsInstance<CustomListEntryChange.Write>()
+        val deletes = slice.filterIsInstance<CustomListEntryChange.Delete>()
         repo.saveAniListCustomLists(writes.map { CustomListWrite(it.anilistId, it.lists, create = it.existing == null) })
         repo.deleteAniListEntries(deletes.map { it.entryId })
         DiagnosticsLog.event(
             "AniList custom lists written names=${names.size} titles=${writes.size} " +
                 "created=${writes.count { it.existing == null }} listOnlyDeleted=${deletes.size}",
         )
-        return catalogueOnlyAdds(sending)
+        val more = changes.size > slice.size
+        return PushSlice(if (more) sending else catalogueOnlyAdds(sending), more)
     }
 
     /** Pushes [sending] to MyAnimeList as tags; returns what must stay pending. */
-    private suspend fun pushToMal(sending: CustomListOps): CustomListOps {
+    private suspend fun pushToMal(sending: CustomListOps, unmapped: MutableSet<Int>): PushSlice {
         val repo = AppGraph.repository
         val entries = repo.malAnimeList()
         val remote = entries.filter { it.media != null }
             .associate { it.media!!.id to RemoteMembership(it.id, it.customLists) }
         val canonical = _lists.value.map { it.name } + entries.flatMap { it.customLists }
-        val changes = plannedEntryChanges(remote, sending, canonical, ::isCatalogueNativeMediaId)
-        val unmapped = mutableSetOf<Int>()
-        changes.filterIsInstance<CustomListEntryChange.Write>().forEach { write ->
+        val changes = plannedEntryChanges(remote, sending, canonical) { isCatalogueNativeMediaId(it) || it in unmapped }
+            .filterIsInstance<CustomListEntryChange.Write>()
+        val slice = changes.take(MAX_TITLE_WRITES_PER_SLICE)
+        slice.forEach { write ->
             val malId = write.existing?.entryId ?: repo.malIdFor(write.anilistId)
             if (malId == null) {
                 unmapped += write.anilistId
@@ -389,12 +409,14 @@ object CustomListStore {
         val unmappedAdds = sending.adds.mapValues { (_, ids) -> ids.filter { it in unmapped } }
             .filterValues { it.isNotEmpty() }
         val catalogue = catalogueOnlyAdds(sending)
-        return CustomListOps(
+        val kept = CustomListOps(
             creates = emptyHere,
             adds = (unmappedAdds.keys + catalogue.adds.keys).associateWith { key ->
                 (unmappedAdds[key].orEmpty() + catalogue.adds[key].orEmpty()).distinct()
             },
         )
+        val more = changes.size > slice.size
+        return PushSlice(if (more) sending else kept, more)
     }
 
     /** Catalogue-only titles have no id either service knows; their additions are kept, never sent. */

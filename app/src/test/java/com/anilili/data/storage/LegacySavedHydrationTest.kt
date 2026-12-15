@@ -40,6 +40,8 @@ class LegacySavedHydrationTest {
 
     @Test fun remoteMergeKeepsLocalOrderTimesIndependentCanonicalMetadataAndRetryIntent() = runBlocking<Unit> {
         val account = database.accountScope("profile")
+        // This title was delivered before a later remote deletion; pending local choices below win until ACK.
+        database.transaction("profile") { settleLegacySaves(account, mapOf(88 to true)) }
         val before = database.transaction("profile") { legacyLibraryState() }
         val untouched = database.transaction("profile") { entity(LocalCollection.LIBRARY, "ANIME:al-77") }
         assertTrue(IncognitoMode.set(true))
@@ -61,6 +63,32 @@ class LegacySavedHydrationTest {
         assertEquals(unchanged, snapshot()); assertEquals(revision, database.changes.value)
         assertFalse(database.transaction("profile") { hydrateLegacySaves(account, emptyList(), emptySet(), setOf(42, 99)) })
         assertEquals(unchanged, snapshot()); assertEquals(revision, database.changes.value)
+    }
+
+    @Test fun inFlightRemoteReadCannotErasePendingSavesOrResurrectPendingUnsaves() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        database.transaction("profile") { hydrateLegacySaves(account, remote, setOf(42, 99), setOf(42, 88)) }
+        database.transaction("profile") {
+            val state = legacyLibraryState()
+            assertEquals(listOf(42, 77, 88, -1, 99), state.watchlist.map { it.anilistId })
+            assertEquals(30L, state.watchlist.first { it.anilistId == 88 }.addedAt)
+            assertEquals(listOf(42, 88), state.pendingSavedSync)
+            changeLegacySaves(account, emptyList(), setOf(42), true)
+        }
+        database.transaction("profile") { hydrateLegacySaves(account, remote, setOf(42, 99), setOf(42, 88)) }
+        database.transaction("profile") {
+            val state = legacyLibraryState()
+            assertFalse(state.watchlist.any { it.anilistId == 42 }); assertTrue(state.watchlist.any { it.anilistId == 88 })
+            assertEquals(listOf(42, 88), state.pendingSavedSync)
+            assertEquals(setOf(88), settleLegacySaves(account, mapOf(88 to true)))
+        }
+        // A new read after that acknowledgment can follow a subsequent removal on the account.
+        database.transaction("profile") { hydrateLegacySaves(account, remote, setOf(42, 99), setOf(42, 88)) }
+        database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
+        database.transaction("profile") {
+            assertFalse(legacyLibraryState().watchlist.any { it.anilistId in setOf(42, 88) })
+            assertEquals(listOf(42), legacyLibraryState().pendingSavedSync)
+        }
     }
 
     @Test fun invalidLaterCardsAndStaleOrNonlocalResponsesCannotPartiallyReconcile() = runBlocking<Unit> {

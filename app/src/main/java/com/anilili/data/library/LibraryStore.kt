@@ -55,6 +55,7 @@ object LibraryStore {
     internal fun playbackWriter(failed: (Exception) -> Unit) = LibraryPlaybackWriter(playbackScope, captureWriteTicket(),
         { com.anilili.data.privacy.IncognitoMode.on }, failed)
     private val aniListSyncMutex = Mutex()
+    private val accountRequestMutexes = AccountService.entries.associateWith { Mutex() }
     private var remoteRefreshJob: Job? = null
     @Volatile private var lastRemoteRefreshAt = 0L
 
@@ -141,7 +142,9 @@ object LibraryStore {
         val captured = ticket ?: runtime?.capture()
         if (runtime != null) runtime.awaitReady(requireNotNull(captured))
         val tracker = if (captured == null) AccountService.captureSession() else captured.tracker
-        return com.anilili.data.auth.withTrackerSession(tracker, action)
+        tracker?.requireCurrent()
+        return if (tracker == null) com.anilili.data.auth.withTrackerSession(null, action)
+        else accountRequestMutexes.getValue(tracker.service).withLock { com.anilili.data.auth.withTrackerSession(tracker, action) }
     }
 
     /** Called by the single runtime only after disk commit; no facade writes independently. */
@@ -677,17 +680,21 @@ object LibraryStore {
             try {
                 aniListSyncMutex.withLock {
                     val snapshot = runtime.snapshot(ticket)
-                    val savedIds = snapshot.watchlist.mapTo(mutableSetOf()) { it.anilistId }
-                    val delivered = mutableMapOf<Int, Boolean>()
+                    var delivered = 0
                     for (id in snapshot.pendingSavedSync.take(MAX_SAVED_SYNC_RETRIES_PER_RUN)) {
-                        runtime.awaitReady(ticket)
-                        val saved = id in savedIds
-                        try { accountRequest(ticket) { pushSavedState(service, id, saved) }; delivered[id] = saved }
+                        try { accountRequest(ticket) {
+                            val current = runtime.snapshot(ticket)
+                            if (id in current.pendingSavedSync) {
+                                val saved = current.watchlist.any { it.anilistId == id }
+                                pushSavedState(service, id, saved)
+                                runtime.mutate(ticket) { account -> settleLegacySaves(account, mapOf(id to saved)) }
+                                delivered++
+                            }
+                        } }
                         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (error: Exception) { DiagnosticsLog.throwable("${service.label} saved sync failed id=$id", error) }
                     }
-                    if (delivered.isNotEmpty()) {
-                        runtime.mutate(ticket) { account -> settleLegacySaves(account, delivered) }
+                    if (delivered > 0) {
                         refreshRemoteLibrary(force = true)
                     }
                 }
@@ -969,6 +976,30 @@ object LibraryStore {
         removeHistory(anilistId, dismissRemoteSeed = false)
     }
 
+    /** Publish confirmed provider progress and final Continue cleanup in the same commit. */
+    internal suspend fun confirmRemoteProgress(anilistId: Int, status: String?, progress: Int, ticket: LibraryWriteTicket? = null) {
+        require(anilistId > 0 && progress >= 0)
+        val runtime = nativeRuntime
+        if (runtime == null) {
+            status?.let { updateRemoteStatus(anilistId, it) }
+            if (status == "COMPLETED") finishedOnAccount(anilistId, progress)
+            return
+        }
+        val captured = ticket ?: runtime.capture()
+        val removed = runtime.mutate(captured) { account ->
+            val state = legacyLibraryState()
+            status?.let { replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
+                RemoteListStatus(anilistId, it), state.remoteScores) }
+            val row = state.history.firstOrNull { it.anilistId == anilistId }
+            if (status == "COMPLETED" && row != null && row.episodeNumber <= progress) removeLegacyHistory(account, setOf(anilistId)) else emptySet()
+        }
+        if (removed.isNotEmpty()) scope.launch {
+            try { runtime.awaitReady(captured); removed.forEach { WatchNextManager.remove(appContext, it) } }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Confirmed progress publication failed", error) }
+        }
+    }
+
     /** Record a score the account has just confirmed, so every screen shows it before the next read. */
     suspend fun updateRemoteScore(anilistId: Int, score: Int, ticket: LibraryWriteTicket? = null) {
         require(score in 0..10)
@@ -1030,6 +1061,52 @@ object LibraryStore {
         _remoteStatuses.value = statuses; _remoteScores.value = scores
     }
 
+    /** One confirmed account edit updates its cache, Planning save and Continue row together. */
+    internal suspend fun confirmRemoteListChange(anilistId: Int, status: String?, ticket: LibraryWriteTicket? = null,
+        planningEntry: WatchlistEntry? = null) {
+        require(anilistId != 0)
+        require(planningEntry == null || planningEntry.anilistId == anilistId)
+        val normalized = status?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        require(normalized == null || anilistId > 0)
+        val keepsHistory = normalized == "CURRENT" || normalized == "REPEATING"
+        val keepsSave = normalized == "PLANNING"
+        val runtime = nativeRuntime
+        if (runtime == null) {
+            updateRemoteStatus(anilistId, normalized)
+            if (normalized == null) updateRemoteScore(anilistId, 0)
+            if (!keepsHistory) removeHistory(anilistId, true)
+            if (!keepsSave) _watchlist.value.firstOrNull { it.anilistId == anilistId }?.let { toggleWatchlist(it) }
+            else if (!isInWatchlist(anilistId) && planningEntry != null) toggleWatchlist(planningEntry)
+            return
+        }
+        val captured = ticket ?: runtime.capture()
+        val dismiss = AccountService.active != null
+        val cleanup = runtime.mutate(captured) { account ->
+            val state = legacyLibraryState()
+            replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
+                if (normalized == null) emptyList() else listOf(RemoteListStatus(anilistId, normalized)),
+                if (normalized == null) state.remoteScores.filterNot { it.anilistId == anilistId } else state.remoteScores)
+            val removedHistory = if (keepsHistory) emptySet() else removeLegacyHistory(account, setOf(anilistId),
+                if (dismiss) mapOf(anilistId to remoteProgress[anilistId]) else emptyMap())
+            val savedChanged = if (!keepsSave) changeLegacySaves(account, emptyList(), setOf(anilistId), false).isNotEmpty()
+                else planningEntry != null && changeLegacySaves(account, listOf(planningEntry), emptySet(), false).isNotEmpty()
+            if (anilistId > 0) settleLegacySaves(account, mapOf(anilistId to keepsSave))
+            if (normalized == null) forgetLegacyListTitle(account, anilistId, AccountService.active == AccountService.MAL)
+            removedHistory to savedChanged
+        }
+        scope.launch {
+            try {
+                runtime.awaitReady(captured)
+                cleanup.first.forEach { WatchNextManager.remove(appContext, it) }
+                if (cleanup.second) {
+                    if (anilistId > 0 && SettingsStore.syncSavedToAniList.value) com.anilili.data.remote.SimklTracker.saved(anilistId, keepsSave)
+                    ReleaseSyncScheduler.runNow(appContext)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Confirmed list change follow-up failed", error) }
+        }
+    }
+
     /** Refresh on cold start/foreground, while bounding AniList's shared API rate limit. */
     @Synchronized
     fun refreshRemoteLibrary(force: Boolean = false) {
@@ -1054,20 +1131,22 @@ object LibraryStore {
             runCatching {
                 aniListSyncMutex.withLock {
                     var customListNames: List<String>? = null
-                    val entries = accountRequest(ticket) { when (service) {
-                        AccountService.ANILIST -> {
-                            val viewerId = AuthManager.viewerId() ?: AppGraph.repository.viewer()?.id
-                                ?: error("Couldn't load your AniList account")
-                            val collection = AppGraph.repository.userAnimeList(viewerId)
-                                ?: error("Couldn't load your AniList library")
-                            customListNames = collection.customListNames
-                            collection.lists
-                                .flatMap { it.entries }
-                                .distinctBy { it.id }
+                    accountRequest(ticket) {
+                        val entries = when (service) {
+                            AccountService.ANILIST -> {
+                                val viewerId = AuthManager.viewerId() ?: AppGraph.repository.viewer()?.id
+                                    ?: error("Couldn't load your AniList account")
+                                val collection = AppGraph.repository.userAnimeList(viewerId)
+                                    ?: error("Couldn't load your AniList library")
+                                customListNames = collection.customListNames
+                                collection.lists
+                                    .flatMap { it.entries }
+                                    .distinctBy { it.id }
+                            }
+                            AccountService.MAL -> AppGraph.repository.malAnimeList()
                         }
-                        AccountService.MAL -> AppGraph.repository.malAnimeList()
-                    } }
-                    hydrateRemoteLibrary(entries, customListNames, service, ticket)
+                        hydrateRemoteLibrary(entries, customListNames, service, ticket)
+                    }
                     com.anilili.diagnostics.DiagnosticsLog.event(
                         "${service.label} library refreshed statuses=${_remoteStatuses.value.size}",
                     )
