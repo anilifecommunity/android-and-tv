@@ -27,6 +27,19 @@ object SearchHistoryStore {
     private val _history = MutableStateFlow<List<String>>(emptyList())
     val history = _history.asStateFlow()
 
+    /** Existing preference-file format for an inactive recovery profile; no live store is opened. */
+    internal fun inactiveBackupXml(queries: List<String>): String {
+        val clean = queries.map(String::trim).filter(String::isNotEmpty).distinctBy { it.lowercase() }.take(MAX_ENTRIES)
+        val output = java.io.StringWriter()
+        android.util.Xml.newSerializer().apply {
+            setOutput(output); startDocument("UTF-8", true)
+            startTag(null, "map"); startTag(null, "string"); attribute(null, "name", KEY)
+            text(json.encodeToString(ListSerializer(String.serializer()), clean))
+            endTag(null, "string"); endTag(null, "map"); endDocument()
+        }
+        return output.toString()
+    }
+
     @Synchronized fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

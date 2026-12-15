@@ -10,6 +10,10 @@ import com.anilili.data.auth.SecureTokenStore
 import com.anilili.data.library.WatchNextManager
 import com.anilili.data.remote.ListProgressSyncWorker
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.backup.BackupDocument
+import com.anilili.data.backup.BackupManager
+import com.anilili.data.backup.AppBackup
+import com.anilili.data.backup.prepare
 import com.anilili.diagnostics.DiagnosticsLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -80,6 +84,7 @@ object Profiles {
     private const val KEY_SWITCH_SAVED = "switch_saved"
     private const val KEY_LOGIN_COOKIES_STALE = "login_cookies_stale"
     private const val KEY_REMOVALS = "pending_profile_removals_v1"
+    private const val KEY_RECOVERY = "pending_profile_recovery_v1"
     private const val PROFILE_DIR = "profiles"
     private const val SETTINGS_WRITE_GRACE_MS = 400L
     const val MAX_PROFILES = 5
@@ -105,10 +110,13 @@ object Profiles {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val listSerializer = ListSerializer(LocalProfile.serializer())
     private val removalSerializer = ListSerializer(PendingProfileRemoval.serializer())
+    private val recoverySerializer = PendingProfileRecovery.serializer()
     private val lifecycleMutex = Mutex()
     private var removals = emptyList<PendingProfileRemoval>()
     private val _removingIds = MutableStateFlow<Set<String>>(emptySet())
     val removingIds = _removingIds.asStateFlow()
+    private val _pendingRecovery = MutableStateFlow<PendingProfileRecovery?>(null)
+    internal val pendingRecovery = _pendingRecovery.asStateFlow()
     private lateinit var appContext: Context
     private lateinit var prefs: SharedPreferences
 
@@ -157,6 +165,9 @@ object Profiles {
         removals = prefs.getString(KEY_REMOVALS, null)?.let { json.decodeFromString(removalSerializer, it) }.orEmpty()
         check(removals.map { it.id }.distinct().size == removals.size) { "Duplicate profile cleanup journal" }
         _removingIds.value = removals.mapTo(mutableSetOf()) { it.id }
+        _pendingRecovery.value = prefs.getString(KEY_RECOVERY, null)?.let { json.decodeFromString(recoverySerializer, it) }
+        check(_pendingRecovery.value?.profile?.id !in _removingIds.value) { "Recovery profile is being removed" }
+        _pendingRecovery.value?.let { check(it.ready == _profiles.value.any { profile -> profile.id == it.profile.id }) { "Recovery registry is incomplete" } }
         applyPendingSwitch()
     }
 
@@ -251,6 +262,7 @@ object Profiles {
     @Synchronized
     fun update(profile: LocalProfile) {
         check(profile.id !in _removingIds.value) { "Profile removal is unfinished" }
+        check(profile.id != _pendingRecovery.value?.profile?.id) { "Finish recovery before editing this profile" }
         _profiles.value = _profiles.value.map { if (it.id == profile.id) profile else it }
         persist()
     }
@@ -260,6 +272,7 @@ object Profiles {
 
     internal suspend fun delete(id: String, work: ProfileRemovalWork): Boolean = lifecycleMutex.withLock {
         withContext(Dispatchers.IO) {
+            check(id != _pendingRecovery.value?.profile?.id) { "Discard the pending recovery before removing this profile" }
             if (id == (_activeId.value ?: "default") || id == prefs.getString(KEY_PENDING, null)) return@withContext false
             if (_profiles.value.none { it.id == id } && removals.none { it.id == id }) return@withContext false
             val recorded = removals.firstOrNull { it.id == id }?.scopes.orEmpty()
@@ -307,7 +320,8 @@ object Profiles {
         check(directory.canonicalFile == File(root.canonicalFile, id)) { "Profile path leaves its owner" }
         if (!directory.exists()) return
         check(directory.isDirectory)
-        val allowed = (PROFILE_PREFS.map { "$it.xml" } + SETTINGS_FILE).flatMap { name -> listOf(name, "$name.bak", "$name.new", "$name.tmp") }.toSet()
+        val allowed = (PROFILE_PREFS.map { "$it.xml" } + listOf(SETTINGS_FILE, RECOVERY_BACKUP_FILE))
+            .flatMap { name -> listOf(name, "$name.bak", "$name.new", "$name.tmp") }.toSet()
         val files = directory.listFiles() ?: throw IOException("Profile files could not be read")
         check(files.all { it.name in allowed && it.isFile && it.canonicalFile == File(directory.canonicalFile, it.name) }) { "Profile contains unknown files" }
         files.forEach { if (!it.delete()) throw IOException("Profile file could not be removed") }
@@ -326,6 +340,92 @@ object Profiles {
         removals = pending
         _removingIds.value = pending.mapTo(mutableSetOf()) { it.id }
         _profiles.value = profiles
+    }
+
+    /** A failed current actor is never asked to restore its own live files. */
+    internal suspend fun prepareRecovery(document: BackupDocument, name: String = "Restored viewer"): PendingProfileRecovery =
+        prepareRecovery(document, name, recoveryWork())
+
+    internal suspend fun prepareRecovery(document: BackupDocument, name: String, work: ProfileRecoveryWork): PendingProfileRecovery =
+        lifecycleMutex.withLock { withContext(Dispatchers.IO) {
+            val existing = _pendingRecovery.value
+            check(existing?.phase != ProfileRecoveryPhase.DISCARDING) { "Finish discarding the pending recovery first" }
+            val profile = existing?.profile ?: newProfile(name, null, 0).copy(id = UUID.randomUUID().toString())
+            check(profile.id != storageProfileId && profile.id != prefs.getString(KEY_PENDING, null)) { "Recovery target is active" }
+            check(existing != null || _profiles.value.none { it.id == profile.id } && !profileDir(profile.id).exists()) { "Recovery target already exists" }
+            val input = BackupManager.recoveryDocument(document, profile.id)
+            val hash = recoveryBackupHash(AppBackup.encode(input).toByteArray(Charsets.UTF_8))
+            val pending = existing ?: PendingProfileRecovery(profile, hash)
+            require(pending.inputSha256 == hash) { "A different backup is already being recovered. Finish or discard it first." }
+            if (pending.ready) return@withContext pending
+            if (existing == null) synchronized(this@Profiles) { commitRecoveryRegistry(_profiles.value, pending) }
+            // The journal precedes every owned byte/row; interruption leaves one retryable ID.
+            withContext(NonCancellable) {
+                work.files.writeInput(pending, input)
+                finishRecovery(pending, work)
+            }
+        } }
+
+    internal suspend fun resumeRecovery(): PendingProfileRecovery = resumeRecovery(recoveryWork())
+    internal suspend fun resumeRecovery(work: ProfileRecoveryWork): PendingProfileRecovery = lifecycleMutex.withLock {
+        withContext(Dispatchers.IO + NonCancellable) {
+            val pending = checkNotNull(_pendingRecovery.value) { "There is no pending recovery" }
+            check(pending.phase != ProfileRecoveryPhase.DISCARDING) { "Finish discarding the pending recovery first" }
+            if (pending.ready) pending else finishRecovery(pending, work)
+        }
+    }
+
+    private suspend fun finishRecovery(pending: PendingProfileRecovery, work: ProfileRecoveryWork): PendingProfileRecovery {
+        val id = pending.profile.id
+        check(id != storageProfileId && id != prefs.getString(KEY_PENDING, null) && _profiles.value.none { it.id == id }) { "Recovery target is not inactive" }
+        val input = BackupManager.recoveryDocument(work.files.readInput(pending), id)
+        work.writeSettings(work.files.settingsFile(id), input.settings)
+        work.files.writeSearch(id, input.searchHistory)
+        work.restoreMedia(id, checkNotNull(input.media).prepare())
+        check(id != storageProfileId) { "Recovery target became active" }
+        return pending.copy(phase = ProfileRecoveryPhase.READY).also { ready ->
+            synchronized(this@Profiles) { commitRecoveryRegistry(_profiles.value + pending.profile, ready) }
+        }
+    }
+
+    internal suspend fun discardRecovery() = discardRecovery(recoveryWork())
+    internal suspend fun discardRecovery(work: ProfileRecoveryWork) = lifecycleMutex.withLock {
+        withContext(Dispatchers.IO + NonCancellable) {
+            val pending = _pendingRecovery.value ?: return@withContext
+            check(pending.profile.id != storageProfileId && pending.profile.id != prefs.getString(KEY_PENDING, null)) { "Recovery target is active" }
+            if (pending.phase != ProfileRecoveryPhase.DISCARDING) synchronized(this@Profiles) {
+                commitRecoveryRegistry(_profiles.value.filterNot { it.id == pending.profile.id }, pending.copy(phase = ProfileRecoveryPhase.DISCARDING))
+            }
+            work.discard(pending.profile.id)
+            synchronized(this@Profiles) { commitRecoveryRegistry(_profiles.value.filterNot { it.id == pending.profile.id }, null) }
+        }
+    }
+
+    private fun recoveryWork() = ProfileRecoveryWork(
+        files = ProfileRecoveryFiles(File(appContext.filesDir, PROFILE_DIR)),
+        writeSettings = SettingsStore::writeInactiveBackupSettings,
+        restoreMedia = { id, media ->
+            val database = com.anilili.data.AppGraph.mediaDatabase
+            database.restoreRecoveryProfile(id, media, activeProfile = { storageProfileId })
+        },
+        discard = { id ->
+            val database = com.anilili.data.AppGraph.mediaDatabase
+            val scopes = database.profileStorageScopes(id) { activeId.value }
+            removeSavedProfileFiles(id)
+            database.purgeInactiveProfile(id, scopes) { activeId.value }
+        },
+    )
+
+    private fun commitRecoveryRegistry(profiles: List<LocalProfile>, pending: PendingProfileRecovery?) {
+        val previousProfiles = prefs.getString(KEY_PROFILES, null)
+        val previousRecovery = prefs.getString(KEY_RECOVERY, null)
+        if (!prefs.edit().putString(KEY_PROFILES, json.encodeToString(listSerializer, profiles))
+                .putString(KEY_RECOVERY, pending?.let { json.encodeToString(recoverySerializer, it) }).commit()) {
+            prefs.edit().putString(KEY_PROFILES, previousProfiles).putString(KEY_RECOVERY, previousRecovery).commit()
+            throw IOException("Recovery profile state could not be saved")
+        }
+        _profiles.value = profiles
+        _pendingRecovery.value = pending
     }
 
     /** Sets [id]'s lock to [pin] (4 digits), or removes it when [pin] is null. */
@@ -377,6 +477,7 @@ object Profiles {
      */
     suspend fun switchTo(activity: Activity, id: String): Boolean = lifecycleMutex.withLock {
         check(id !in _removingIds.value) { "Finish removing this profile before switching" }
+        check(id != _pendingRecovery.value?.profile?.id) { "Finish the recovery restart before switching to this profile" }
         if (id == _activeId.value || _profiles.value.none { it.id == id }) return@withLock false
         DiagnosticsLog.event("Profiles switch requested to=$id")
         withContext(Dispatchers.IO) {
