@@ -148,7 +148,7 @@ class ListProgressSyncWorker(
     private suspend fun syncMal(anilistId: Int, progress: Int, totalEpisodes: Int?, ticket: LibraryWriteTicket?, delivery: LegacyProgressDelivery? = null) {
         when (val sync = AppGraph.repository.saveMalProgress(anilistId, progress, totalEpisodes)) {
             is MalProgressSyncResult.Updated -> {
-                LibraryStore.confirmRemoteProgress(anilistId, sync.status, sync.targetProgress, ticket, delivery)
+                LibraryStore.confirmRemoteProgress(anilistId, sync.status, sync.confirmedProgress, ticket, delivery)
                 DiagnosticsLog.event(
                     "MAL progress sync confirmed id=$anilistId malId=${sync.malId} " +
                         "target=$progress previous=${sync.previousProgress ?: "none"} " +
