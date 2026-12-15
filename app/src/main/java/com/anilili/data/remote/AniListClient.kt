@@ -911,7 +911,14 @@ class AniListClient(
         }
         val text = post(gql, vars, authenticated = true)
         update.repeat?.let { requested -> checkConfirmedRepeat(text, requested) }
-        update
+        val confirmed = json.parseToJsonElement(text).jsonObject["data"]?.jsonObject
+            ?.get("SaveMediaListEntry") as? JsonObject
+        val confirmedProgress = confirmed?.get("progress")?.jsonPrimitive?.takeUnless { it.isString }?.intOrNull
+        check(confirmedProgress != null && confirmedProgress >= update.progress) { "AniList did not confirm episode progress" }
+        if (update.status != null) check(confirmed?.get("status")?.jsonPrimitive?.contentOrNull == update.status) {
+            "AniList did not confirm the episode status"
+        }
+        update.copy(progress = confirmedProgress)
     }
 
     /**

@@ -14,6 +14,7 @@ internal fun MediaDatabase.Transaction.completeLegacyEpisode(
     account: AccountScope, anilistId: Int, watchedEpisode: Double, nextEpisode: Double?, nextEpisodeTitle: String?,
     seriesCompleted: Boolean, totalEpisodes: Int?, privateSession: Boolean, markLocally: Boolean,
     dismissal: DismissedRemoteRow?, queueSavedSync: Boolean, today: LocalDate = LocalDate.now(),
+    deliveryTargets: List<LegacyTrackerTarget> = emptyList(), deliveryThresholdPercent: Int = 80,
 ): LegacyCompletionResult {
     requireLocalMutation(); requireAccountScope(account)
     if (privateSession || IncognitoMode.on) return LegacyCompletionResult.IGNORED
@@ -115,5 +116,10 @@ internal fun MediaDatabase.Transaction.completeLegacyEpisode(
             remove(LocalCollection.ANIME_LOCAL, "activity:$it")
         }
     }
-    return if (firstCompletion || countActivity || seriesCompleted) LegacyCompletionResult.COMPLETED else LegacyCompletionResult.UPDATED
+    val result = if (firstCompletion || countActivity || seriesCompleted) LegacyCompletionResult.COMPLETED else LegacyCompletionResult.UPDATED
+    if (result == LegacyCompletionResult.COMPLETED && anilistId > 0 &&
+        eligibleLegacyEpisodeProgress(watchedEpisode, existing.positionMs, existing.durationMs, deliveryThresholdPercent)) {
+        queueLegacyProgress(account, anilistId, unitId, watchedEpisode.toInt(), totalEpisodes, deliveryTargets)
+    }
+    return result
 }

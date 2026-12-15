@@ -53,6 +53,20 @@ class LegacyLibraryRuntimeTest {
         }
     }
 
+    @Test fun privateQueueReadsCatchUpOnceWithoutRescanningTheLibraryForEveryDelivery() = runBlocking<Unit> {
+        val owner = runtime(); owner.initialize(source)
+        val target = LegacyTrackerTarget(com.anilili.data.auth.AccountService.ANILIST, "a".repeat(64))
+        database.transaction("profile") { queueLegacyProgress(accountScope(), 42, "legacy-episode:3", 3, 12, listOf(target)) }
+        val first = owner.inspect { pendingLegacyProgress(target).single() }
+        val readCount = reads.get(); val publicationCount = published.size
+        assertEquals(first, owner.inspect { legacyProgressDelivery(first.event.id, target) })
+        assertEquals(readCount, reads.get()); assertEquals(publicationCount, published.size)
+        val ticket = owner.capture(); profile = "other"
+        var queried = false
+        try { owner.inspect(ticket) { queried = true }; fail("Stale profile queue was inspected") } catch (_: StaleAccountScopeException) { }
+        assertFalse(queried)
+    }
+
     @Test fun accountTransitionBlocksNewReadersUntilCleanupAndKeepsPhysicalResumeAndLocalSaves() = runBlocking<Unit> {
         var active = tracker('a')
         val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, activeTracker = { active })

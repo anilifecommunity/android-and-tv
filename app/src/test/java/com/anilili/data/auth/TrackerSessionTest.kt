@@ -55,6 +55,33 @@ class TrackerSessionTest {
     private fun response(request: Request) = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
         .body("""{"access_token":"fixture-refreshed","refresh_token":"fixture-rotated","expires_in":3600}""".toResponseBody()).build()
 
+    @Test fun aniListProgressRequiresTheActualMutationResponseBeforeAcknowledgingDelivery() = runBlocking<Unit> {
+        aniList("fixture-progress-owner")
+        var confirmedProgress = "1"
+        var confirmedStatus = "CURRENT"
+        val requests = AtomicInteger()
+        val http = client(Interceptor { chain ->
+            requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"data":{"Media":{"mediaListEntry":{"id":9,"status":"CURRENT","progress":1,"repeat":0}},"SaveMediaListEntry":{"id":9,"progress":$confirmedProgress,"status":"$confirmedStatus"}}}""".toResponseBody()).build()
+        })
+        val api = AniListClient(http)
+        val origin = requireNotNull(AccountService.captureSession())
+        try { withTrackerSession(origin) { api.syncMediaListProgress(42, 3, 12) }; fail("Unconfirmed progress was acknowledged") }
+        catch (_: IllegalStateException) { }
+        confirmedProgress = "null"
+        try { withTrackerSession(origin) { api.syncMediaListProgress(42, 3, 12) }; fail("Missing progress was acknowledged") }
+        catch (_: IllegalStateException) { }
+        confirmedProgress = "4"
+        assertEquals(4, requireNotNull(withTrackerSession(origin) { api.syncMediaListProgress(42, 3, 12) }).progress)
+        confirmedProgress = "12"
+        try { withTrackerSession(origin) { api.syncMediaListProgress(42, 12, 12) }; fail("Unconfirmed finale status was acknowledged") }
+        catch (_: IllegalStateException) { }
+        confirmedStatus = "COMPLETED"
+        assertEquals("COMPLETED", requireNotNull(withTrackerSession(origin) { api.syncMediaListProgress(42, 12, 12) }).status)
+        assertEquals(10, requests.get())
+    }
+
     @Test fun replacingAniListCredentialsRejectsOldActionsAndDoesNotExposeTheTokenInTheTicket() = runBlocking<Unit> {
         aniList("fixture-anilist-first")
         val origin = requireNotNull(AccountService.captureSession())

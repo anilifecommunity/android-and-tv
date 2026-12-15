@@ -7,7 +7,8 @@ import kotlinx.serialization.json.*
 /** Explicit eye controls are manual even during incognito; no activity or provider call occurs here. */
 internal fun MediaDatabase.Transaction.editLegacyEpisode(account: AccountScope, anilistId: Int, episodeNumber: Double,
     watched: Boolean, title: String?, cover: String?, preferDub: Boolean, airedEpisodes: List<EpisodeStop>,
-    totalEpisodes: Int?, markLocally: Boolean, queueSavedSync: Boolean): Boolean {
+    totalEpisodes: Int?, markLocally: Boolean, queueSavedSync: Boolean,
+    deliveryTargets: List<LegacyTrackerTarget> = emptyList()): Boolean {
     requireLocalMutation(); requireAccountScope(account)
     val ordinal = legacyOrdinal(episodeNumber)
     airedEpisodes.forEach { legacyOrdinal(it.number) }
@@ -47,6 +48,10 @@ internal fun MediaDatabase.Transaction.editLegacyEpisode(account: AccountScope, 
         val saved = state.watchlist.firstOrNull { it.anilistId == anilistId }
         editLegacyWatched(account, WatchedEntry(anilistId, updated.title, updated.cover, saved?.format, saved?.averageScore, totalEpisodes),
             watched = true, removeContinue = false, queueSavedDelivery = queueSavedSync)
+    }
+    if (watched && anilistId > 0) {
+        val progress = maxOf(updated.furthestWatchedEpisode() ?: episodeNumber, episodeNumber).toInt()
+        if (progress > 0) queueLegacyProgress(account, anilistId, "legacy-episode:$ordinal", progress, totalEpisodes, deliveryTargets)
     }
     return true
 }

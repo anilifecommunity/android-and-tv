@@ -16,8 +16,6 @@ import com.anilili.data.discord.DiscordPresence
 import com.anilili.data.discord.DiscordWatching
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.settings.DEFAULT_PREFERRED_PROVIDER
-import com.anilili.data.settings.WATCHED_THRESHOLD_MAX_PERCENT
-import com.anilili.data.settings.WATCHED_THRESHOLD_MIN_PERCENT
 import com.anilili.data.model.Category
 import com.anilili.data.model.EpisodeItem
 import com.anilili.data.model.EpisodesResult
@@ -2958,14 +2956,8 @@ internal fun shouldSyncAniListProgress(
     durationMs: Long,
     thresholdPercent: Int = SettingsStore.watchedThresholdPercent.value,
 ): Boolean {
-    if (episodeNumber < 1 || episodeNumber % 1.0 != 0.0) return false
-    if (durationMs < MIN_ANILIST_SYNC_DURATION_MS || positionMs <= 0) return false
-    val fraction = thresholdPercent
-        .coerceIn(WATCHED_THRESHOLD_MIN_PERCENT, WATCHED_THRESHOLD_MAX_PERCENT) / 100.0
-    return positionMs.toDouble() / durationMs >= fraction
+    return com.anilili.data.storage.eligibleLegacyEpisodeProgress(episodeNumber, positionMs, durationMs, thresholdPercent)
 }
-
-private const val MIN_ANILIST_SYNC_DURATION_MS = 60_000L
 
 /**
  * How far into an episode the next one is resolved ahead of time.

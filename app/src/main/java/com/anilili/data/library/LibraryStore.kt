@@ -292,9 +292,13 @@ object LibraryStore {
             val service = AccountService.active
             val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
             val privateSession = com.anilili.data.privacy.IncognitoMode.on
+            val targets = progressTargets(captured)
+            val threshold = SettingsStore.watchedThresholdPercent.value
             val result = runtime.mutate(captured) { account -> completeLegacyEpisode(account, anilistId, watchedEpisode,
                 nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes, privateSession, service == null,
-                if (service == null) null else DismissedRemoteRow(anilistId, remoteProgress[anilistId]), queueSaved) }
+                if (service == null) null else DismissedRemoteRow(anilistId, remoteProgress[anilistId]), queueSaved,
+                deliveryTargets = targets, deliveryThresholdPercent = threshold) }
+            if (result == LegacyCompletionResult.COMPLETED) resumePendingProgress(captured)
             if (result != LegacyCompletionResult.IGNORED) {
                 val row = historyFor(anilistId)
                 scope.launch {
@@ -350,7 +354,8 @@ object LibraryStore {
      */
     fun enqueueProgressSync(anilistId: Int, progress: Int, totalEpisodes: Int?, automatic: Boolean = false) {
         if (automatic && com.anilili.data.privacy.IncognitoMode.on) return
-        if (AccountService.active != null) {
+        if (nativeRuntime != null) resumePendingProgress()
+        else if (AccountService.active != null) {
             ListProgressSyncWorker.enqueue(appContext, anilistId, progress, totalEpisodes)
         }
         com.anilili.data.remote.SimklTracker.progress(anilistId, progress)
@@ -379,11 +384,14 @@ object LibraryStore {
     ) {
         val runtime = nativeRuntime
         if (runtime != null) {
+            val captured = ticket ?: runtime.capture()
             val service = AccountService.active
             val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
             val preferDub = SettingsStore.preferDub.value
-            runtime.mutate(ticket ?: runtime.capture()) { account -> editLegacyEpisode(account, anilistId, episodeNumber,
-                watched, title, cover, preferDub, airedEpisodes, totalEpisodes, service == null, queueSaved) }
+            val targets = progressTargets(captured)
+            runtime.mutate(captured) { account -> editLegacyEpisode(account, anilistId, episodeNumber,
+                watched, title, cover, preferDub, airedEpisodes, totalEpisodes, service == null, queueSaved, targets) }
+            if (watched) resumePendingProgress(captured)
             return
         }
         withContext(Dispatchers.IO) { setEpisodeWatchedLegacy(anilistId, episodeNumber, watched, title, cover, airedEpisodes, totalEpisodes) }
@@ -447,6 +455,38 @@ object LibraryStore {
         (AccountService.active != null || com.anilili.data.auth.SimklAuthManager.isLoggedIn) &&
             !com.anilili.data.remote.isCatalogueNativeMediaId(anilistId) &&
             SettingsStore.autoSyncAniList.value
+
+    internal val usesNativeProgress: Boolean get() = nativeRuntime != null
+
+    private fun progressTargets(ticket: LibraryWriteTicket): List<LegacyTrackerTarget> =
+        if (!SettingsStore.autoSyncAniList.value) emptyList()
+        else ticket.tracker?.let { listOf(LegacyTrackerTarget(it.service, it.key)) }.orEmpty()
+
+    /** Also called by startup/foreground recovery: WorkManager only wakes an already durable event. */
+    internal fun resumePendingProgress(ticket: LibraryWriteTicket? = captureWriteTicket()) {
+        val runtime = nativeRuntime ?: return
+        if (!SettingsStore.autoSyncAniList.value) return
+        val captured = ticket ?: runtime.capture()
+        val tracker = captured.tracker ?: return
+        scope.launch {
+            try {
+                val pending = runtime.inspect(captured) { pendingLegacyProgress(LegacyTrackerTarget(tracker.service, tracker.key)) }
+                for (delivery in pending) ListProgressSyncWorker.enqueueEvent(appContext, captured.profile, delivery)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Pending progress scheduling failed", error) }
+        }
+    }
+
+    internal suspend fun queuedProgress(eventId: String, ticket: LibraryWriteTicket): LegacyProgressDelivery? {
+        val tracker = ticket.tracker ?: return null
+        return requireNotNull(nativeRuntime).inspect(ticket) { legacyProgressDelivery(eventId, LegacyTrackerTarget(tracker.service, tracker.key)) }
+    }
+
+    internal suspend fun retainProgress(delivery: LegacyProgressDelivery, ticket: LibraryWriteTicket,
+        state: LegacyDeliveryState = LegacyDeliveryState.PENDING) {
+        require(delivery.target.service == ticket.tracker?.service && delivery.target.identity == ticket.tracker?.key)
+        requireNotNull(nativeRuntime).mutate(ticket) { account -> retryLegacyProgress(account, delivery, state) }
+    }
 
     fun historyFor(anilistId: Int): HistoryEntry? = _history.value.firstOrNull { it.anilistId == anilistId }
 
@@ -997,7 +1037,8 @@ object LibraryStore {
     }
 
     /** Publish confirmed provider progress and final Continue cleanup in the same commit. */
-    internal suspend fun confirmRemoteProgress(anilistId: Int, status: String?, progress: Int, ticket: LibraryWriteTicket? = null) {
+    internal suspend fun confirmRemoteProgress(anilistId: Int, status: String?, progress: Int, ticket: LibraryWriteTicket? = null,
+        delivery: LegacyProgressDelivery? = null) {
         require(anilistId > 0 && progress >= 0)
         val runtime = nativeRuntime
         if (runtime == null) {
@@ -1007,6 +1048,11 @@ object LibraryStore {
         }
         val captured = ticket ?: runtime.capture()
         val removed = runtime.mutate(captured) { account ->
+            if (delivery != null) {
+                require(delivery.event.animeId == anilistId && delivery.target.service == captured.tracker?.service &&
+                    delivery.target.identity == captured.tracker?.key)
+                check(acknowledgeLegacyProgress(account, delivery)) { "Progress acknowledgment is no longer current" }
+            }
             val state = legacyLibraryState()
             status?.let { replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
                 RemoteListStatus(anilistId, it), state.remoteScores) }
@@ -1102,6 +1148,7 @@ object LibraryStore {
         val captured = ticket ?: runtime.capture()
         val dismiss = AccountService.active != null
         val cleanup = runtime.mutate(captured) { account ->
+            captured.tracker?.let { cancelLegacyProgress(account, LegacyTrackerTarget(it.service, it.key), anilistId) }
             val state = legacyLibraryState()
             replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
                 if (normalized == null) emptyList() else listOf(RemoteListStatus(anilistId, normalized)),

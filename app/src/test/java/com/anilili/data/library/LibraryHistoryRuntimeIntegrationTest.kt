@@ -410,4 +410,49 @@ class LibraryHistoryRuntimeIntegrationTest {
         assertEquals(before, stored()); assertEquals(count, publications)
         assertEquals("CURRENT", LibraryStore.remoteStatuses.value[42]); assertEquals(before.history, LibraryStore.history.value)
     }
+
+    @Test fun confirmedProgressAndDurableAckRollbackOrPublishTogetherWithoutConsumingTheOtherProvider() = runBlocking<Unit> {
+        com.anilili.data.auth.SecureTokenStore(context).save("fixture-durable-progress-owner")
+        AuthManager.init(context)
+        try {
+            runtime.initialize(source)
+            val tracker = requireNotNull(AccountService.captureSession())
+            val first = LegacyTrackerTarget(tracker.service, tracker.key)
+            val second = LegacyTrackerTarget(AccountService.MAL, "b".repeat(64))
+            val eventId = runtime.mutate { account -> queueLegacyProgress(account, 42, "legacy-episode:3", 3, 3, listOf(first, second)) }!!
+            val ticket = LibraryStore.captureWriteTicket()!!
+            val delivery = LibraryStore.queuedProgress(eventId, ticket)!!
+            val before = stored(); val count = publications
+            failReadback = true
+            try { LibraryStore.confirmRemoteProgress(42, "COMPLETED", 3, ticket, delivery); fail("Failed ACK succeeded") } catch (_: IOException) { }
+            failReadback = false
+            assertEquals(before, stored()); assertEquals(count, publications)
+            assertEquals(delivery, LibraryStore.queuedProgress(eventId, ticket))
+            LibraryStore.confirmRemoteProgress(42, "COMPLETED", 3, ticket, delivery)
+            assertNull(LibraryStore.queuedProgress(eventId, ticket))
+            assertNull(LibraryStore.historyFor(42)); assertEquals("COMPLETED", LibraryStore.remoteStatuses.value[42])
+            database.transaction("profile") { assertNotNull(legacyProgressDelivery(eventId, second)) }
+        } finally {
+            com.anilili.data.auth.SecureTokenStore(context).clear(); AuthManager.init(context)
+        }
+    }
+
+    @Test fun explicitAccountDeletionSupersedesOlderAutomaticProgressForOnlyThatLogin() = runBlocking<Unit> {
+        com.anilili.data.auth.SecureTokenStore(context).save("fixture-explicit-removal-owner")
+        AuthManager.init(context)
+        try {
+            runtime.initialize(source)
+            val tracker = requireNotNull(AccountService.captureSession())
+            val first = LegacyTrackerTarget(tracker.service, tracker.key)
+            val second = LegacyTrackerTarget(AccountService.MAL, "b".repeat(64))
+            val eventId = runtime.mutate { account -> queueLegacyProgress(account, 42, "legacy-episode:3", 3, 3, listOf(first, second)) }!!
+            LibraryStore.confirmRemoteListChange(42, null)
+            database.transaction("profile") {
+                assertNull(legacyProgressDelivery(eventId, first)); assertNotNull(legacyProgressDelivery(eventId, second))
+                assertEquals(1, animeLocalRoleRows("progress-event").size)
+            }
+        } finally {
+            com.anilili.data.auth.SecureTokenStore(context).clear(); AuthManager.init(context)
+        }
+    }
 }

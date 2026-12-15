@@ -305,6 +305,18 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
         }
 
+        /** Indexed key range for one private queue role; never scans the whole library. */
+        fun animeLocalRoleRows(role: String, after: String? = null, limit: Int = 1000): List<LocalEntity> {
+            require(role.matches(Regex("[a-z-]{1,40}")) && limit in 1..1000)
+            val lower = "$role:"; val upper = "$role;"
+            require(after == null || after.length in 1..512 && after >= lower && after < upper)
+            return db.query("anime_local", arrayOf("payload"),
+                "profile_id=? AND scope=? AND entity_key>=? AND entity_key<?" + (if (after == null) "" else " AND entity_key>?"),
+                listOfNotNull(profile, scope, lower, upper, after).toTypedArray(), null, null, "entity_key", limit.toString()).use { rows ->
+                buildList { while (rows.moveToNext()) add(LocalEntity(LocalCollection.ANIME_LOCAL, storageJson.parseToJsonElement(rows.getString(0)).jsonObject)) }
+            }
+        }
+
         fun hasLegacyListAlias(parent: String): Boolean {
             validateLocalId(parent)
             return db.query("anime_local", arrayOf("entity_key"),

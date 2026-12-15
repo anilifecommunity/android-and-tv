@@ -203,6 +203,26 @@ internal class LegacyLibraryRuntime(
         return refresh(ticket)
     }
 
+    /** Targeted private queue reads do not reconstruct every title/list when the view is current. */
+    suspend fun <T> inspect(ticket: LibraryWriteTicket = capture(), query: MediaDatabase.Transaction.() -> T): T {
+        awaitReady(ticket)
+        return withContext(Dispatchers.IO) { mutex.withLock {
+            val current = session(ticket)
+            withContext(NonCancellable) {
+                val loaded = database.transaction(ticket.profile) {
+                    verify(ticket, current); requireAccountScope(requireNotNull(current.account))
+                    val ownerChanged = synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket))
+                    val result = query()
+                    val state = if (ownerChanged || changed || publishedRevision != database.changes.value) readState() else requireNotNull(cache)
+                    verify(ticket, current)
+                    Commit(result, state, database.changes.value + if (changed) 1 else 0)
+                }
+                publishCommitted(ticket, current, loaded.state, loaded.revision)
+                loaded.result
+            }
+        } }
+    }
+
     private suspend fun refresh(ticket: LibraryWriteTicket): LegacyLibraryState = withContext(Dispatchers.IO) { mutex.withLock {
         val current = session(ticket)
         val loaded = database.transaction(ticket.profile) {
