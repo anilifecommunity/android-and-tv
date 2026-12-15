@@ -128,6 +128,7 @@ class MiruroApp : Application(), ImageLoaderFactory {
             com.anilili.data.remote.CloudflareClearanceStore.init(this, startupScope)
         }
         diagnosticsStep("AppGraph.init") { AppGraph.init(this) }
+        startupScope.launch { com.anilili.data.profiles.Profiles.recoverPendingRemovals() }
         diagnosticsStep("LibraryStore.init") { LibraryStore.init(this) }
         diagnosticsStep("SearchHistoryStore.init") { com.anilili.data.library.SearchHistoryStore.init(this) }
         diagnosticsStep("NetworkIdentity.init") { com.anilili.data.NetworkIdentity.init(this) }

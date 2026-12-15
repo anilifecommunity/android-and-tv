@@ -527,11 +527,14 @@ private fun ProfileRowContent(
     val scope = rememberCoroutineScope()
     val profiles by Profiles.profiles.collectAsState()
     val activeId by Profiles.activeId.collectAsState()
+    val removingIds by Profiles.removingIds.collectAsState()
     var switchingTo by remember { mutableStateOf<LocalProfile?>(null) }
+    var switchingError by remember { mutableStateOf<String?>(null) }
     // A locked profile asks for its PIN before whatever choosing it was going to do.
     var unlocking by remember { mutableStateOf<Pair<LocalProfile, () -> Unit>?>(null) }
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(manage, unlocking) { if (unlocking == null) firstFocus.requestSoon() }
+    LaunchedEffect(switchingError) { if (switchingError != null) firstFocus.requestSoon() }
 
     unlocking?.let { (profile, then) ->
         // Back from the PIN pad returns to the row, not out of the picker altogether.
@@ -585,6 +588,10 @@ private fun ProfileRowContent(
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (removingIds.isNotEmpty()) {
+            Text("A profile removal is unfinished. Choose that profile to retry.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        switchingError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(40.dp))
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(28.dp),
@@ -604,14 +611,30 @@ private fun ProfileRowContent(
                             manage -> guarded(profile) {
                                 ProfilesUi.show(ProfileOverlay.Edit(profile.id, ProfileOverlay.Manage))
                             }
+                            profile.id in removingIds -> guarded(profile) {
+                                ProfilesUi.show(ProfileOverlay.Edit(profile.id, ProfileOverlay.Manage))
+                            }
                             // Staying on the profile in use needs its PIN only at launch: later, the
                             // person choosing it is already in it.
                             profile.id == activeId ->
                                 if (mustChoose) guarded(profile, onClose) else onClose()
                             else -> guarded(profile) {
                                 val activity = context.findActivity() as? Activity ?: return@guarded
+                                switchingError = null
                                 switchingTo = profile
-                                scope.launch { Profiles.switchTo(activity, profile.id) }
+                                scope.launch {
+                                    try {
+                                        if (!Profiles.switchTo(activity, profile.id)) {
+                                            switchingTo = null
+                                            switchingError = "This profile is no longer available."
+                                        }
+                                    }
+                                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                    catch (_: Exception) {
+                                        switchingTo = null
+                                        switchingError = "The profile could not be opened. Check storage, then retry."
+                                    }
+                                }
                             }
                         }
                     },
@@ -1339,11 +1362,16 @@ private fun AddProfileFlow(onDone: () -> Unit) {
 
 @Composable
 private fun ProfileEditor(existing: LocalProfile, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(existing.name) }
     var pickingPicture by remember { mutableStateOf(false) }
     var avatarUrl by remember { mutableStateOf(existing.avatarUrl) }
     val colorIndex = existing.colorIndex
     var confirmDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var deletionError by remember { mutableStateOf<String?>(null) }
+    val removingIds by Profiles.removingIds.collectAsState()
+    val removalPending = existing.id in removingIds
     val activeId by Profiles.activeId.collectAsState()
     val nameFocus = remember { FocusRequester() }
     val avatarFocus = remember { FocusRequester() }
@@ -1365,7 +1393,7 @@ private fun ProfileEditor(existing: LocalProfile, onDone: () -> Unit) {
 
     LaunchedEffect(Unit) { nameFocus.requestSoon() }
     val save = {
-        if (name.isNotBlank()) {
+        if (name.isNotBlank() && !removalPending && !deleting) {
             Profiles.update(existing.copy(name = name.trim(), avatarUrl = avatarUrl))
             onDone()
         }
@@ -1423,13 +1451,13 @@ private fun ProfileEditor(existing: LocalProfile, onDone: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             PillButton(
                 "Save",
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && !removalPending && !deleting,
                 onClick = save,
                 modifier = Modifier.focusRequester(saveFocus),
             )
             PillButton("Cancel", onClick = onDone)
             if (existing.id != activeId) {
-                PillButton("Delete profile", onClick = { confirmDelete = true }, destructive = true)
+                PillButton(if (removalPending) "Finish removing" else "Delete profile", onClick = { confirmDelete = true }, destructive = true)
             }
         }
         if (existing.id == activeId && Profiles.profiles.value.size > 1) {
@@ -1446,15 +1474,28 @@ private fun ProfileEditor(existing: LocalProfile, onDone: () -> Unit) {
         MidnightConfirmDialog(
             kicker = "Delete profile",
             title = "Delete ${existing.name}?",
-            body = "Its watch history, My List and sign-ins on this TV are removed. Anything already " +
+            body = "Its watch history, My List, reading downloads and sign-ins on this device are removed. Anything already " +
                 "synced to AniList or MyAnimeList stays in that account.",
-            confirmText = "Delete",
+            confirmText = if (deleting) "Removing…" else if (removalPending) "Retry removal" else "Delete",
             onConfirm = {
-                confirmDelete = false
-                Profiles.delete(existing.id)
-                onDone()
+                if (!deleting) {
+                    deleting = true; deletionError = null
+                    scope.launch {
+                        try {
+                            if (Profiles.delete(existing.id)) { confirmDelete = false; onDone() }
+                            else deletionError = "Switch away from this profile, then retry."
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { deletionError = "Removal is unfinished. Check storage, then retry." }
+                        finally { deleting = false }
+                    }
+                }
             },
             onDismiss = { confirmDelete = false },
+            dismissEnabled = !deleting,
+            details = {
+                if (deleting) Text("Removing saved profile data…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                deletionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            },
         )
     }
 }

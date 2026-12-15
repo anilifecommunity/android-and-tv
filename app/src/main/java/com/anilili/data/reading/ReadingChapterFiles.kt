@@ -90,9 +90,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
     private val sources = java.util.concurrent.ConcurrentHashMap<ReadingChapterSource, File>()
 
     private fun directory(account: AccountScope, record: ReadingDownload, create: Boolean = true): File {
-        val owner = extensionSha256(buildJsonArray {
-            add(account.profileId); add(account.binding?.accountId); add(account.binding?.remoteProfileId)
-        }.toString().toByteArray(Charsets.UTF_8))
+        val owner = readingScopeOwnerKey(account)
         check(root.canonicalFile == File(requireNotNull(root.parentFile).canonicalFile, root.name))
         if (create) check(root.isDirectory || root.mkdir())
         val parent = child(root, owner)
@@ -367,8 +365,7 @@ internal class ReadingChapterFiles(context: Context, private val images: SourceI
         sessions.entries.filter { it.value == directory }.forEach { it.key.closeAndJoin() }
         val entries = requireNotNull(directory.listFiles())
         check(entries.size <= 4016)
-        val names = Regex("([0-9]{5}\\.image(\\.json)?|chapter\\.(cbz|txt)|manifest\\.json)(\\.part)?")
-        check(entries.all { names.matches(it.name) && child(directory, it.name).isFile })
+        check(entries.all { READING_CHAPTER_FILE_NAME.matches(it.name) && child(directory, it.name).isFile })
         verify(account)
         entries.forEach { check(it.delete()) }
         check(directory.delete())

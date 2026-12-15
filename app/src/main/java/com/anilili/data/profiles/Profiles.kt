@@ -18,6 +18,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -76,6 +79,7 @@ object Profiles {
     private const val KEY_PENDING = "pending_switch"
     private const val KEY_SWITCH_SAVED = "switch_saved"
     private const val KEY_LOGIN_COOKIES_STALE = "login_cookies_stale"
+    private const val KEY_REMOVALS = "pending_profile_removals_v1"
     private const val PROFILE_DIR = "profiles"
     private const val SETTINGS_WRITE_GRACE_MS = 400L
     const val MAX_PROFILES = 5
@@ -100,6 +104,11 @@ object Profiles {
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val listSerializer = ListSerializer(LocalProfile.serializer())
+    private val removalSerializer = ListSerializer(PendingProfileRemoval.serializer())
+    private val lifecycleMutex = Mutex()
+    private var removals = emptyList<PendingProfileRemoval>()
+    private val _removingIds = MutableStateFlow<Set<String>>(emptySet())
+    val removingIds = _removingIds.asStateFlow()
     private lateinit var appContext: Context
     private lateinit var prefs: SharedPreferences
 
@@ -135,6 +144,9 @@ object Profiles {
             prefs.getString(KEY_PROFILES, null)?.let { json.decodeFromString(listSerializer, it) }
         }.getOrNull().orEmpty()
         _activeId.value = prefs.getString(KEY_ACTIVE, null)?.takeIf { id -> _profiles.value.any { it.id == id } }
+        removals = prefs.getString(KEY_REMOVALS, null)?.let { json.decodeFromString(removalSerializer, it) }.orEmpty()
+        check(removals.map { it.id }.distinct().size == removals.size) { "Duplicate profile cleanup journal" }
+        _removingIds.value = removals.mapTo(mutableSetOf()) { it.id }
         applyPendingSwitch()
     }
 
@@ -205,6 +217,7 @@ object Profiles {
     }
 
     /** The first profile adopts everything already on the device, so an update loses nothing. */
+    @Synchronized
     fun createFirst(name: String, avatarUrl: String?, colorIndex: Int): LocalProfile {
         check(_profiles.value.isEmpty() && _activeId.value == null) { "First profile already exists" }
         // Keep the unprofiled database scope and encrypted source-binding identity.
@@ -216,6 +229,7 @@ object Profiles {
     }
 
     /** A new, empty profile. It starts signed out with nothing watched. */
+    @Synchronized
     fun add(name: String, avatarUrl: String?, colorIndex: Int): LocalProfile? {
         if (_profiles.value.size >= MAX_PROFILES) return null
         val profile = newProfile(name, avatarUrl, colorIndex)
@@ -224,19 +238,84 @@ object Profiles {
         return profile
     }
 
+    @Synchronized
     fun update(profile: LocalProfile) {
+        check(profile.id !in _removingIds.value) { "Profile removal is unfinished" }
         _profiles.value = _profiles.value.map { if (it.id == profile.id) profile else it }
         persist()
     }
 
     /** The active profile cannot be deleted: its data is the live data. Switch away first. */
-    fun delete(id: String): Boolean {
-        if (id == _activeId.value) return false
-        _profiles.value = _profiles.value.filterNot { it.id == id }
-        persist()
-        profileDir(id).deleteRecursively()
-        DiagnosticsLog.event("Profiles deleted id=$id")
-        return true
+    suspend fun delete(id: String): Boolean = delete(id, removalWork())
+
+    internal suspend fun delete(id: String, work: ProfileRemovalWork): Boolean = lifecycleMutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (id == (_activeId.value ?: "default") || id == prefs.getString(KEY_PENDING, null)) return@withContext false
+            if (_profiles.value.none { it.id == id } && removals.none { it.id == id }) return@withContext false
+            val recorded = removals.firstOrNull { it.id == id }?.scopes.orEmpty()
+            val pending = PendingProfileRemoval(id, recorded + work.scopes(id))
+            synchronized(this@Profiles) { commitRemovalRegistry(_profiles.value, removals.filterNot { it.id == id } + pending) }
+            // The accepted removal is recoverable after navigation/process interruption. Nothing
+            // can select this profile until its journal is consumed; retry resumes the same owners.
+            withContext(NonCancellable) {
+                work.removeFiles(id, pending.scopes)
+                work.purgeRecords(id, pending.scopes)
+                synchronized(this@Profiles) {
+                    val remaining = _profiles.value.filterNot { it.id == id }
+                    ProfilePictures.removeOwned(appContext, _profiles.value.firstOrNull { it.id == id }?.avatarUrl, remaining.map { it.avatarUrl })
+                    commitRemovalRegistry(remaining, removals.filterNot { it.id == id })
+                }
+                DiagnosticsLog.event("Profiles removal completed")
+                true
+            }
+        }
+    }
+
+    internal suspend fun recoverPendingRemovals(work: ProfileRemovalWork = removalWork()) {
+        for (id in removingIds.value.toList()) {
+            try { delete(id, work) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Profile removal remains unfinished", error) }
+        }
+    }
+
+    private fun removalWork() = ProfileRemovalWork(
+        scopes = { id -> com.anilili.data.AppGraph.mediaDatabase.profileStorageScopes(id) { _activeId.value } },
+        removeFiles = { id, scopes ->
+            ListProgressSyncWorker.cancelProfile(appContext, id)
+            com.anilili.data.reading.ReadingProfileFiles.remove(appContext.filesDir, id, scopes) { _activeId.value }
+            removeSavedProfileFiles(id)
+        },
+        purgeRecords = { id, scopes -> com.anilili.data.AppGraph.mediaDatabase.purgeInactiveProfile(id, scopes) { _activeId.value }; Unit },
+    )
+
+    internal fun removeSavedProfileFiles(id: String) {
+        check(id != (_activeId.value ?: "default") && id != prefs.getString(KEY_PENDING, null))
+        val root = File(appContext.filesDir, PROFILE_DIR)
+        check(root.canonicalFile == File(appContext.filesDir.canonicalFile, PROFILE_DIR)) { "Profile root leaves app storage" }
+        val directory = profileDir(id)
+        check(directory.canonicalFile == File(root.canonicalFile, id)) { "Profile path leaves its owner" }
+        if (!directory.exists()) return
+        check(directory.isDirectory)
+        val allowed = (PROFILE_PREFS.map { "$it.xml" } + SETTINGS_FILE).flatMap { name -> listOf(name, "$name.bak", "$name.new", "$name.tmp") }.toSet()
+        val files = directory.listFiles() ?: throw IOException("Profile files could not be read")
+        check(files.all { it.name in allowed && it.isFile && it.canonicalFile == File(directory.canonicalFile, it.name) }) { "Profile contains unknown files" }
+        files.forEach { if (!it.delete()) throw IOException("Profile file could not be removed") }
+        if (!directory.delete()) throw IOException("Profile directory could not be removed")
+    }
+
+    /** A failed commit changes neither the visible registry nor its pending-cleanup view. */
+    private fun commitRemovalRegistry(profiles: List<LocalProfile>, pending: List<PendingProfileRemoval>) {
+        val previousProfiles = prefs.getString(KEY_PROFILES, null)
+        val previousRemovals = prefs.getString(KEY_REMOVALS, null)
+        if (!prefs.edit().putString(KEY_PROFILES, json.encodeToString(listSerializer, profiles))
+                .putString(KEY_REMOVALS, json.encodeToString(removalSerializer, pending)).commit()) {
+            prefs.edit().putString(KEY_PROFILES, previousProfiles).putString(KEY_REMOVALS, previousRemovals).commit()
+            throw IOException("Profile removal state could not be saved")
+        }
+        removals = pending
+        _removingIds.value = pending.mapTo(mutableSetOf()) { it.id }
+        _profiles.value = profiles
     }
 
     /** Sets [id]'s lock to [pin] (4 digits), or removes it when [pin] is null. */
@@ -286,8 +365,9 @@ object Profiles {
      * then hands the restart to [ProfileRestartActivity], which runs in a process of its own so it
      * can outlive this one.
      */
-    suspend fun switchTo(activity: Activity, id: String) {
-        if (id == _activeId.value || _profiles.value.none { it.id == id }) return
+    suspend fun switchTo(activity: Activity, id: String): Boolean = lifecycleMutex.withLock {
+        check(id !in _removingIds.value) { "Finish removing this profile before switching" }
+        if (id == _activeId.value || _profiles.value.none { it.id == id }) return@withLock false
         DiagnosticsLog.event("Profiles switch requested to=$id")
         withContext(Dispatchers.IO) {
             // Progress still queued for the outgoing account would otherwise run after the restart
@@ -317,6 +397,7 @@ object Profiles {
                 .putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid()),
         )
         activity.finishAffinity()
+        true
     }
 
     internal fun hashPin(pin: String, salt: String = newSalt()): String {

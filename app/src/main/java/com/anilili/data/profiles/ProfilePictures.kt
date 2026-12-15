@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.io.IOException
 import java.util.UUID
 import kotlin.concurrent.thread
 
@@ -169,5 +170,23 @@ object ProfilePictures {
                 }
             }
         }
+    }
+
+    /** Await the deleted profile's current app-owned photo, while preserving shared references. */
+    internal fun removeOwned(context: Context, url: String?, inUse: Collection<String?>) {
+        fun local(value: String?): File? = value?.let {
+            val uri = Uri.parse(it)
+            if (uri.scheme == "file" && uri.authority.isNullOrEmpty() && uri.query == null && uri.fragment == null) uri.path?.let(::File) else null
+        }
+        val file = local(url) ?: return
+        if (!Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.jpg").matches(file.name)) return
+        val root = File(context.filesDir, DIR)
+        check(root.canonicalFile == File(context.filesDir.canonicalFile, DIR)) { "Profile picture root leaves app storage" }
+        if (file.parentFile?.canonicalFile != root.canonicalFile) return
+        check(file.canonicalFile == File(root.canonicalFile, file.name)) { "Profile picture leaves its owner" }
+        if (inUse.any { local(it)?.canonicalFile == file.canonicalFile }) return
+        if (!file.exists()) return
+        check(file.isFile) { "Profile picture is not a file" }
+        if (!file.delete()) throw IOException("Profile picture could not be removed")
     }
 }

@@ -206,6 +206,47 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
 
     suspend fun accountScope(profileId: String): AccountScope = transaction(profileId) { accountScope() }
 
+    /** Capture every historical byte owner BEFORE deleting the rows that identify it. */
+    internal suspend fun profileStorageScopes(profileId: String, activeProfile: () -> String?): Set<String> {
+        validateLocalId(profileId)
+        return atomic { db ->
+            check((activeProfile() ?: "default") != profileId) { "Switch away before removing this profile" }
+            val scopes = profileScopes(db, profileId)
+            check((activeProfile() ?: "default") != profileId) { "Profile became active" }
+            AtomicChange(scopes, false)
+        }
+    }
+
+    /** The caller retains its removal journal until private bytes/files and this purge finish. */
+    internal suspend fun purgeInactiveProfile(profileId: String, recordedScopes: Set<String>, activeProfile: () -> String?): Int {
+        validateLocalId(profileId)
+        recordedScopes.forEach { profileStorageAccount(profileId, it) }
+        return atomic { db ->
+            check((activeProfile() ?: "default") != profileId) { "Switch away before removing this profile" }
+            check(recordedScopes.containsAll(profileScopes(db, profileId))) { "Profile ownership changed; capture cleanup ownership again" }
+            var removed = 0
+            // All scopes, including device-local settings, claimed outbox and immutable recovery.
+            for (collection in LocalCollection.entries) removed += db.delete(collection.table, "profile_id=?", arrayOf(profileId))
+            for (table in listOf("sync_outbox", "entity_revisions", "sync_cursors", "legacy_sections", "migration_state", "profile_bindings")) {
+                removed += db.delete(table, "profile_id=?", arrayOf(profileId))
+            }
+            check((activeProfile() ?: "default") != profileId) { "Profile became active" }
+            AtomicChange(removed, removed > 0, removed > 0)
+        }
+    }
+
+    private fun profileScopes(db: SQLiteDatabase, profileId: String): Set<String> = linkedSetOf(GUEST, LOCAL_PROFILE).apply {
+        for (table in LocalCollection.entries.map { it.table } + listOf("sync_outbox", "entity_revisions", "sync_cursors", "legacy_sections")) {
+            db.query(true, table, arrayOf("scope"), "profile_id=?", arrayOf(profileId), null, null, null, null).use { rows ->
+                while (rows.moveToNext()) add(rows.getString(0))
+            }
+        }
+        db.query("profile_bindings", arrayOf("account_id", "remote_profile_id"), "profile_id=?", arrayOf(profileId), null, null, null).use { rows ->
+            while (rows.moveToNext()) add(CloudBinding(rows.getString(0), rows.getString(1)).scope)
+        }
+        forEach { profileStorageAccount(profileId, it) }
+    }
+
     /** Device-local source authority/cache never enters a profile's cloud outbox. */
     internal suspend fun <T> registryTransaction(write: Boolean = false, block: SQLiteDatabase.() -> T): T =
         atomic(registryWrite = write) { db -> AtomicChange(db.block(), write) }

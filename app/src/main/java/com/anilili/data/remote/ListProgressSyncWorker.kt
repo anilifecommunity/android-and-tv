@@ -259,6 +259,7 @@ class ListProgressSyncWorker(
                 )
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag(TAG)
+                .addTag("$PROFILE_TAG$profile")
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 "list-progress:$profile:${service.name}:$identity:${eventId ?: anilistId}",
@@ -276,6 +277,12 @@ class ListProgressSyncWorker(
             DiagnosticsLog.event("List progress work cancelled for a profile switch")
         }
 
+        internal fun cancelProfile(context: Context, profile: String) {
+            validateLocalId(profile)
+            WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag("$PROFILE_TAG$profile").result.get()
+        }
+
         private const val TAG = "list-progress"
+        private const val PROFILE_TAG = "list-progress-profile:"
     }
 }
