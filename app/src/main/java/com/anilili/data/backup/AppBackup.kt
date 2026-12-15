@@ -34,7 +34,8 @@ import kotlinx.serialization.json.JsonObject
 @Serializable
 data class BackupDocument(
     val format: String = AppBackup.FORMAT,
-    val version: Int = AppBackup.VERSION,
+    // Versionless historical files are v1. The v2 writer must select its version explicitly.
+    val version: Int = 1,
     /** Epoch millis, shown to the viewer before a restore so they can tell two files apart. */
     val createdAt: Long = 0L,
     val appVersion: String = "",
@@ -53,6 +54,8 @@ data class BackupDocument(
      * they reach another device; once an account holds them they are its Completed, not these.
      */
     val watched: List<com.anilili.data.library.WatchedEntry> = emptyList(),
+    /** Version2 typed media graph; includes retained novels and exact local reading/video positions. */
+    val media: MediaBackup? = null,
     /** Present only when the viewer asked for logins and set a passphrase. */
     val credentials: SealedCredentials? = null,
 ) {
@@ -215,7 +218,7 @@ object AppBackup {
      * The document version, bumped only when an older Anilili could *misread* a newer file —
      * adding a field does not count, because unknown keys are ignored and missing ones default.
      */
-    const val VERSION = 1
+    const val VERSION = 2
 
     const val MIME_TYPE = "application/json"
 
@@ -248,6 +251,9 @@ object AppBackup {
         if (text.isBlank()) {
             AnililiError.BACKUP_NOT_A_BACKUP.raise(detail = "The chosen file is empty.")
         }
+        if (text.length > MAX_SOURCE_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES) {
+            AnililiError.BACKUP_NOT_A_BACKUP.raise(detail = "The chosen backup is too large (maximum 8 MiB).")
+        }
         val document = runCatching { json.decodeFromString(BackupDocument.serializer(), text) }
             .getOrElse { error ->
                 AnililiError.BACKUP_NOT_A_BACKUP.raise(
@@ -265,6 +271,12 @@ object AppBackup {
                 detail = "That backup was written by a newer version of Anilife " +
                     "(format v${document.version}). Update the app, then restore it.",
             )
+        }
+        if (document.version < 1 || document.version == 1 && document.media != null) {
+            AnililiError.BACKUP_NOT_A_BACKUP.raise(detail = "The chosen backup has an invalid format version.")
+        }
+        runCatching { document.media?.prepare() }.getOrElse { error ->
+            AnililiError.BACKUP_NOT_A_BACKUP.raise(detail = "The media in that backup is incomplete or invalid.", cause = error)
         }
         return document
     }
