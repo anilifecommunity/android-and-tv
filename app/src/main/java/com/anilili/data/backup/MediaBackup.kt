@@ -4,6 +4,7 @@ import com.anilili.data.model.MediaKind
 import com.anilili.data.reading.READER_PREFERENCE_FIELDS
 import com.anilili.data.reading.ReaderTapLayout
 import com.anilili.data.storage.*
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 
@@ -11,6 +12,14 @@ import kotlinx.serialization.json.*
 @Serializable
 data class MediaBackup(val rows: List<BackupMediaRow> = emptyList(), val listKinds: List<BackupListKinds> = emptyList()) {
     override fun toString() = "MediaBackup"
+    internal fun describe(): String = buildList {
+        val titles = rows.count { it.collection == "LIBRARY" }
+        val positions = rows.count { it.collection == "READING_POSITION" }
+        val lists = rows.count { it.collection == "LIST" || it.collection == "GROUP" }
+        if (titles > 0) add("$titles title${if (titles == 1) "" else "s"}")
+        if (positions > 0) add("$positions reading position${if (positions == 1) "" else "s"}")
+        if (lists > 0) add("$lists list${if (lists == 1) "" else "s"}")
+    }.joinToString(" · ")
 }
 
 @Serializable
@@ -83,6 +92,21 @@ internal fun MediaBackup.prepare(): PreparedMediaBackup {
     return PreparedMediaBackup(entities, listKinds.map { it.copy(kinds = it.kinds.toList()) })
 }
 
+/** V1 cards/history use the original typed importer, including fractional clocks and explicit unread marks. */
+internal fun BackupDocument.prepareLegacyMedia(profileId: String): PreparedMediaBackup {
+    require(media == null)
+    fun setting(name: String): String? = settings[name]?.jsonPrimitive?.let { require(it.isString); it.content }
+    val snapshot = captureLegacyMedia(mapOf(
+        "watchlist" to legacyJson.encodeToString(watchlist),
+        "history" to legacyJson.encodeToString(history.filterNot { it.fromRemote }),
+        "local_watched" to legacyJson.encodeToString(watched),
+        "custom_lists" to legacyJson.encodeToString(customLists),
+    ), libraryViewNames = setting("library_view_names"), hiddenCustomListKeys = setting("hidden_library_custom_list_keys"))
+    return MediaBackup(projectLegacyBackup(profileId, snapshot).mapNotNull { row ->
+        exportBackupEntity(row)?.let { BackupMediaRow(row.collection.name, it) }
+    }).prepare()
+}
+
 private fun validateBackupEntity(row: LocalEntity) {
     when (row.collection) {
         LocalCollection.ANIME_LOCAL -> {
@@ -100,8 +124,7 @@ private fun validateBackupEntity(row: LocalEntity) {
             val value = row.value.getValue("value")
             when {
                 key == "hiddenLibraryListIds" -> Unit // LocalEntity validates every logical ID.
-                key == "libraryViewNames" -> require(value.jsonPrimitive.content.length <= 2048 &&
-                    value.jsonPrimitive.content.split(',').all { it.isEmpty() || Regex("[A-Z_]{1,64}").matches(it) })
+                key == "libraryViewNames" -> require(value.jsonPrimitive.content.length <= 2048)
                 readerOverride.matches(key) -> Unit // LocalEntity validates fit/direction values.
                 key == "readerPreferences" -> {
                     val root = storageJson.parseToJsonElement(value.jsonPrimitive.content).jsonObject

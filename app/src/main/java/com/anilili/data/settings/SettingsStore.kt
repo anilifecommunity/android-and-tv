@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1353,6 +1354,9 @@ object SettingsStore {
     private var initializationJob: Job? = null
     private var startupHooks: SettingsStartupHooks? = null
     private var captureGate: CaptureBeforeWritesDataStore? = null
+    private val restoreMutex = Mutex()
+    private val appliedWriteBarrier = MutableStateFlow<String?>(null)
+    private val initializationFailure = MutableStateFlow<Throwable?>(null)
 
     fun init(context: Context) = init(context, null)
 
@@ -1380,6 +1384,7 @@ object SettingsStore {
 
     private fun startInitialization() {
         initializationJob?.cancel()
+        initializationFailure.value = null
         val context = checkNotNull(appContext) { "Settings context is not initialized" }
         val hooks = startupHooks
         val gate = captureGate
@@ -1418,6 +1423,7 @@ object SettingsStore {
                 }
           } catch (cancelled: CancellationException) { throw cancelled }
           catch (error: Throwable) {
+              initializationFailure.value = error
               if (hooks != null) hooks.failed(error)
               else CrashReporter.logNonFatal("Settings initialization failed", error)
           }
@@ -2244,10 +2250,35 @@ object SettingsStore {
      * under a Boolean key, and every later read of it would throw. Values that are the right type
      * but out of range are left to [applyPreferences], which already clamps them.
      */
-    suspend fun restoreSettings(values: JsonObject): Int {
+    suspend fun restoreSettings(values: JsonObject): Int = restoreMutex.withLock {
         var applied = 0
-        store.edit { prefs -> applied = applyRestoredSettings(prefs, values) }
-        return applied
+        val barrier = java.util.UUID.randomUUID().toString()
+        store.edit { prefs ->
+            applied = applyRestoredSettings(prefs, values)
+            prefs[SETTINGS_WRITE_BARRIER] = barrier
+        }
+        // The same actor/collector applies every restored setting before tracker/login follow-ups.
+        // Later ordinary edits retain the marker, so StateFlow conflation cannot strand this wait.
+        val result = combine(appliedWriteBarrier, initializationFailure) { marker, failure -> marker to failure }
+            .first { (marker, failure) -> marker == barrier || failure != null }
+        result.second?.let { throw it }
+        applied
+    }
+
+    /** Whole-document restore preflight; historical unknown keys remain forward-compatible. */
+    internal fun validateBackupSettings(values: JsonObject) {
+        BACKUP_BOOLEAN_KEYS.forEach { key -> values[key.name]?.let {
+            require(it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "Invalid backup switch" }
+        } }
+        BACKUP_INT_KEYS.forEach { key -> values[key.name]?.let {
+            require(it is JsonPrimitive && !it.isString && it.intOrNull != null) { "Invalid backup number" }
+        } }
+        BACKUP_FLOAT_KEYS.forEach { key -> values[key.name]?.let {
+            require(it is JsonPrimitive && !it.isString && it.floatOrNull?.isFinite() == true) { "Invalid backup number" }
+        } }
+        BACKUP_STRING_KEYS.forEach { key -> values[key.name]?.let {
+            require(it is JsonPrimitive && it.isString) { "Invalid backup text preference" }
+        } }
     }
 
     internal fun applyRestoredSettings(prefs: MutablePreferences, values: JsonObject): Int {
@@ -2456,6 +2487,7 @@ object SettingsStore {
         _tvDoubleBackToExit.value = prefs[TV_DOUBLE_BACK_TO_EXIT] ?: true
         _lastWorkingPipeOrigin.value = prefs[LAST_PIPE_ORIGIN].orEmpty()
         if (announceLoaded) loaded.value = true
+        appliedWriteBarrier.value = prefs[SETTINGS_WRITE_BARRIER]
     }
 
     /** Copies [DEVICE_KEYS] from the profile just switched away from into the live file. */
@@ -2628,6 +2660,7 @@ object SettingsStore {
     private val PLAYER_CLOCK = booleanPreferencesKey("player_clock")
     private val TV_DOUBLE_BACK_TO_EXIT = booleanPreferencesKey("tv_double_back_to_exit")
     private val MIGRATED = booleanPreferencesKey("migrated_from_shared_preferences")
+    private val SETTINGS_WRITE_BARRIER = stringPreferencesKey("settings_write_barrier")
 
     /**
      * Settings that describe the television rather than whoever is watching it. Every other setting
@@ -2842,6 +2875,7 @@ object SettingsStore {
         APP_BACKDROP_IMAGE,
         LAST_PIPE_ORIGIN,
         MIGRATED,
+        SETTINGS_WRITE_BARRIER,
         PREFERRED_PROVIDER,
         FORM_FACTOR_PREFERENCE,
         LEANBACK_LAUNCHER_SEEN,

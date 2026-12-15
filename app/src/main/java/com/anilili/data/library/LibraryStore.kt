@@ -11,6 +11,7 @@ import com.anilili.data.recs.TasteStore
 import com.anilili.data.remote.ListProgressSyncWorker
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.*
+import com.anilili.data.backup.*
 import com.anilili.diagnostics.DiagnosticsLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +141,15 @@ object LibraryStore {
     }
 
     internal fun captureWriteTicket(): LibraryWriteTicket? = nativeRuntime?.capture()
+
+    internal suspend fun exportBackup(ticket: LibraryWriteTicket): MediaBackup =
+        checkNotNull(nativeRuntime).inspect(ticket) { exportMediaBackup(accountScope()) }
+
+    internal suspend fun previewBackup(media: PreparedMediaBackup, policy: BackupTitlePolicy, ticket: LibraryWriteTicket): PreparedMediaRestore =
+        checkNotNull(nativeRuntime).inspect(ticket) { prepareMediaRestore(accountScope(), media, policy) }
+
+    internal suspend fun restoreBackup(plan: PreparedMediaRestore, ticket: LibraryWriteTicket): Int =
+        checkNotNull(nativeRuntime).mutate(ticket) { applyMediaRestore(plan) }
 
     internal suspend fun <T> accountRequest(ticket: LibraryWriteTicket? = captureWriteTicket(), action: suspend () -> T): T {
         val runtime = nativeRuntime

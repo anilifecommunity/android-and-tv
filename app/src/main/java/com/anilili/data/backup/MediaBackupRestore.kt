@@ -109,7 +109,7 @@ internal fun MediaDatabase.Transaction.prepareMediaRestore(account: AccountScope
         if (entity(row.collection, row.key) != row) upserts += row
     }
     // Parents precede children regardless of the order of rows in an imported JSON file.
-    return PreparedMediaRestore(account, revision,
+    return PreparedMediaRestore(account, revision + if (changed) 1 else 0,
         MediaRestorePreview((incomingTitles - existingTitles).size, incomingTitles.intersect(existingTitles).size,
             removals.size + upserts.size, incoming.sourceTitles.size, renamed.toList()),
         removals.toSet(), upserts.sortedBy { it.collection.ordinal })

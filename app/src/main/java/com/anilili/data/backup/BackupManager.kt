@@ -11,9 +11,22 @@ import com.anilili.data.library.HistoryEntry
 import com.anilili.data.library.LibraryStore
 import com.anilili.data.library.SearchHistoryStore
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.profiles.Profiles
+import com.anilili.data.library.LibraryWriteTicket
 import com.anilili.diagnostics.DiagnosticsLog
 import java.io.File
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+internal class PreparedBackupRestore internal constructor(
+    internal val document: BackupDocument, internal val profile: String,
+    internal val ticket: LibraryWriteTicket?, internal val media: PreparedMediaRestore?,
+    internal val policy: BackupTitlePolicy,
+) {
+    val preview: MediaRestorePreview? get() = media?.preview
+    override fun toString() = "PreparedBackupRestore"
+}
 
 /**
  * The device half of a backup: reading the stores into a [BackupDocument] and writing one back.
@@ -33,19 +46,28 @@ object BackupManager {
      * With a [passphrase], whatever logins [collectCredentials] can carry are sealed into the file
      * under it; without one the file holds no credentials at all.
      */
-    suspend fun create(passphrase: String? = null, malHandoff: MalHandoff? = null): BackupDocument {
+    suspend fun create(passphrase: String? = null, malHandoff: MalHandoff? = null): BackupDocument =
+        Profiles.withActiveProfile(Profiles.storageProfileId) { createCurrent(passphrase, malHandoff) }
+
+    private suspend fun createCurrent(passphrase: String?, malHandoff: MalHandoff?): BackupDocument {
+        val ticket = LibraryStore.captureWriteTicket()
+        require(ticket == null || ticket.profile == Profiles.storageProfileId) { "The active profile changed. Review the backup again." }
+        val settings = SettingsStore.backupSettings()
+        val media = ticket?.let { LibraryStore.exportBackup(it) }
         val document = BackupDocument(
+            version = if (media == null) 1 else AppBackup.VERSION,
             createdAt = System.currentTimeMillis(),
             appVersion = BuildConfig.VERSION_NAME,
-            settings = SettingsStore.backupSettings(),
-            watchlist = LibraryStore.watchlist.value,
+            settings = settings,
+            media = media,
+            watchlist = if (media == null) LibraryStore.watchlist.value else emptyList(),
             // Rows seeded from a signed-in account are the account's, and the next refresh on the
             // new device recreates them from it. Carrying copies would only race that refresh with
             // a staler picture of the same list.
-            history = LibraryStore.history.value.filterNot(HistoryEntry::fromRemote),
+            history = if (media == null) LibraryStore.history.value.filterNot(HistoryEntry::fromRemote) else emptyList(),
             searchHistory = SearchHistoryStore.history.value,
-            customLists = com.anilili.data.library.CustomListStore.lists.value,
-            watched = com.anilili.data.library.LocalWatchedStore.entries.value,
+            customLists = if (media == null) com.anilili.data.library.CustomListStore.lists.value else emptyList(),
+            watched = if (media == null) com.anilili.data.library.LocalWatchedStore.entries.value else emptyList(),
         )
         if (passphrase.isNullOrEmpty()) return document
         val credentials = collectCredentials(malHandoff)
@@ -96,7 +118,60 @@ object BackupManager {
      * the viewer saved. [LibraryStore.importWatchlist] pushes the merged result to whichever list
      * service is signed in, so a restore also puts the saves onto the account.
      */
-    suspend fun restore(document: BackupDocument, passphrase: String? = null): RestoreSummary {
+    suspend fun restore(document: BackupDocument, passphrase: String? = null): RestoreSummary = restore(preview(document), passphrase)
+
+    /** Immutable validated input plus the actual originating scope/revision shown in the dialog. */
+    internal suspend fun preview(document: BackupDocument, policy: BackupTitlePolicy = BackupTitlePolicy.KEEP_DEVICE): PreparedBackupRestore {
+        val frozen = AppBackup.decode(AppBackup.encode(document))
+        require(frozen.createdAt >= 0 && frozen.appVersion.length <= 128) { "Invalid backup metadata" }
+        SettingsStore.validateBackupSettings(frozen.settings)
+        require(frozen.searchHistory.size <= 20_000 && frozen.searchHistory.all { it.length <= 2048 }) { "Invalid backup search history" }
+        if (frozen.version >= 2) require(frozen.media != null && frozen.watchlist.isEmpty() && frozen.history.isEmpty() &&
+            frozen.customLists.isEmpty() && frozen.watched.isEmpty()) { "Conflicting backup media sections" }
+        val profile = Profiles.storageProfileId
+        val incoming = frozen.media?.prepare() ?: frozen.prepareLegacyMedia(profile)
+        val ticket = LibraryStore.captureWriteTicket()
+        require(ticket == null || ticket.profile == profile) { "The active profile changed. Review the backup again." }
+        if (ticket == null) require(frozen.media == null) { "Native library startup must finish before restoring this backup" }
+        val media = ticket?.let { LibraryStore.previewBackup(incoming, policy, it) }
+        return PreparedBackupRestore(frozen, profile, ticket, media, policy)
+    }
+
+    internal suspend fun restore(prepared: PreparedBackupRestore, passphrase: String?): RestoreSummary =
+        Profiles.withActiveProfile(prepared.profile) {
+            if (prepared.media == null) restoreLegacy(prepared.document, passphrase)
+            else restoreNative(prepared, passphrase)
+        }
+
+    private suspend fun restoreNative(prepared: PreparedBackupRestore, passphrase: String?): RestoreSummary {
+        val credentials = unsealCredentials(prepared.document, passphrase)
+        // Complete preflight and credential authentication happen before the first write. Media has
+        // one transaction; the existing settings/search/auth owners are deliberately separate outcomes.
+        return withContext(NonCancellable) {
+            val changed = LibraryStore.restoreBackup(checkNotNull(prepared.media), checkNotNull(prepared.ticket))
+            val warnings = mutableListOf<String>()
+            val settingsResult = runCatching { SettingsStore.restoreSettings(prepared.document.settings) }
+            if (settingsResult.isFailure) warnings += "The library was restored, but settings could not be saved. Review and retry the backup."
+            val searches = runCatching { SearchHistoryStore.restoreDurably(prepared.document.searchHistory) }.getOrElse {
+                warnings += "The library was restored, but search history could not be saved."
+                0
+            }
+            val logins = if (settingsResult.isSuccess) applyCredentials(credentials) else {
+                if (credentials != null) warnings += "Backup logins were not applied because settings could not be saved."
+                AppliedCredentials(0, emptyList())
+            }
+            warnings += logins.warnings
+            if (prepared.media.preview.sourceTitles > 0) warnings += "Source connections are not copied. Install or reconnect the original sources as needed; saved title IDs and progress are kept."
+            if (prepared.media.preview.renamedLists.isNotEmpty()) warnings += "Renamed incoming lists: ${prepared.media.preview.renamedLists.joinToString()}."
+            RestoreSummary(settingsResult.getOrDefault(0), 0, 0, searches, logins.count,
+                warnings = warnings, libraryChanges = changed).also { summary ->
+                DiagnosticsLog.event("backup", "restore.applied", mapOf("settings" to summary.settings, "libraryChanges" to changed,
+                    "searchHistory" to searches, "logins" to logins.count, "warnings" to warnings.size))
+            }
+        }
+    }
+
+    private suspend fun restoreLegacy(document: BackupDocument, passphrase: String?): RestoreSummary {
         // Unsealed before anything at all is written. A wrong passphrase has to fail the whole
         // restore, not leave the settings already replaced and the logins missing — the viewer's
         // next move is to type it again, and that must not be a second half-restore.
@@ -145,6 +220,15 @@ object BackupManager {
         val plaintext = BackupCrypto.open(passphrase, sealed, document.credentialAssociatedData())
         return runCatching { json.decodeFromString(BackupCredentials.serializer(), plaintext) }
             .getOrElse { error("The logins in that backup are damaged.") }
+            .also { credentials ->
+                require(credentials.malIssuedAt >= 0)
+                require((credentials.malCode == null) == (credentials.malVerifier == null)) { "Incomplete MyAnimeList backup login" }
+                require((credentials.openSubtitlesUsername == null) == (credentials.openSubtitlesPassword == null)) { "Incomplete subtitle backup login" }
+                listOfNotNull(credentials.aniListToken, credentials.malCode, credentials.malVerifier,
+                    credentials.openSubtitlesUsername, credentials.openSubtitlesPassword).forEach {
+                    require(it.isNotBlank() && it.length <= 16_384) { "Invalid backup login" }
+                }
+            }
     }
 
     /** What taking on the unsealed logins actually achieved. */
@@ -182,15 +266,16 @@ object BackupManager {
         } else if (credentials.hasAniList) {
             // The same path a paired phone's token takes on a television, so a restored login and
             // a paired one leave the device in exactly the same state.
-            AccountAdoption.adoptAniList(credentials.aniListToken!!)
-            applied++
+            runCatching { AccountAdoption.adoptAniList(credentials.aniListToken!!) }
+                .onSuccess { applied++ }
+                .onFailure { warnings += "AniList sign-in could not finish. Check the linked account before retrying." }
         }
         if (credentials.hasOpenSubtitles) {
-            OpenSubtitlesAuthManager.adoptLogin(
+            runCatching { OpenSubtitlesAuthManager.adoptLogin(
                 credentials.openSubtitlesUsername!!,
                 credentials.openSubtitlesPassword!!,
-            )
-            applied++
+            ) }.onSuccess { applied++ }
+                .onFailure { warnings += "OpenSubtitles sign-in could not finish. Sign in again in Settings." }
         }
         return AppliedCredentials(applied, warnings)
     }

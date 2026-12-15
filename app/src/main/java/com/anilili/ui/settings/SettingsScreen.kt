@@ -223,8 +223,6 @@ import com.anilili.ui.theme.wallpaperAccentAvailable
 import com.anilili.ui.theme.wallpaperSeed
 import com.anilili.ui.watch.PlaybackSpeeds
 import com.anilili.ui.watch.formatPlaybackSpeed
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -501,8 +499,6 @@ fun SettingsScreen(
     var restoreBusy by perScreen.restoreBusy
     var restoreMessage by perScreen.restoreMessage
     var restoreTone by perScreen.restoreTone
-    var restorePassphrase by perScreen.restorePassphrase
-    var restorePassphraseError by perScreen.restorePassphraseError
     var pendingDownloadDestination by perScreen.pendingDownloadDestination
     var downloadDestinationMessage by perScreen.downloadDestinationMessage
     val downloadLocation by DownloadLocations.selected(context).collectAsState()
@@ -1204,50 +1200,6 @@ fun SettingsScreen(
         }
     }
 
-    fun applyRestore(document: BackupDocument, passphrase: String) {
-        restoreMessage = null
-        restoreTone = MidnightNoticeTone.SUCCESS
-        restorePassphraseError = null
-        restoreBusy = true
-        scope.launch {
-            try {
-                val summary = BackupManager.restore(document, passphrase.takeIf { it.isNotBlank() })
-                pendingRestore = null
-                restorePassphrase = ""
-                // A refused credential is reported alongside what did land, not instead of it:
-                // the restore worked, one part of it did not, and both facts matter.
-                restoreTone = if (summary.warnings.isEmpty()) {
-                    MidnightNoticeTone.SUCCESS
-                } else {
-                    MidnightNoticeTone.WARNING
-                }
-                restoreMessage = buildString {
-                    append(
-                        if (summary.isEmpty) {
-                            "This device already matches that backup"
-                        } else {
-                            "Restored ${summary.describe()}"
-                        },
-                    )
-                    summary.warnings.forEach { append(". $it") }
-                }
-            } catch (error: Exception) {
-                // A mistyped passphrase is the one failure the viewer can fix without starting
-                // over, so it is reported inside the dialog and the dialog stays put. Nothing has
-                // been written at that point: the seal is opened before the restore begins.
-                if (document.credentials != null) {
-                    restorePassphraseError = error.message ?: "Restore failed"
-                } else {
-                    pendingRestore = null
-                    restoreTone = MidnightNoticeTone.ERROR
-                    restoreMessage = error.message ?: "Restore failed"
-                }
-            } finally {
-                restoreBusy = false
-            }
-        }
-    }
-
     CompiledSeparately {
     if (backupOptionsVisible) {
         BackupOptionsDialog(
@@ -1289,68 +1241,15 @@ fun SettingsScreen(
     }
 
     pendingRestore?.let { document ->
-        val saved = remember(document) {
-            document.createdAt.takeIf { it > 0L }?.let { millis ->
-                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
-            }
-        }
-        val sealedServices = document.credentials?.services.orEmpty()
-        MidnightConfirmDialog(
-            kicker = "Data",
-            title = "Restore this backup?",
-            body = buildString {
-                append("It holds ${document.describe()}")
-                if (saved != null) append(", saved $saved")
-                if (document.appVersion.isNotBlank()) append(" from v${document.appVersion}")
-                append(
-                    ". Your settings are replaced by the file's; saved anime and Continue Watching " +
-                        "are added to what is already on this device.",
-                )
-                if (sealedServices.isEmpty()) {
-                    append(" Signed-in accounts are left alone — this backup carries no logins.")
-                } else {
-                    val names = sealedServices.joinToString(" and ") { BackupCredentials.label(it) }
-                    append(" It also carries a $names login, which replaces whichever account is signed in here.")
-                    if (BackupCredentials.SERVICE_MAL in sealedServices) {
-                        append(
-                            " The MyAnimeList part is a one-time sign-in made for this device and " +
-                                "expires quickly, so it may already be spent.",
-                        )
-                    }
-                }
-            },
-            confirmText = "Restore",
-            confirmEnabled = !restoreBusy,
-            onConfirm = { applyRestore(document, restorePassphrase) },
-            onDismiss = {
+        BackupRestoreDialog(document = document, busy = restoreBusy,
+            onBusyChange = { restoreBusy = it },
+            onDismiss = { pendingRestore = null },
+            onRestored = { summary ->
                 pendingRestore = null
-                restorePassphrase = ""
-                restorePassphraseError = null
-            },
-            details = if (sealedServices.isEmpty()) {
-                null
-            } else {
-                {
-                    OutlinedTextField(
-                        value = restorePassphrase,
-                        onValueChange = {
-                            restorePassphrase = it
-                            restorePassphraseError = null
-                        },
-                        label = { Text("Backup passphrase") },
-                        enabled = !restoreBusy,
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                    )
-                    restorePassphraseError?.let {
-                        MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR)
-                    }
-                    MidnightHelper(
-                        "Leave it blank to restore everything except the logins.",
-                    )
+                restoreTone = if (summary.warnings.isEmpty()) MidnightNoticeTone.SUCCESS else MidnightNoticeTone.WARNING
+                restoreMessage = buildString {
+                    append(if (summary.isEmpty) "This device already matches that backup" else "Restored ${summary.describe()}")
+                    summary.warnings.forEach { append(". $it") }
                 }
             },
         )
@@ -4304,8 +4203,6 @@ private class SettingsScreenState {
     val restoreBusy = mutableStateOf(false)
     val restoreMessage = mutableStateOf<String?>(null)
     val restoreTone = mutableStateOf(MidnightNoticeTone.SUCCESS)
-    val restorePassphrase = mutableStateOf("")
-    val restorePassphraseError = mutableStateOf<String?>(null)
     val pendingDownloadDestination = mutableStateOf<DownloadDestination?>(null)
     val downloadDestinationMessage = mutableStateOf<String?>(null)
     val downloadLocationOptions = mutableStateOf<List<DownloadLocationOption>>(emptyList())

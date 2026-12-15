@@ -1,0 +1,141 @@
+package com.anilili.data.backup
+
+import android.app.Application
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import com.anilili.data.auth.AuthManager
+import com.anilili.data.auth.MalAuthManager
+import com.anilili.data.library.*
+import com.anilili.data.profiles.Profiles
+import com.anilili.data.settings.DefaultQuality
+import com.anilili.data.settings.SettingsStore
+import com.anilili.data.storage.*
+import java.io.IOException
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.*
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+class BackupRuntimeTest {
+    private val context get() = RuntimeEnvironment.getApplication()
+    private lateinit var database: MediaDatabase
+    private lateinit var runtime: LegacyLibraryRuntime
+    private val client = OkHttpClient()
+    private var failReadback = false
+    private val profile get() = Profiles.storageProfileId
+    private suspend fun stopSettings() {
+        val scope = ReflectionHelpers.getStaticField<CoroutineScope>(SettingsStore::class.java, "scope")
+        withTimeout(5000) { scope.coroutineContext[Job]!!.children.toList().forEach { it.cancelAndJoin() } }
+        ReflectionHelpers.getStaticField<MutableStateFlow<Boolean>>(SettingsStore::class.java, "loaded").value = false
+    }
+    @Before fun open() = runBlocking<Unit> {
+        stopSettings()
+        ReflectionHelpers.setField(Profiles, "prefs", null)
+        Profiles.init(context); Profiles.createFirst("Viewer", null, 0)
+        AuthManager.init(context); MalAuthManager.init(context, client)
+        com.anilili.data.privacy.IncognitoMode.init(context)
+        assertTrue(com.anilili.data.privacy.IncognitoMode.set(false))
+        context.getDatabasePath("backup-runtime.db").parentFile!!.mkdirs()
+        database = MediaDatabase(context, "backup-runtime.db")
+        runtime = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, {
+            if (failReadback) throw IOException("Simulated media readback failure")
+            legacyLibraryState()
+        })
+        LibraryStore.init(context, runtime)
+        runtime.initialize(LegacyMediaSnapshot(emptyMap()))
+        SearchHistoryStore.init(context); SearchHistoryStore.clear()
+        SettingsStore.init(context)
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+    }
+    @After fun close() = runBlocking<Unit> {
+        stopSettings(); LibraryStore.init(context)
+        database.close(); context.deleteDatabase("backup-runtime.db")
+        client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()
+    }
+    private fun document() = BackupDocument(version = 1,
+        settings = buildJsonObject { put("default_quality", "1080"); put("autoplay", false) },
+        watchlist = listOf(WatchlistEntry(42, "Saved", null, addedAt = 5)),
+        history = listOf(HistoryEntry(42, "Playing", null, 2.5, provider = "auto", category = "sub", positionMs = 25,
+            durationMs = 100, updatedAt = 10, watchedEpisodes = setOf(1.0), unwatchedEpisodes = setOf(2.0))),
+        customLists = listOf(CustomList("Favourites", listOf(WatchlistEntry(42, "Saved", null)), 1)),
+        searchHistory = listOf("saved query"))
+
+    @Test fun v1RestoresThroughOneNativeOwnerAndTheNextFileIsTypedV2() = runBlocking<Unit> {
+        val originalPreferences = context.getSharedPreferences("miruro_library", 0).all.toMap()
+        val summary = withTimeout(10_000) { BackupManager.restore(document()) }
+        assertTrue(summary.warnings.toString(), summary.warnings.isEmpty())
+        assertTrue(summary.libraryChanges > 0)
+        assertEquals(DefaultQuality.P1080, SettingsStore.defaultQuality.value)
+        assertFalse(SettingsStore.autoplay.value)
+        assertEquals(listOf(42), LibraryStore.watchlist.value.map { it.anilistId })
+        assertEquals(25L, LibraryStore.history.value.single().positionMs)
+        assertEquals(setOf(2.0), LibraryStore.history.value.single().unwatchedEpisodes)
+        assertEquals("Favourites", CustomListStore.lists.value.single().name)
+        assertEquals(listOf("saved query"), SearchHistoryStore.history.value)
+        assertEquals(originalPreferences, context.getSharedPreferences("miruro_library", 0).all)
+        val next = BackupManager.create()
+        assertEquals(2, next.version); assertNotNull(next.media)
+        assertTrue(next.watchlist.isEmpty()); assertTrue(next.history.isEmpty()); assertTrue(next.customLists.isEmpty())
+        assertFalse("settings_write_barrier" in next.settings)
+        assertEquals(next, AppBackup.decode(AppBackup.encode(next)))
+    }
+
+    @Test fun completePreflightAndWrongPassphraseLeaveEveryOwnerUntouched() = runBlocking<Unit> {
+        val source = document()
+        val settingsBefore = SettingsStore.backupSettings()
+        val revision = database.changes.value
+        val invalid = source.copy(watched = listOf(WatchedEntry(0, "Invalid title", null)))
+        assertTrue(runCatching { BackupManager.restore(invalid) }.isFailure)
+        val wrongSetting = source.copy(settings = buildJsonObject { put("autoplay", "false") })
+        assertTrue(runCatching { BackupManager.restore(wrongSetting) }.isFailure)
+        val sealed = source.copy(credentials = BackupCrypto.seal("K7M4-9QXR",
+            """{"aniListToken":"test-token"}""", source.credentialAssociatedData()))
+        assertTrue(runCatching { BackupManager.restore(sealed, "wrong-passphrase") }.isFailure)
+        assertEquals(revision, database.changes.value)
+        assertEquals(settingsBefore, SettingsStore.backupSettings())
+        assertTrue(LibraryStore.history.value.isEmpty()); assertTrue(SearchHistoryStore.history.value.isEmpty())
+        assertNull(AuthManager.current())
+    }
+
+    @Test fun failedMediaReadbackRollsBackBeforeSettingsSearchOrCredentialsAreApplied() = runBlocking<Unit> {
+        val prepared = BackupManager.preview(document())
+        val before = SettingsStore.backupSettings()
+        val revision = database.changes.value
+        failReadback = true
+        assertTrue(runCatching { BackupManager.restore(prepared, null) }.isFailure)
+        failReadback = false
+        assertEquals(revision, database.changes.value)
+        assertEquals(before, SettingsStore.backupSettings())
+        assertTrue(SearchHistoryStore.history.value.isEmpty()); assertTrue(LibraryStore.watchlist.value.isEmpty())
+        database.transaction(profile) { assertTrue(entities(LocalCollection.LIBRARY).isEmpty()); assertTrue(outbox().isEmpty()) }
+    }
+
+    @Test fun settingsFailureAfterMediaCommitIsReportedAsPartialAndDoesNotApplyLogins() = runBlocking<Unit> {
+        val source = document()
+        val sealed = source.copy(credentials = BackupCrypto.seal("K7M4-9QXR",
+            """{"aniListToken":"test-token"}""", source.credentialAssociatedData()))
+        val prepared = BackupManager.preview(sealed)
+        val original = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
+        ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", object : DataStore<Preferences> by original {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw IOException("Settings unavailable")
+        })
+        try {
+            val summary = BackupManager.restore(prepared, "K7M4-9QXR")
+            assertTrue(summary.libraryChanges > 0); assertEquals(0, summary.settings); assertEquals(0, summary.logins)
+            assertTrue(summary.warnings.any { it.contains("settings could not") })
+            assertTrue(summary.warnings.any { it.contains("logins were not applied") })
+            assertEquals(listOf(42), LibraryStore.watchlist.value.map { it.anilistId }); assertNull(AuthManager.current())
+        } finally { ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", original) }
+    }
+}

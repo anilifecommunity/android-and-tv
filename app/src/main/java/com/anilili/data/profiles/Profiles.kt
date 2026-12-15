@@ -131,6 +131,16 @@ object Profiles {
 
     val active: LocalProfile? get() = _profiles.value.firstOrNull { it.id == _activeId.value }
 
+    internal val storageProfileId: String get() = _activeId.value ?: "default"
+
+    /** A backup cannot read or replace this person's live files while a profile restart is prepared. */
+    internal suspend fun <T> withActiveProfile(expected: String, action: suspend () -> T): T = lifecycleMutex.withLock {
+        check(storageProfileId == expected && (!::prefs.isInitialized || prefs.getString(KEY_PENDING, null) == null)) {
+            "The active profile changed. Review the backup again."
+        }
+        action()
+    }
+
     /**
      * Must run before any store opens a per-profile file: a SharedPreferences instance is
      * cached for the life of the process, so a file replaced after it was read would be written back

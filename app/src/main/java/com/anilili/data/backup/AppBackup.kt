@@ -60,7 +60,7 @@ data class BackupDocument(
     val credentials: SealedCredentials? = null,
 ) {
     /** "31 settings · 12 saved · 8 continue watching", skipping whatever the file has none of. */
-    fun describe(): String = describeCounts(
+    fun describe(): String = listOfNotNull(describeCounts(
         settings = settings.size,
         watchlist = watchlist.size,
         history = history.size,
@@ -68,7 +68,7 @@ data class BackupDocument(
         logins = credentials?.services.orEmpty().size,
         customLists = customLists.size,
         watched = watched.size,
-    )
+    ).takeUnless { it == "nothing" }, media?.describe()?.takeIf { it.isNotEmpty() }).joinToString(" · ").ifEmpty { "nothing" }
 
     /**
      * What the sealed section is bound to.
@@ -178,12 +178,16 @@ data class RestoreSummary(
      * hand-off MAL refused, say. Anything the whole restore depends on throws instead.
      */
     val warnings: List<String> = emptyList(),
+    val libraryChanges: Int = 0,
 ) {
     val isEmpty: Boolean
         get() = settings == 0 && watchlist == 0 && history == 0 && searchHistory == 0 && logins == 0 &&
-            customLists == 0 && watched == 0
+            customLists == 0 && watched == 0 && libraryChanges == 0
 
-    fun describe(): String = describeCounts(settings, watchlist, history, searchHistory, logins, customLists, watched)
+    fun describe(): String = listOfNotNull(
+        describeCounts(settings, watchlist, history, searchHistory, logins, customLists, watched).takeUnless { it == "nothing" },
+        libraryChanges.takeIf { it > 0 }?.let { "$it library change${plural(it)}" },
+    ).joinToString(" · ").ifEmpty { "nothing" }
 }
 
 private fun describeCounts(
@@ -236,8 +240,9 @@ object AppBackup {
         prettyPrint = true
     }
 
-    fun encode(document: BackupDocument): String =
-        json.encodeToString(BackupDocument.serializer(), document)
+    fun encode(document: BackupDocument): String = json.encodeToString(BackupDocument.serializer(), document).also {
+        require(it.length <= MAX_SOURCE_BYTES && it.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Backup is too large (maximum 8 MiB)." }
+    }
 
     /**
      * Parse [text], or raise `BAK-03` with something worth showing the viewer.

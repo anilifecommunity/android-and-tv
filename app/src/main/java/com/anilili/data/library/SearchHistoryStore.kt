@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The user's own past search terms, most-recent first. Local-only (no account), persisted as a
@@ -25,7 +27,7 @@ object SearchHistoryStore {
     private val _history = MutableStateFlow<List<String>>(emptyList())
     val history = _history.asStateFlow()
 
-    fun init(context: Context) {
+    @Synchronized fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _history.value = runCatching {
@@ -38,7 +40,7 @@ object SearchHistoryStore {
      * existing entry moves to the front rather than duplicating, so the list reads as "most recent"
      * without the same query appearing twice.
      */
-    fun record(query: String) {
+    @Synchronized fun record(query: String) {
         if (com.anilili.data.privacy.IncognitoMode.on) return
         val term = query.trim()
         if (term.isEmpty() || !::prefs.isInitialized) return
@@ -49,7 +51,7 @@ object SearchHistoryStore {
         persist(next)
     }
 
-    fun remove(query: String) {
+    @Synchronized fun remove(query: String) {
         if (!::prefs.isInitialized) return
         val next = _history.value.filterNot { it.equals(query.trim(), ignoreCase = true) }
         if (next == _history.value) return
@@ -64,7 +66,7 @@ object SearchHistoryStore {
      * ago is more useful than what another device searched last week, and the list is short enough
      * ([MAX_ENTRIES]) that a restore would otherwise push every local term off the end of it.
      */
-    fun restore(queries: List<String>): Int {
+    @Synchronized fun restore(queries: List<String>): Int {
         if (!::prefs.isInitialized) return 0
         val current = _history.value
         val incoming = queries.map(String::trim).filter(String::isNotEmpty)
@@ -77,7 +79,27 @@ object SearchHistoryStore {
         return next.size - current.size
     }
 
-    fun clear() {
+    /** Restore publishes only after this existing preference file confirms its durable write. */
+    internal suspend fun restoreDurably(queries: List<String>): Int = withContext(Dispatchers.IO) {
+        synchronized(this@SearchHistoryStore) {
+            check(::prefs.isInitialized) { "Search history is not ready" }
+            val current = _history.value
+            val next = (current + queries.map(String::trim).filter(String::isNotEmpty))
+                .distinctBy { it.lowercase() }.take(MAX_ENTRIES)
+            if (next == current) return@synchronized 0
+            val previous = prefs.getString(KEY, null)
+            if (!prefs.edit().putString(KEY, json.encodeToString(ListSerializer(String.serializer()), next)).commit()) {
+                val rollback = prefs.edit()
+                if (previous == null) rollback.remove(KEY) else rollback.putString(KEY, previous)
+                rollback.apply() // Restore SharedPreferences' optimistic in-memory view; no success is published.
+                throw java.io.IOException("Search history could not be saved")
+            }
+            _history.value = next
+            next.size - current.size
+        }
+    }
+
+    @Synchronized fun clear() {
         if (!::prefs.isInitialized) return
         _history.value = emptyList()
         persist(emptyList())

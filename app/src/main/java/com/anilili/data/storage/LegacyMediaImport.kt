@@ -95,6 +95,12 @@ private val LEGACY_SECTIONS = setOf("history", "watchlist", "local_watched", "cu
 internal val legacyJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 private data class LegacyProjection(val entities: List<LocalEntity>, val listIds: JsonObject, val previousProgress: Map<String, LocalEntity>)
 
+/** Backup preflight reuses the exact original rich projection without writing migration/recovery markers. */
+internal fun projectLegacyBackup(profileId: String, snapshot: LegacyMediaSnapshot): List<LocalEntity> {
+    validateLocalId(profileId)
+    return legacyProjection(profileId, snapshot).entities
+}
+
 private fun legacyProjection(profileId: String, snapshot: LegacyMediaSnapshot): LegacyProjection {
     val library = linkedMapOf<Int, JsonObject>()
     val progress = linkedMapOf<String, LocalEntity>()
