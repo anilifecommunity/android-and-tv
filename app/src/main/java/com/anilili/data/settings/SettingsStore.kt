@@ -1380,6 +1380,7 @@ object SettingsStore {
 
     private fun startInitialization() {
         initializationJob?.cancel()
+        val context = checkNotNull(appContext) { "Settings context is not initialized" }
         val hooks = startupHooks
         val gate = captureGate
         initializationJob = scope.launch {
@@ -1399,7 +1400,7 @@ object SettingsStore {
             com.anilili.data.profiles.Profiles.outgoingSettingsFile?.let { outgoing ->
                 step("Device settings carry-over failed") { carryDeviceSettings(outgoing) }
             }
-            step("Settings migration failed") { migrateLegacyPreferences(appContext) }
+            step("Settings migration failed") { migrateLegacyPreferences(context) }
             step("Layout migration failed") { store.edit(::migrateLayoutPreferences) }
             step("Content availability migration failed") { store.edit(::normalizeContentSelection) }
             step("Hold-to-speed seed failed") { seedHoldToSpeedFromLegacyGestures() }
