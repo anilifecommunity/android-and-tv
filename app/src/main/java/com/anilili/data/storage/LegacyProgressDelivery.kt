@@ -105,7 +105,7 @@ internal fun MediaDatabase.Transaction.retryLegacyProgress(account: AccountScope
 }
 
 /** A newer explicit account move supersedes older automatic completion for this target only. */
-internal fun MediaDatabase.Transaction.cancelLegacyProgress(account: AccountScope, target: LegacyTrackerTarget, animeId: Int) {
+internal fun MediaDatabase.Transaction.cancelLegacyProgress(account: AccountScope, target: LegacyTrackerTarget, animeId: Int, unitId: String? = null) {
     requireLocalMutation(); requireAccountScope(account)
     var after: String? = null
     while (true) {
@@ -114,7 +114,7 @@ internal fun MediaDatabase.Transaction.cancelLegacyProgress(account: AccountScop
             if (row.value.getValue("service") != JsonPrimitive(target.service.name) ||
                 row.value.getValue("identity") != JsonPrimitive(target.identity)) continue
             val delivery = requireNotNull(legacyProgressDelivery(row.value.getValue("eventId").jsonPrimitive.content, target))
-            if (delivery.event.animeId == animeId) acknowledgeLegacyProgress(account, delivery)
+            if (delivery.event.animeId == animeId && (unitId == null || delivery.event.unitId == unitId)) acknowledgeLegacyProgress(account, delivery)
         }
         if (rows.size < 1000) break
         after = rows.last().key

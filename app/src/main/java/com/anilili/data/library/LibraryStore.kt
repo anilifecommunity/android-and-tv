@@ -388,7 +388,8 @@ object LibraryStore {
             val service = AccountService.active
             val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
             val preferDub = SettingsStore.preferDub.value
-            val targets = progressTargets(captured)
+            val targets = if (watched) progressTargets(captured)
+                else captured.tracker?.let { listOf(LegacyTrackerTarget(it.service, it.key)) }.orEmpty()
             runtime.mutate(captured) { account -> editLegacyEpisode(account, anilistId, episodeNumber,
                 watched, title, cover, preferDub, airedEpisodes, totalEpisodes, service == null, queueSaved, targets) }
             if (watched) resumePendingProgress(captured)

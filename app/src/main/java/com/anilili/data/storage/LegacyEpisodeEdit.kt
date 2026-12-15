@@ -53,5 +53,6 @@ internal fun MediaDatabase.Transaction.editLegacyEpisode(account: AccountScope, 
         val progress = maxOf(updated.furthestWatchedEpisode() ?: episodeNumber, episodeNumber).toInt()
         if (progress > 0) queueLegacyProgress(account, anilistId, "legacy-episode:$ordinal", progress, totalEpisodes, deliveryTargets)
     }
+    if (!watched) for (target in deliveryTargets) cancelLegacyProgress(account, target, anilistId, "legacy-episode:$ordinal")
     return true
 }

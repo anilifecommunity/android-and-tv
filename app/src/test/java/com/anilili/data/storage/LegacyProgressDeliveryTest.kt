@@ -122,6 +122,17 @@ class LegacyProgressDeliveryTest {
         assertTrue(eligibleLegacyEpisodeProgress(2.0, 80_000, 100_000, 80))
     }
 
+    @Test fun explicitUnreadCancelsThatUnitsOlderIntentWithoutConsumingTheOtherProvider() = runBlocking<Unit> {
+        complete()
+        database.transaction("profile") {
+            assertTrue(editLegacyEpisode(accountScope(), 42, 2.0, false, null, null, false, emptyList(), 12, false, false,
+                deliveryTargets = listOf(first)))
+            assertTrue(pendingLegacyProgress(first).isEmpty())
+            assertEquals(1, pendingLegacyProgress(second).size)
+            assertEquals(1, animeLocalRoleRows("progress-event").size)
+        }
+    }
+
     @Test fun ackFailureRollsBackAndMalformedOrReusableCredentialIdentitiesAreRefused() = runBlocking<Unit> {
         complete(listOf(first))
         try { database.transaction("profile") {
