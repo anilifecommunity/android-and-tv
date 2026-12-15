@@ -45,6 +45,24 @@ class MediaDatabaseTest {
         database.transaction(profile) { activateBinding(value, replace) }
     }
 
+    @Test fun legacyViewRevisionsAreProfileScopedCommittedAndSeparateFromTheGlobalBackupRevision() = runBlocking<Unit> {
+        val row = item()
+        val global = database.changes.value
+        val before = database.legacyChanges.value
+        try { database.transaction("one") { put(row); throw IOException("Rollback") }; fail("Rollback committed") }
+        catch (_: IOException) {}
+        assertEquals(before, database.legacyChanges.value); assertEquals(global, database.changes.value)
+        database.transaction("one") { put(row) }
+        assertEquals(1L, database.legacyChanges.value["one"])
+        assertEquals(global + 1, database.changes.value)
+        database.transaction("two") { put(row) }
+        assertEquals(1L, database.legacyChanges.value["one"]); assertEquals(1L, database.legacyChanges.value["two"])
+        database.transaction("two") { activateBinding(CloudBinding("account", "profile")) }
+        assertEquals(2L, database.legacyChanges.value["two"])
+        database.transaction("two") { signOut(CloudBinding("account", "profile")) }
+        assertEquals(3L, database.legacyChanges.value["two"])
+    }
+
     @Test fun libraryEditsDoNotInvalidateSourceInventoryAndRolledBackRegistryWritesDoNotNotify() = runBlocking<Unit> {
         bind()
         val sources = database.registryChanges.value

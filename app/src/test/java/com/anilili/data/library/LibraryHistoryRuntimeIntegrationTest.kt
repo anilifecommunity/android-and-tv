@@ -77,6 +77,27 @@ class LibraryHistoryRuntimeIntegrationTest {
         assertEquals(before, stored())
     }
 
+    @Test fun providerRequestsQueuedBeforeAGenerationFenceRecheckAfterTakingTheMutex() = runBlocking<Unit> {
+        AuthManager.setToken("fixture-provider-request")
+        runtime.initialize(source)
+        val ticket = LibraryStore.captureWriteTicket()
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val first = async { runCatching { LibraryStore.accountRequest(ticket) { entered.complete(Unit); release.await() } } }
+        var queuedRan = false
+        try {
+            withTimeout(5000) { entered.await() }
+            val queued = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { LibraryStore.accountRequest(ticket) { queuedRan = true } }
+            }
+            assertFalse(queued.isCompleted)
+            runtime.changeTracker {} // Same credential, new authority epoch.
+            release.complete(Unit)
+            assertTrue(first.await().exceptionOrNull() is StaleAccountScopeException)
+            assertTrue(queued.await().exceptionOrNull() is StaleAccountScopeException)
+            assertFalse(queuedRan)
+        } finally { release.complete(Unit); AuthManager.logout() }
+    }
+
     @Test fun coldRemovalWaitsAndPublishesOnlyTheCommittedHistoryWithoutDeletingSavedClocksOrLists() = runBlocking<Unit> {
         val recovery = prefs.all.toMap()
         val remove = async(start = CoroutineStart.UNDISPATCHED) { LibraryStore.removeHistory(42, false) }

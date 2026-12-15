@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -135,6 +136,49 @@ class LegacyLibraryRuntimeTest {
         var queried = false
         try { owner.inspect(ticket) { queried = true }; fail("Stale profile queue was inspected") } catch (_: StaleAccountScopeException) { }
         assertFalse(queried)
+    }
+
+    @Test fun privateDeliveryWritesReadingTicksAndOtherProfilesDoNotRebuildTheAnimeFacade() = runBlocking<Unit> {
+        val owner = runtime(); owner.initialize(source)
+        val observer = launch { owner.observeChanges() }
+        val target = LegacyTrackerTarget(com.anilili.data.auth.AccountService.ANILIST, "a".repeat(64))
+        val initialReads = reads.get(); val initialPublications = published.size
+        val global = database.changes.value
+        val revision = database.legacyChanges.value[profile] ?: 0L
+        try {
+            val event = owner.mutate { account -> queueLegacyProgress(account, 42, "legacy-episode:3", 3, 12, listOf(target)) }!!
+            repeat(20) {
+                owner.mutate { account -> retryLegacyProgress(account, requireNotNull(legacyProgressDelivery(event, target))) }
+            }
+            owner.mutate { account -> acknowledgeLegacyProgress(account, requireNotNull(legacyProgressDelivery(event, target))) }
+            val sourceRef = com.anilili.data.model.MediaSourceRef("native", "repo", "provider", "unrelated", com.anilili.data.model.IdentityProvenance("runtime-test"))
+            val comic = com.anilili.data.model.MediaRef(com.anilili.data.model.MediaKind.COMIC, sourceRef.mediaKey(com.anilili.data.model.MediaKind.COMIC), emptyList(), sourceRef = sourceRef)
+            val account = database.accountScope(profile)
+            repeat(10) { com.anilili.data.reading.ReadingProgressStore(database).save(profile, comic, "chapter", it + 1, 20, false, account = account) }
+            database.transaction("other") {
+                put(LocalEntity(LocalCollection.LIBRARY, buildJsonObject {
+                    put("ref", storageJson.encodeToJsonElement(com.anilili.data.model.legacyAndroidAnimeRef(77)))
+                    put("title", "Other viewer")
+                }))
+            }
+            yield()
+            assertEquals(revision, database.legacyChanges.value[profile] ?: 0L)
+            assertTrue(database.changes.value > global)
+            assertEquals(initialReads, reads.get()); assertEquals(initialPublications, published.size)
+            database.transaction(profile) { changeLegacySaves(account, listOf(WatchlistEntry(7, "Visible change", null)), emptySet(), false) }
+            withTimeout(5000) { while (published.last().watchlist.none { it.anilistId == 7 }) yield() }
+            assertEquals(initialReads + 1, reads.get()); assertEquals(stored(), published.last())
+        } finally { observer.cancelAndJoin() }
+    }
+
+    @Test fun anObserverQueuedBehindOwnClockPublicationDoesNotUndoTheConstantTimeTickPath() = runBlocking<Unit> {
+        val owner = runtime(); owner.initialize(source)
+        val observer = launch { owner.observeChanges() }
+        try {
+            repeat(20) { assertTrue(owner.checkpoint(42, 3.0, 100L + it, 1000, false)); yield() }
+            assertEquals(1, reads.get())
+            assertEquals(stored(), published.last())
+        } finally { observer.cancelAndJoin() }
     }
 
     @Test fun accountTransitionBlocksNewReadersUntilCleanupAndKeepsPhysicalResumeAndLocalSaves() = runBlocking<Unit> {

@@ -2,7 +2,25 @@ package com.anilili.data.storage
 
 import com.anilili.data.library.*
 import com.anilili.data.model.legacyAndroidAnimeRef
+import com.anilili.data.model.MediaRef
 import kotlinx.serialization.json.*
+
+/** Exactly the private roles consumed by this compatible display view, excluding delivery state. */
+internal val LEGACY_VIEW_ROLES = setOf("unit", "member", "list-alias", "saved", "history", "watched", "list-create", "list-delete",
+    "list-add", "list-remove", "remote-status", "remote-score", "dismissal", "pending", "activity")
+
+/** Reuse the existing Int boundary; source aliases never rename a canonical title. */
+internal fun MediaRef.legacyFacadeIdOrNull(): Int? {
+    val source = sourceRef
+    val candidate = anilistAnimeIdOrNull() ?: if (source?.engine == "anilife" && source.repositoryId == "builtin-v1") {
+        when (source.providerId) {
+            "onepace" -> (-1_000_000_000).takeIf { source.stableItemId == "onepace" }
+            "hanime" -> source.stableItemId.toLongOrNull()?.takeIf { it in 1..2_147_483_648L }?.let { (-it).toInt() }
+            else -> null
+        }
+    } else null
+    return candidate?.takeIf { it != 0 && legacyAndroidAnimeRef(it).target == target }
+}
 
 /** Facade view reconstructed from typed records, never from immutable recovery sections. */
 internal data class LegacyLibraryState(
@@ -21,12 +39,14 @@ internal data class LegacyLibraryState(
 internal fun MediaDatabase.Transaction.legacyLibraryState(): LegacyLibraryState {
     check(migrationComplete(LEGACY_RICH_MIGRATION)) { "Local anime library is not ready" }
     val local = buildList {
-        var after: String? = null
-        while (true) {
-            val page = animeLocalRows(after)
-            addAll(page)
-            if (page.size < 1000) break
-            after = page.last().key
+        for (role in LEGACY_VIEW_ROLES) {
+            var after: String? = null
+            while (true) {
+                val page = animeLocalRoleRows(role, after)
+                addAll(page)
+                if (page.size < 1000) break
+                after = page.last().key
+            }
         }
     }.map { it.value }.groupBy { it.getValue("role").jsonPrimitive.content }
     fun rows(role: String) = local[role].orEmpty().sortedBy { it["position"]?.jsonPrimitive?.int ?: 0 }
@@ -55,16 +75,9 @@ internal fun MediaDatabase.Transaction.legacyLibraryState(): LegacyLibraryState 
                 if (annotation != null) add(card(annotation, addedAt))
                 else {
                     val ref = requireNotNull(member.ref)
-                    val source = ref.sourceRef
-                    val candidate = ref.anilistAnimeIdOrNull() ?: if (source?.engine == "anilife" && source.repositoryId == "builtin-v1") {
-                        when (source.providerId) {
-                            "onepace" -> (-1_000_000_000).takeIf { source.stableItemId == "onepace" }
-                            "hanime" -> source.stableItemId.toLongOrNull()?.takeIf { it in 1..2_147_483_648L }?.let { (-it).toInt() }
-                            else -> null
-                        }
-                    } else null
+                    val candidate = ref.legacyFacadeIdOrNull()
                     // The Int facade cannot represent other kinds/origins; their canonical rows remain untouched.
-                    if (candidate == null || legacyAndroidAnimeRef(candidate).target != ref.target) continue
+                    if (candidate == null) continue
                     val metadata = stored(LocalCollection.LIBRARY, "${ref.kind}:${ref.mediaKey}")
                     add(WatchlistEntry(candidate, metadata.getValue("title").jsonPrimitive.content,
                         metadata["poster"]?.jsonPrimitive?.contentOrNull, ref.format, addedAt = addedAt))

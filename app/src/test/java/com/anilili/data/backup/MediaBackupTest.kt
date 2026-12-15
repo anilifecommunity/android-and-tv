@@ -51,7 +51,8 @@ class MediaBackupTest {
         database.transaction(profile) {
             for (kind in MediaKind.entries) {
                 val media = source(kind)
-                put(row(LocalCollection.LIBRARY, ref(media), "title" to JsonPrimitive(kind.name), "poster" to JsonPrimitive("https://private.example/art?token=secret")))
+                put(row(LocalCollection.LIBRARY, ref(media), "title" to JsonPrimitive(kind.name), "poster" to JsonPrimitive("https://private.example/art?token=secret"),
+                    "status" to JsonPrimitive("CURRENT"), "score" to JsonPrimitive(8.0)))
             }
             put(row(LocalCollection.LIST, "id" to JsonPrimitive("mixed-list"), "name" to JsonPrimitive("Mixed comics"), "position" to JsonPrimitive(5)))
             put(row(LocalCollection.LIST_MEMBER, "parentId" to JsonPrimitive("mixed-list"), ref(comic), "position" to JsonPrimitive(7)))
@@ -71,6 +72,8 @@ class MediaBackupTest {
         assertEquals(exported, restored)
         val prepared = restored.prepare()
         assertEquals(MediaKind.entries.toSet(), prepared.rows.mapNotNull { it.ref?.kind }.toSet())
+        assertTrue(prepared.rows.filter { it.collection == LocalCollection.LIBRARY && it.ref?.sourceRef != null }
+            .all { it.value["status"] == JsonPrimitive("CURRENT") && it.value["score"] == JsonPrimitive(8.0) })
         assertEquals(listOf(BackupListKinds("mixed-list", listOf(MediaKind.MANGA, MediaKind.COMIC))), restored.listKinds)
         val text = AppBackup.encode(BackupDocument(version = 2, media = restored))
         assertFalse(text.contains("private.example")); assertFalse(text.contains("local-cover"))

@@ -1,6 +1,7 @@
 package com.anilili.data.backup
 
 import com.anilili.data.model.MediaKind
+import com.anilili.data.model.legacyAndroidAnimeRef
 import com.anilili.data.reading.READER_PREFERENCE_FIELDS
 import com.anilili.data.reading.ReaderTapLayout
 import com.anilili.data.storage.*
@@ -53,7 +54,8 @@ internal fun MediaBackup.prepare(): PreparedMediaBackup {
         val collection = LocalCollection.entries.firstOrNull { it.name == row.collection }
         require(collection in backupCollections) { "Unsupported backup collection" }
         // Freeze caller-owned JSON containers as well as validating values.
-        LocalEntity(requireNotNull(collection), storageJson.parseToJsonElement(row.value.toString()).jsonObject).also(::validateBackupEntity)
+        withoutLegacyTrackerCache(LocalEntity(requireNotNull(collection),
+            storageJson.parseToJsonElement(row.value.toString()).jsonObject).also(::validateBackupEntity))
     }
     require(entities.distinctBy { it.collection to it.key }.size == entities.size) { "Duplicate backup records" }
     val byKey = entities.associateBy { it.collection to it.key }
@@ -155,6 +157,10 @@ internal fun MediaDatabase.Transaction.exportMediaBackup(account: AccountScope):
     val kinds = mutableListOf<BackupListKinds>()
     var bytes = 0L
     for (collection in backupCollections) {
+        // Android settings have one live owner, SettingsStore, carried by BackupDocument.settings.
+        // These native portable rows are original migration projections, not current preferences.
+        // Keep accepting historical v2 input rows without exporting stale copies as live state.
+        if (collection == LocalCollection.PORTABLE_SETTING) continue
         var offset = 0
         while (true) {
             val page = entities(collection, limit = 1000, offset = offset)
@@ -180,9 +186,9 @@ internal fun MediaDatabase.Transaction.exportMediaBackup(account: AccountScope):
 private fun exportBackupEntity(row: LocalEntity): JsonObject? {
     if (row.collection == LocalCollection.ANIME_LOCAL &&
         (row.value.getValue("role").jsonPrimitive.content !in backupAnimeRoles || row.value["fromRemote"]?.jsonPrimitive?.booleanOrNull == true)) return null
-    if (row.collection == LocalCollection.LOCAL_SETTING && row.key !in setOf("readerPreferences", "libraryViewNames", "hiddenLibraryListIds") &&
+    if (row.collection == LocalCollection.LOCAL_SETTING && row.key != "readerPreferences" &&
         !readerOverride.matches(row.key)) return null
-    var value = row.value
+    var value = withoutLegacyTrackerCache(row).value
     if (row.collection == LocalCollection.LIBRARY && row.ref?.sourceRef != null) value = JsonObject(value - "poster")
     if (row.collection == LocalCollection.GROUP) value = JsonObject(value - "coverAssetId")
     // Only the declared display fields can leave this device; a future private reader field is never copied implicitly.
@@ -193,4 +199,13 @@ private fun exportBackupEntity(row: LocalEntity): JsonObject? {
     }
     validateBackupEntity(LocalEntity(row.collection, value))
     return value
+}
+
+/** AniList/MAL cached fields are not local title choices; source-native statuses stay local. */
+private fun withoutLegacyTrackerCache(row: LocalEntity): LocalEntity {
+    if (row.collection != LocalCollection.LIBRARY) return row
+    val ref = row.ref ?: return row
+    val id = ref.anilistAnimeIdOrNull() ?: return row
+    if (id <= 0 || ref.target != legacyAndroidAnimeRef(id).target) return row
+    return LocalEntity(row.collection, JsonObject(row.value - setOf("status", "score")))
 }

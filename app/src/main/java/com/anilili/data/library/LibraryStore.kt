@@ -184,8 +184,16 @@ object LibraryStore {
         if (runtime != null) runtime.awaitReady(requireNotNull(captured))
         val tracker = if (captured == null) AccountService.captureSession() else captured.tracker
         tracker?.requireCurrent()
-        return if (tracker == null) com.anilili.data.auth.withTrackerSession(null, action)
-        else accountRequestMutexes.getValue(tracker.service).withLock { com.anilili.data.auth.withTrackerSession(tracker, action) }
+        suspend fun request(): T {
+            // Admission can change while this request waits for the provider's mutex. A stable
+            // credential identity alone does not authorize an old native-generation callback.
+            if (runtime != null) runtime.awaitReady(requireNotNull(captured))
+            val result = com.anilili.data.auth.withTrackerSession(tracker, action)
+            if (runtime != null) runtime.awaitReady(requireNotNull(captured))
+            return result
+        }
+        return if (tracker == null) request()
+        else accountRequestMutexes.getValue(tracker.service).withLock { request() }
     }
 
     /** Credential publication and native tracker cleanup share one admission barrier. */

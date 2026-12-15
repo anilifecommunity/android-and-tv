@@ -39,7 +39,7 @@ internal class LegacyLibraryRuntime(
     private val _readiness = MutableStateFlow<LegacyLibraryReadiness>(LegacyLibraryReadiness.Loading)
     val readiness = _readiness.asStateFlow()
     @Volatile private var generation = 0L
-    @Volatile private var publishedRevision = -1L
+    @Volatile private var publishedLegacyRevision = -1L
     private var cache: LegacyLibraryState? = null
     private var preparedInitialization: Loaded? = null
     private var publishedTrackerIdentity: String? = null
@@ -70,7 +70,7 @@ internal class LegacyLibraryRuntime(
                     synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket), retainOriginalSnapshot = needsImport)
                     val state = readState()
                     verify(ticket, session)
-                    Loaded(session, state, database.changes.value + if (changed) 1 else 0)
+                    Loaded(session, state, legacyRevision + if (legacyChanged) 1 else 0)
                 }
                 if (deferReadiness) preparedInitialization = loaded
                 else {
@@ -95,9 +95,9 @@ internal class LegacyLibraryRuntime(
                 val loaded = database.transaction(ticket.profile) {
                     val current = LibraryWriteTicket(ticket.profile, ticket.generation, accountScope(), ticket.tracker)
                     verify(ticket, current)
-                    val state = if (database.changes.value == prepared.revision) prepared.state else readState()
+                    val state = if (legacyRevision == prepared.revision) prepared.state else readState()
                     verify(ticket, current)
-                    Loaded(current, state, database.changes.value)
+                    Loaded(current, state, legacyRevision)
                 }
                 publishCommitted(ticket, loaded.ticket, loaded.state, loaded.revision)
                 preparedInitialization = null
@@ -175,7 +175,7 @@ internal class LegacyLibraryRuntime(
                         synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket))
                         val state = readState()
                         verify(ticket, current)
-                        Loaded(current, state, database.changes.value + if (changed) 1 else 0)
+                        Loaded(current, state, legacyRevision + if (legacyChanged) 1 else 0)
                     }
                     publishCommitted(ticket, loaded.ticket, loaded.state, loaded.revision)
                     _readiness.value = LegacyLibraryReadiness.Ready(loaded.ticket)
@@ -210,11 +210,11 @@ internal class LegacyLibraryRuntime(
                     verify(ticket, current)
                     val account = requireNotNull(current.account)
                     requireAccountScope(account)
-                    synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket))
+                    val ownerChanged = synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket))
                     val result = action(account)
-                    val state = readState()
+                    val state = if (ownerChanged || legacyChanged || publishedLegacyRevision != legacyRevision) readState() else requireNotNull(cache)
                     verify(ticket, current)
-                    Commit(result, state, database.changes.value + if (changed) 1 else 0)
+                    Commit(result, state, legacyRevision + if (legacyChanged) 1 else 0)
                 }
                 publishCommitted(ticket, current, committed.state, committed.revision)
                 // Ephemeral snapshot metadata must advance under the same publication fence.
@@ -237,7 +237,7 @@ internal class LegacyLibraryRuntime(
                     val account = requireNotNull(current.account)
                     requireAccountScope(account)
                     val ownerChanged = synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket))
-                    val before = if (!ownerChanged && publishedRevision == database.changes.value) requireNotNull(cache) else readState()
+                    val before = if (!ownerChanged && publishedLegacyRevision == legacyRevision) requireNotNull(cache) else readState()
                     val edited = checkpointLegacyEpisode(account, animeId, episode, positionMs, durationMs, privateSession)
                     val after = if (!edited) before else {
                         val metadata = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "history:$animeId"))
@@ -248,7 +248,7 @@ internal class LegacyLibraryRuntime(
                         }))
                     }
                     verify(ticket, current)
-                    Commit(edited, after, database.changes.value + if (changed) 1 else 0)
+                    Commit(edited, after, legacyRevision + if (legacyChanged) 1 else 0)
                 }
                 publishCommitted(ticket, current, committed.state, committed.revision)
                 committed.result
@@ -271,9 +271,9 @@ internal class LegacyLibraryRuntime(
                     verify(ticket, current); requireAccountScope(requireNotNull(current.account))
                     val ownerChanged = synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket))
                     val result = query()
-                    val state = if (ownerChanged || changed || publishedRevision != database.changes.value) readState() else requireNotNull(cache)
+                    val state = if (ownerChanged || legacyChanged || publishedLegacyRevision != legacyRevision) readState() else requireNotNull(cache)
                     verify(ticket, current)
-                    Commit(result, state, database.changes.value + if (changed) 1 else 0)
+                    Commit(result, state, legacyRevision + if (legacyChanged) 1 else 0)
                 }
                 publishCommitted(ticket, current, loaded.state, loaded.revision)
                 loaded.result
@@ -281,14 +281,18 @@ internal class LegacyLibraryRuntime(
         } }
     }
 
-    private suspend fun refresh(ticket: LibraryWriteTicket): LegacyLibraryState = withContext(Dispatchers.IO) { mutex.withLock {
+    private suspend fun refresh(ticket: LibraryWriteTicket, onlyIfNewRevision: Boolean = false): LegacyLibraryState = withContext(Dispatchers.IO) { mutex.withLock {
         val current = session(ticket)
+        // An own commit emits its revision before facade publication. An observer queued behind
+        // that same mutex must not rebuild the view that the writer has already published.
+        if (onlyIfNewRevision && (database.legacyChanges.value[ticket.profile] ?: 0L) <= publishedLegacyRevision &&
+            trackerIdentity(current) == publishedTrackerIdentity) return@withLock requireNotNull(cache)
         val loaded = database.transaction(ticket.profile) {
             verify(ticket, current); requireAccountScope(requireNotNull(current.account))
             synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket))
             val state = readState()
             verify(ticket, current)
-            Commit(Unit, state, database.changes.value + if (changed) 1 else 0)
+            Commit(Unit, state, legacyRevision + if (legacyChanged) 1 else 0)
         }
         publishCommitted(ticket, current, loaded.state, loaded.revision)
         loaded.state
@@ -303,17 +307,17 @@ internal class LegacyLibraryRuntime(
         }
         if (state != cache) publish(state)
         cache = state
-        publishedRevision = revision
+        publishedLegacyRevision = revision
     }
 
     /** Includes readiness so a change during initialization cannot fall between the two emissions. */
     suspend fun observeChanges() {
-        combine(database.changes, readiness) { revision, ready -> revision to ready }.collect { (revision, ready) ->
-            if (ready is LegacyLibraryReadiness.Ready && revision > publishedRevision) {
-                try { refresh(capture()) }
+        combine(database.legacyChanges, readiness) { revisions, ready -> (revisions[activeProfile()] ?: 0L) to ready }.collect { (revision, ready) ->
+            if (ready is LegacyLibraryReadiness.Ready && revision > publishedLegacyRevision) {
+                try { refresh(capture(), onlyIfNewRevision = true) }
                 catch (error: CancellationException) { throw error }
                 catch (stale: StaleAccountScopeException) {
-                    try { refresh(capture()) }
+                    try { refresh(capture(), onlyIfNewRevision = true) }
                     catch (error: CancellationException) { throw error }
                     catch (error: Throwable) {
                         if (ready.ticket.generation == generation) _readiness.value = LegacyLibraryReadiness.Failed(error)

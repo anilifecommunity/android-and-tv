@@ -97,6 +97,50 @@ class BackupRuntimeTest {
         assertEquals(next, AppBackup.decode(AppBackup.encode(next)))
     }
 
+    @Test fun currentSettingsAndLibraryFiltersRoundTripWithoutExportingTheirStaleMigrationCopies() = runBlocking<Unit> {
+        database.transaction(profile) {
+            put(LocalEntity(LocalCollection.PORTABLE_SETTING, buildJsonObject { put("key", "defaultQuality"); put("value", "1080p") }))
+            put(LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", "libraryViewNames"); put("value", "old names") }))
+            put(LocalEntity(LocalCollection.LOCAL_SETTING, buildJsonObject { put("key", "hiddenLibraryListIds"); put("value", JsonArray(emptyList())) }))
+        }
+        val chosen = buildJsonObject {
+            put("default_quality", "720")
+            put("library_view_names", """{"watching":"My shows"}""")
+            put("hidden_library_custom_list_keys", "watchlist,favourites")
+        }
+        SettingsStore.restoreSettings(chosen)
+        val backup = BackupManager.create()
+        chosen.forEach { (key, value) -> assertEquals(value, backup.settings[key]) }
+        val media = requireNotNull(backup.media)
+        assertTrue(media.rows.none { it.collection == LocalCollection.PORTABLE_SETTING.name })
+        assertTrue(media.rows.none { it.collection == LocalCollection.LOCAL_SETTING.name &&
+            it.value["key"]?.jsonPrimitive?.content in setOf("libraryViewNames", "hiddenLibraryListIds") })
+        // Exporting does not mutate the original native projection or its recovery evidence.
+        database.transaction(profile) { assertEquals(JsonPrimitive("1080p"), entity(LocalCollection.PORTABLE_SETTING, "defaultQuality")!!.value["value"]) }
+        SettingsStore.restoreSettings(buildJsonObject { put("default_quality", "1080"); put("library_view_names", "different"); put("hidden_library_custom_list_keys", "") })
+        val summary = BackupManager.restore(AppBackup.decode(AppBackup.encode(backup)))
+        assertTrue(summary.warnings.toString(), summary.warnings.isEmpty())
+        assertEquals(DefaultQuality.P720, SettingsStore.defaultQuality.value)
+        chosen.forEach { (key, value) -> assertEquals(value, SettingsStore.backupSettings()[key]) }
+    }
+
+    @Test fun trackerCachesCannotTravelAsAnotherProfilesLocalTitleStatusOrScore() = runBlocking<Unit> {
+        BackupManager.restore(document())
+        database.transaction(profile) { replaceLegacyRemoteCache(accountScope(), listOf(RemoteListStatus(42, "CURRENT")), listOf(RemoteListScore(42, 9.0))) }
+        val backup = BackupManager.create()
+        val media = requireNotNull(backup.media)
+        val anime = media.rows.single { it.collection == LocalCollection.LIBRARY.name }
+        assertFalse("status" in anime.value); assertFalse("score" in anime.value)
+        assertTrue(media.rows.none { it.value["role"]?.jsonPrimitive?.content in setOf("remote-status", "remote-score") })
+        // Older v2 files also cannot smuggle a cached account status into a title merge.
+        val historical = media.copy(rows = media.rows.map { if (it === anime) it.copy(value = JsonObject(it.value +
+            mapOf("status" to JsonPrimitive("COMPLETED"), "score" to JsonPrimitive(10.0)))) else it })
+        val prepared = historical.prepare()
+        val restoredAnime = prepared.rows.single { it.collection == LocalCollection.LIBRARY }
+        assertFalse("status" in restoredAnime.value); assertFalse("score" in restoredAnime.value)
+        database.transaction(profile) { assertEquals(JsonPrimitive("CURRENT"), entity(LocalCollection.LIBRARY, "ANIME:al-42")!!.value["status"]) }
+    }
+
     @Test fun completePreflightAndWrongPassphraseLeaveEveryOwnerUntouched() = runBlocking<Unit> {
         val source = document()
         val settingsBefore = SettingsStore.backupSettings()

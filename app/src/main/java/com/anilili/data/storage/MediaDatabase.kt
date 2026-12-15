@@ -52,7 +52,8 @@ internal data class OutboxOperation(
 internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 private val ORDERED_COLLECTIONS = setOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER, LocalCollection.LIST, LocalCollection.LIST_MEMBER)
-private class AtomicChange<T>(val value: T, val changed: Boolean, val library: Boolean = false)
+private class AtomicChange<T>(val value: T, val changed: Boolean, val library: Boolean = false,
+    val legacyProfile: String? = null, val forgetLegacyProfile: Boolean = false)
 internal class LibraryMembershipRow(val key: String, val parentId: String, val target: MediaTarget)
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
@@ -65,6 +66,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     val changes = _changes.asStateFlow()
     private val _libraryChanges = MutableStateFlow(0L)
     internal val libraryChanges = _libraryChanges.asStateFlow()
+    private val _legacyChanges = MutableStateFlow<Map<String, Long>>(emptyMap())
+    internal val legacyChanges = _legacyChanges.asStateFlow()
     private val _registryChanges = MutableStateFlow(0L)
     internal val registryChanges = _registryChanges.asStateFlow()
 
@@ -200,7 +203,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         return atomic { db ->
             val tx = Transaction(db, profileId, origin, expectedBinding)
             val value = tx.block()
-            AtomicChange(value, tx.changed, tx.libraryChanged)
+            AtomicChange(value, tx.changed, tx.libraryChanged, profileId.takeIf { tx.legacyChanged })
         }
     }
 
@@ -231,7 +234,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 removed += db.delete(table, "profile_id=?", arrayOf(profileId))
             }
             check((activeProfile() ?: "default") != profileId) { "Profile became active" }
-            AtomicChange(removed, removed > 0, removed > 0)
+            AtomicChange(removed, removed > 0, removed > 0, profileId, forgetLegacyProfile = true)
         }
     }
 
@@ -258,11 +261,15 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             var committed = false
             var changed = false
             var libraryChanged = false
+            var legacyProfile: String? = null
+            var forgetLegacyProfile = false
             var failure: Throwable? = null
             try {
                 val result = block(db)
                 changed = result.changed
                 libraryChanged = result.library
+                legacyProfile = result.legacyProfile
+                forgetLegacyProfile = result.forgetLegacyProfile
                 db.setTransactionSuccessful()
                 committed = true
                 result.value
@@ -279,6 +286,10 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 if (committed && changed) {
                     _changes.value += 1
                     if (libraryChanged) _libraryChanges.value += 1
+                    legacyProfile?.let { id ->
+                        _legacyChanges.value = if (forgetLegacyProfile) _legacyChanges.value - id
+                        else _legacyChanges.value + (id to ((_legacyChanges.value[id] ?: 0L) + 1L))
+                    }
                     if (registryWrite) _registryChanges.value += 1
                 }
             }
@@ -293,6 +304,15 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     ) {
         internal var changed = false
         internal var libraryChanged = false
+        internal var legacyChanged = false
+        internal val legacyRevision: Long get() = this@MediaDatabase.legacyChanges.value[profile] ?: 0L
+
+        private fun affectsLegacyView(entity: LocalEntity): Boolean = when (entity.collection) {
+            LocalCollection.ANIME_LOCAL -> entity.value["role"]?.jsonPrimitive?.content in LEGACY_VIEW_ROLES
+            LocalCollection.LIBRARY, LocalCollection.PROGRESS -> entity.ref?.legacyFacadeIdOrNull() != null
+            LocalCollection.LIST, LocalCollection.LIST_MEMBER -> true
+            else -> false
+        }
 
         private fun affectsLibraryCounts(entity: LocalEntity, previous: LocalEntity?): Boolean = when (entity.collection) {
             LocalCollection.LIST, LocalCollection.LIST_MEMBER -> true
@@ -534,6 +554,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             if (updated == 0) db.insertOrThrow(entity.collection.table, null, row)
             queue(entity.collection, entity.key, "upsert", entity.portableValueIfEligible(), entity.parentId)
             if (affectsLibraryCounts(entity, previous)) libraryChanged = true
+            if (affectsLegacyView(entity) || previous?.let(::affectsLegacyView) == true) legacyChanged = true
             changed = true
             return true
         }
@@ -553,6 +574,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, LOCAL_PROFILE, listKindsSettingKey(profile, scope, key)))
             queue(collection, key, "delete", null, previous.parentId)
             if (affectsLibraryCounts(previous, null)) libraryChanged = true
+            if (affectsLegacyView(previous)) legacyChanged = true
             changed = true
             return true
         }
@@ -570,6 +592,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             binding = next
             scope = next.scope
             libraryChanged = true
+            legacyChanged = true
             changed = true
         }
 
@@ -580,6 +603,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             binding = null
             scope = GUEST
             libraryChanged = true
+            legacyChanged = true
             changed = true
         }
 
