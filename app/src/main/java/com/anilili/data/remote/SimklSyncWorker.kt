@@ -73,6 +73,7 @@ class SimklSyncWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
         val anilistId = inputData.getInt(KEY_ANILIST_ID, 0)
         val op = inputData.getString(KEY_OP).orEmpty()
         val value = inputData.getString(KEY_VALUE).orEmpty()

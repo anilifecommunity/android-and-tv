@@ -310,6 +310,7 @@ class ReleaseSyncWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
         if (!SettingsStore.releaseNotifications.value) {
             AutomaticReleaseManager.cancelAll()
             return Result.success()

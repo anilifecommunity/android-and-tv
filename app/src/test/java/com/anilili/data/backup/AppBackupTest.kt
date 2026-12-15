@@ -102,6 +102,14 @@ class AppBackupTest {
     }
 
     @Test
+    fun `document streams preserve the format and enforce bytes without a provider size`() {
+        val text = AppBackup.encode(document)
+        assertEquals(document, text.byteInputStream().use(AppBackup::read))
+        val oversized = java.io.ByteArrayInputStream(ByteArray((AppBackup.MAX_SOURCE_BYTES + 1).toInt()) { ' '.code.toByte() })
+        assertTrue(runCatching { oversized.use(AppBackup::read) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
     fun `a field this build has never heard of does not fail the file`() {
         val text = """
             {

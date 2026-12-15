@@ -480,6 +480,7 @@ class DiagnosticsUploadWorker(
     parameters: WorkerParameters,
 ) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
+        if (!com.anilili.data.AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
         if (!DiagnosticsUploadManager.performAutomatic(applicationContext)) return Result.retry()
         DiagnosticsUploadManager.scheduleNext(applicationContext)
         return Result.success()

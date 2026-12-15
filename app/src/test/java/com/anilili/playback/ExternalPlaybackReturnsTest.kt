@@ -7,6 +7,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExternalPlaybackReturnsTest {
+    @org.junit.Test fun savedOriginsSeparatePhysicalProfileCloudBindingAndTrackerIdentity() {
+        fun origin(profile: String, binding: com.anilili.data.storage.CloudBinding?, tracker: String?) =
+            externalPlaybackOrigin(com.anilili.data.library.LibraryWriteTicket(profile, 1,
+                com.anilili.data.storage.AccountScope(profile, binding), tracker?.let {
+                    com.anilili.data.auth.TrackerSession(com.anilili.data.auth.AccountService.ANILIST, it, 1)
+                }))
+        val before = origin("one", null, "opaque-one")
+        org.junit.Assert.assertNotEquals(before, origin("two", null, "opaque-one"))
+        org.junit.Assert.assertNotEquals(before, origin("one", null, "opaque-two"))
+        org.junit.Assert.assertNotEquals(before, origin("one", com.anilili.data.storage.CloudBinding("account", "remote"), "opaque-one"))
+        val saved = ExternalPlaybackSession(21, 2.0, origin = before)
+        val json = kotlinx.serialization.json.Json
+        org.junit.Assert.assertEquals(saved, json.decodeFromString(ExternalPlaybackSession.serializer(),
+            json.encodeToString(ExternalPlaybackSession.serializer(), saved)))
+        org.junit.Assert.assertNull(json.decodeFromString(ExternalPlaybackSession.serializer(),
+            """{"anilistId":21,"episodeNumber":2.0}""").origin)
+    }
     private val session = ExternalPlaybackSession(anilistId = 21, episodeNumber = 5.0, durationMsHint = 1_440_000L)
 
     @Test

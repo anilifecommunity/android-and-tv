@@ -48,6 +48,7 @@ class ListProgressSyncWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
         SettingsStore.awaitLoaded()
         val libraryTicket = LibraryStore.captureWriteTicket()
         val anilistId = inputData.getInt(KEY_ANILIST_ID, 0)

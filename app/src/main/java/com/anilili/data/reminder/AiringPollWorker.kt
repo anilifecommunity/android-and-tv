@@ -32,6 +32,7 @@ class AiringPollWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
         if (!SettingsStore.releaseNotifications.value) return Result.success()
         // Logged-out users have no feed to read; their alerts are local alarms instead.
         if (!AuthManager.isLoggedIn) return Result.success()

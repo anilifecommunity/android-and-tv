@@ -151,6 +151,7 @@ import androidx.navigation.navArgument
 import com.anilili.data.ProviderBenchmark
 import com.anilili.data.announce.AnnouncementManager
 import com.anilili.data.auth.AuthManager
+import com.anilili.data.AppGraph
 import com.anilili.data.auth.MalAuthManager
 import com.anilili.data.device.isLeanbackLaunch
 import com.anilili.data.library.AUTO_PROVIDER
@@ -277,6 +278,10 @@ class MainActivity : FragmentActivity() {
     private var pendingLink by mutableStateOf<AnililiLink?>(null)
     private var pendingLocalVideo by mutableStateOf<String?>(null)
     private var pictureInPictureReady = false
+    private var checkProfilePickerOnReady = false
+    private var startupIntentActionsPending = true
+    private var pendingAuthRedirect: String? = null
+    private var authRedirectJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val launchStartedAt = SystemClock.elapsedRealtime()
@@ -318,15 +323,8 @@ class MainActivity : FragmentActivity() {
         // Not after a switch (the viewer has just chosen, PIN and all), not when the activity is only
         // being recreated, and not for a launch aimed at an episode (the launcher's Continue
         // Watching card belongs to the profile that is already active).
-        if (savedInstanceState == null && !profileSwitchLaunch && pendingRoute == null &&
-            (com.anilili.data.profiles.Profiles.profiles.value.size > 1 ||
-                com.anilili.data.profiles.Profiles.active?.locked == true)
-        ) {
-            com.anilili.ui.profiles.ProfilesUi.showPicker(atLaunch = true)
-        }
+        checkProfilePickerOnReady = savedInstanceState == null && !profileSwitchLaunch && pendingRoute == null
         DiagnosticsLog.event("MainActivity pendingRoute=${routeForDiagnostics(pendingRoute)}")
-        openAnnouncement(intent)
-        applyBenchmarkPin(intent)
         handleAuthRedirect(intent)
         DiagnosticsLog.event("MainActivity.setContent start")
         setContent {
@@ -348,7 +346,14 @@ class MainActivity : FragmentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background,
                     ) {
-                        var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+                      com.anilili.ui.startup.ApplicationStartupGate(this@MainActivity, onReady = {
+                          deliverStartupIntentActions()
+                          processPendingAuthRedirect()
+                          ExternalPlaybackReturns.resumePending()
+                      }) {
+                        var showLaunchSplash by rememberSaveable {
+                            mutableStateOf(SystemClock.elapsedRealtime() - launchStartedAt < LaunchIntroMaximumTotalMillis)
+                        }
                         val launchSplashState = remember { MutableTransitionState(showLaunchSplash) }
                         launchSplashState.targetState = showLaunchSplash
                         LaunchedEffect(appReadyAfterMillis) {
@@ -452,6 +457,7 @@ class MainActivity : FragmentActivity() {
                                 Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
                             )
                         }
+                      }
                     }
                 } }
             }
@@ -485,12 +491,16 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         DiagnosticsLog.event("MainActivity.onStart")
-        PlaybackService.allowMediaButtonResume()
-        LibraryStore.refreshRemoteLibrary()
-        // A save the account never received — made offline, or during a service outage — is
-        // re-offered here. No-ops unless something is actually outstanding.
-        LibraryStore.retryPendingSavedSync()
-        LibraryStore.resumePendingProgress()
+        lifecycleScope.launch {
+            try {
+                AppGraph.awaitApplicationReady(this@MainActivity)
+                PlaybackService.allowMediaButtonResume()
+                LibraryStore.refreshRemoteLibrary()
+                LibraryStore.retryPendingSavedSync()
+                LibraryStore.resumePendingProgress()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { /* The startup failure surface owns retry/recovery. */ }
+        }
     }
 
     override fun onResume() {
@@ -523,17 +533,17 @@ class MainActivity : FragmentActivity() {
         setIntent(intent)
         pendingRoute = intent.getStringExtra(Routes.EXTRA_ROUTE)
         readLink(intent)
-        applyBenchmarkPin(intent)
+        startupIntentActionsPending = true
         // singleTop: a viewer who returns to a running app from the leanback home screen arrives
         // here rather than in onCreate, and on a box that fits no other signal this is the launch
         // that would otherwise be the only one to prove the device is a television.
         if (isLeanbackLaunch(intent.categories)) SettingsStore.recordLeanbackLaunch()
-        openAnnouncement(intent)
         DiagnosticsLog.event(
             "MainActivity.onNewIntent pendingRoute=${routeForDiagnostics(pendingRoute)} " +
                 "action=${intent.action ?: "none"} data=${intentDataForDiagnostics(intent)}",
         )
         handleAuthRedirect(intent)
+        if (AppGraph.applicationStartupState.value is com.anilili.data.library.LibraryStartupState.Ready) deliverStartupIntentActions()
     }
 
     /**
@@ -585,6 +595,20 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    private fun deliverStartupIntentActions() {
+        if (!startupIntentActionsPending) return
+        startupIntentActionsPending = false
+        if (checkProfilePickerOnReady) {
+            checkProfilePickerOnReady = false
+            if (pendingRoute == null && (com.anilili.data.profiles.Profiles.profiles.value.size > 1 ||
+                    com.anilili.data.profiles.Profiles.active?.locked == true)) {
+                com.anilili.ui.profiles.ProfilesUi.showPicker(atLaunch = true)
+            }
+        }
+        openAnnouncement(intent)
+        applyBenchmarkPin(intent)
+    }
+
     /**
      * Debug-only: pin one provider for the next resolve so a benchmark measures the server it
      * names. [ProviderBenchmark.pinnedProviderOrNull] is gated on BuildConfig.DEBUG, so a release
@@ -599,7 +623,12 @@ class MainActivity : FragmentActivity() {
         if (BuildConfig.DEBUG) {
             intent?.getStringExtra(EXTRA_PREVIEW_CHANGELOG)?.let { notes ->
                 val text = if (notes.startsWith("file:")) {
-                    runCatching { java.io.File(filesDir, notes.removePrefix("file:")).readText() }.getOrDefault("")
+                    runCatching {
+                        val root = filesDir.canonicalFile
+                        val source = java.io.File(root, notes.removePrefix("file:")).canonicalFile
+                        require(source.parentFile == root && source.isFile && source.length() <= 262_144)
+                        source.readText()
+                    }.getOrDefault("")
                 } else {
                     notes.replace("\\n", "\n")
                 }
@@ -625,18 +654,40 @@ class MainActivity : FragmentActivity() {
         val url = intent?.dataString ?: return
         if (!AuthManager.isRedirect(url)) return
         DiagnosticsLog.event("Auth redirect received")
-        AuthManager.extractToken(url)?.let { token ->
-            lifecycleScope.launch {
-                try {
-                    com.anilili.data.auth.AccountAdoption.adoptAniList(token)
-                    LibraryStore.refreshRemoteLibrary(force = true)
-                    pendingRoute = Routes.MORE
-                    DiagnosticsLog.event("Auth redirect accepted")
-                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                catch (error: Exception) {
+        pendingAuthRedirect = url
+        processPendingAuthRedirect()
+    }
+
+    private fun processPendingAuthRedirect() {
+        if (authRedirectJob?.isActive == true) return
+        val url = pendingAuthRedirect ?: return
+        authRedirectJob = lifecycleScope.launch {
+            try {
+                AppGraph.awaitApplicationReady(this@MainActivity)
+                if (pendingAuthRedirect != url) return@launch
+                val token = AuthManager.extractToken(url)
+                if (token == null) {
+                    pendingAuthRedirect = null
+                    if (intent.dataString == url) intent.data = null
+                    android.widget.Toast.makeText(this@MainActivity, "That sign-in expired or belongs to another profile. Start sign-in again.", android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                com.anilili.data.auth.AccountAdoption.adoptAniList(token)
+                LibraryStore.refreshRemoteLibrary(force = true)
+                pendingRoute = Routes.MORE
+                if (pendingAuthRedirect == url) pendingAuthRedirect = null
+                if (intent.dataString == url) intent.data = null
+                DiagnosticsLog.event("Auth redirect accepted")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                if (!AppGraph.hasStartupFailed()) {
                     DiagnosticsLog.throwable("Auth redirect local save failed", error)
                     android.widget.Toast.makeText(this@MainActivity, "Sign-in could not finish saving. Check storage, then retry.", android.widget.Toast.LENGTH_LONG).show()
                 }
+            } finally {
+                authRedirectJob = null
+                if (pendingAuthRedirect != null && pendingAuthRedirect != url &&
+                    AppGraph.applicationStartupState.value is com.anilili.data.library.LibraryStartupState.Ready) processPendingAuthRedirect()
             }
         }
     }

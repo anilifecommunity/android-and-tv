@@ -58,6 +58,7 @@ internal class SourceAutoUpdater(private val registry: ExtensionRepositoryRegist
 
 class SourceUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
         SettingsStore.awaitLoaded()
         if (!SettingsStore.extensionAutoUpdates.value) return Result.success()
         val profile = Profiles.activeId.value

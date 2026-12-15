@@ -251,6 +251,8 @@ class LegacyLibraryStartupTest {
         try {
             observed.value = false
             ReflectionHelpers.setStaticField(SettingsStore::class.java, "pendingLeanbackLaunch", false)
+            val restart = ProfileRestartActivity.launchIntent(context, leanbackSeen = true)
+            assertTrue(android.content.Intent.CATEGORY_LEANBACK_LAUNCHER in restart.categories)
             SettingsStore.recordLeanbackLaunch()
             assertTrue(observed.value); assertTrue(published.isEmpty())
             SettingsStore.init(context, coordinator.settingsHooks)

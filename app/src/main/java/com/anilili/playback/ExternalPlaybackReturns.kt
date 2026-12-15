@@ -1,16 +1,22 @@
 package com.anilili.playback
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import com.anilili.data.library.LibraryStore
+import com.anilili.data.library.LibraryWriteTicket
+import com.anilili.data.AppGraph
+import com.anilili.data.profiles.Profiles
+import com.anilili.data.auth.trackerSessionKey
 import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.ui.watch.shouldSyncAniListProgress
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** The episode an external player was handed, kept until that player reports back. */
 @Serializable
@@ -23,6 +29,25 @@ data class ExternalPlaybackSession(
     val nextEpisode: Double? = null,
     val nextEpisodeTitle: String? = null,
     val privateSession: Boolean = false,
+    /** Device-local origin only; absent on historical sessions, which must be reviewed. */
+    val origin: ExternalPlaybackOrigin? = null,
+)
+
+@Serializable
+data class ExternalPlaybackOrigin(val profileId: String, val cloudKey: String?, val trackerKey: String?)
+
+internal fun externalPlaybackOrigin(ticket: LibraryWriteTicket?): ExternalPlaybackOrigin = ExternalPlaybackOrigin(
+    ticket?.profile ?: Profiles.storageProfileId,
+    ticket?.account?.binding?.scope?.let(::trackerSessionKey),
+    ticket?.tracker?.let { "${it.service.name}:${it.key}" },
+)
+
+@Serializable
+internal data class PendingExternalPlaybackResult(
+    val session: ExternalPlaybackSession,
+    val positionMs: Long?,
+    val durationMs: Long?,
+    val completed: Boolean,
 )
 
 /** What the other player said when it closed, in the terms the watched threshold needs. */
@@ -79,24 +104,23 @@ internal fun externalPlaybackOutcome(
 internal object ExternalPlaybackReturns {
     private const val PREFS = "external_playback"
     private const val KEY_SESSION = "session"
+    private const val KEY_RESULT = "result"
     private val json = Json { ignoreUnknownKeys = true }
 
     private var launcher: ActivityResultLauncher<Intent>? = null
     private lateinit var appContext: Context
     private var privateReturn: ExternalPlaybackSession? = null
-    private var historyWriter: com.anilili.data.library.LibraryPlaybackWriter? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val returns = Mutex()
+    private var pendingResult: PendingExternalPlaybackResult? = null
 
     /** Registers the result callback; call from the activity's onCreate, before it starts. */
     fun register(activity: ComponentActivity) {
         appContext = activity.applicationContext
-        historyWriter?.close()
-        historyWriter = LibraryStore.playbackWriter { error ->
-            DiagnosticsLog.throwable("External playback progress could not be saved", error)
-            android.widget.Toast.makeText(appContext, "Playback progress could not be saved. Check storage, then retry.", android.widget.Toast.LENGTH_LONG).show()
-        }
         launcher = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            onResult(result.resultCode, result.data)
+            onResult(result.data)
         }
+        resumePending()
     }
 
     /**
@@ -108,7 +132,12 @@ internal object ExternalPlaybackReturns {
      */
     fun launch(intent: Intent, session: ExternalPlaybackSession): Boolean {
         val target = launcher ?: return false
-        save(session)
+        // An unresolved return is never overwritten by the next external-player handoff.
+        if (pendingResult != null || prefs().contains(KEY_RESULT)) {
+            android.widget.Toast.makeText(appContext, "An earlier external-player result is still pending. Open Anilife to finish saving it.", android.widget.Toast.LENGTH_LONG).show()
+            return false
+        }
+        save(session.copy(origin = externalPlaybackOrigin(LibraryStore.captureWriteTicket())))
         return try {
             target.launch(intent)
             true
@@ -118,38 +147,57 @@ internal object ExternalPlaybackReturns {
         }
     }
 
-    private fun onResult(resultCode: Int, data: Intent?) {
+    private fun onResult(data: Intent?) {
         val session = load() ?: return
-        clear()
-        if (session.privateSession || com.anilili.data.privacy.IncognitoMode.on) return
-        val position = externalPlayerResultPositionMs(data)
-        val duration = externalPlayerResultDurationMs(data)
-        val completed = externalPlayerResultCompleted(data)
-        DiagnosticsLog.event(
-            "External player returned id=${session.anilistId} episode=${session.episodeNumber} " +
-                "result=${if (resultCode == Activity.RESULT_OK) "ok" else resultCode} " +
-                "positionMs=${position ?: "none"} durationMs=${duration ?: "none"} completed=$completed",
-        )
-        val outcome = externalPlaybackOutcome(session, position, duration, completed) ?: return
-        historyWriter?.submit { ticket ->
-        if (outcome.durationMs > 0) {
-            LibraryStore.updateProgress(session.anilistId, session.episodeNumber, outcome.positionMs, outcome.durationMs, ticket)
-        }
-        if (!outcome.watched) return@submit
-        val total = session.totalEpisodes
-        val eligible = LibraryStore.markEpisodeWatched(
-            anilistId = session.anilistId,
-            watchedEpisode = session.episodeNumber,
-            nextEpisode = session.nextEpisode,
-            nextEpisodeTitle = session.nextEpisodeTitle,
-            seriesCompleted = total != null && session.episodeNumber.toInt() >= total,
-            totalEpisodes = total,
-            ticket = ticket,
-        )
-        val episode = session.episodeNumber.toInt()
-        if (eligible && episode >= 1 && session.episodeNumber % 1.0 == 0.0 && LibraryStore.canSyncProgress(session.anilistId)) {
-            LibraryStore.enqueueProgressSync(session.anilistId, episode, total, automatic = true)
-        }
+        if (session.privateSession) { clear(); return }
+        // Do not retain the Intent, URLs or arbitrary player extras. Before privacy/profile
+        // initialization completes, only this in-memory numeric result is admitted.
+        pendingResult = PendingExternalPlaybackResult(session, externalPlayerResultPositionMs(data),
+            externalPlayerResultDurationMs(data), externalPlayerResultCompleted(data))
+        resumePending()
+    }
+
+    /** Called again after a failed startup is retried; no result is consumed on startup failure. */
+    fun resumePending() {
+        if (!::appContext.isInitialized) return
+        scope.launch {
+            try {
+                AppGraph.awaitApplicationReady(appContext)
+                returns.withLock {
+                    val pending = pendingResult ?: prefs().getString(KEY_RESULT, null)?.let {
+                        json.decodeFromString(PendingExternalPlaybackResult.serializer(), it)
+                    } ?: return@withLock
+                    if (com.anilili.data.privacy.IncognitoMode.on) { clear(); return@withLock }
+                    // Persist only after the actual privacy owner is loaded. A failed native write
+                    // leaves the numeric receipt for retry; never acknowledge before readback.
+                    withContext(Dispatchers.IO) {
+                        check(prefs().edit().putString(KEY_RESULT, json.encodeToString(PendingExternalPlaybackResult.serializer(), pending)).commit())
+                    }
+                    Profiles.withActiveProfile(Profiles.storageProfileId) {
+                        val ticket = LibraryStore.captureWriteTicket()
+                        val session = pending.session
+                        if (session.origin == null || session.origin != externalPlaybackOrigin(ticket)) return@withActiveProfile
+                        val outcome = externalPlaybackOutcome(session, pending.positionMs, pending.durationMs, pending.completed)
+                        if (outcome != null) {
+                            if (outcome.durationMs > 0) LibraryStore.updateProgress(session.anilistId, session.episodeNumber,
+                                outcome.positionMs, outcome.durationMs, ticket)
+                            if (outcome.watched) {
+                                val total = session.totalEpisodes
+                                val eligible = LibraryStore.markEpisodeWatched(session.anilistId, session.episodeNumber,
+                                    session.nextEpisode, session.nextEpisodeTitle,
+                                    seriesCompleted = total != null && session.episodeNumber.toInt() >= total,
+                                    totalEpisodes = total, ticket = ticket)
+                                val episode = session.episodeNumber.toInt()
+                                if (eligible && episode >= 1 && session.episodeNumber % 1.0 == 0.0 && LibraryStore.canSyncProgress(session.anilistId)) {
+                                    LibraryStore.enqueueProgressSync(session.anilistId, episode, total, automatic = true)
+                                }
+                            }
+                        }
+                        withContext(Dispatchers.IO) { clear() }
+                    }
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("External playback return remains pending", error) }
         }
     }
 
@@ -162,7 +210,7 @@ internal object ExternalPlaybackReturns {
             return
         }
         privateReturn = null
-        prefs().edit().putString(KEY_SESSION, json.encodeToString(ExternalPlaybackSession.serializer(), session)).apply()
+        check(prefs().edit().putString(KEY_SESSION, json.encodeToString(ExternalPlaybackSession.serializer(), session)).commit())
     }
 
     private fun load(): ExternalPlaybackSession? = privateReturn ?: prefs().getString(KEY_SESSION, null)?.let {
@@ -170,7 +218,8 @@ internal object ExternalPlaybackReturns {
     }
 
     private fun clear() {
+        check(prefs().edit().remove(KEY_SESSION).remove(KEY_RESULT).commit())
         privateReturn = null
-        prefs().edit().remove(KEY_SESSION).apply()
+        pendingResult = null
     }
 }

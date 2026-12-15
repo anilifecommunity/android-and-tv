@@ -20,11 +20,7 @@ class ProfileRestartActivity : Activity() {
         super.onCreate(savedInstanceState)
         val pid = intent.getIntExtra(EXTRA_PID, -1)
         if (pid > 0 && pid != Process.myPid()) Process.killProcess(pid)
-        startActivity(
-            Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                .putExtra(EXTRA_PROFILE_SWITCHED, true),
-        )
+        startActivity(launchIntent(this, intent.getBooleanExtra(EXTRA_LEANBACK_SEEN, false)))
         finish()
         Runtime.getRuntime().exit(0)
     }
@@ -32,5 +28,12 @@ class ProfileRestartActivity : Activity() {
     companion object {
         const val EXTRA_PID = "com.anilili.extra.PROFILE_RESTART_PID"
         const val EXTRA_PROFILE_SWITCHED = "com.anilili.extra.PROFILE_SWITCHED"
+        const val EXTRA_LEANBACK_SEEN = "com.anilili.extra.PROFILE_RESTART_LEANBACK_SEEN"
+
+        internal fun launchIntent(context: android.content.Context, leanbackSeen: Boolean): Intent =
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                .putExtra(EXTRA_PROFILE_SWITCHED, true)
+                .apply { if (leanbackSeen) addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) }
     }
 }

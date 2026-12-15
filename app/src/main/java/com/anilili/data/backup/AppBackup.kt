@@ -244,6 +244,19 @@ object AppBackup {
         require(it.length <= MAX_SOURCE_BYTES && it.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Backup is too large (maximum 8 MiB)." }
     }
 
+    /** SAF providers may not report a size; bound bytes while reading rather than trusting metadata. */
+    fun read(input: java.io.InputStream): BackupDocument {
+        val bytes = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            require(bytes.size().toLong() + count <= MAX_SOURCE_BYTES) { "Backup is too large (maximum 8 MiB)." }
+            bytes.write(buffer, 0, count)
+        }
+        return decode(bytes.toString(Charsets.UTF_8.name()))
+    }
+
     /**
      * Parse [text], or raise `BAK-03` with something worth showing the viewer.
      *

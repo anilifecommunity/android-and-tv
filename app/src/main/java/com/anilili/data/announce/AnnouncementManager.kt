@@ -326,6 +326,8 @@ class AnnouncementWorker(
     context: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result =
-        if (AnnouncementManager.check(applicationContext)) Result.success() else Result.retry()
+    override suspend fun doWork(): Result {
+        if (!com.anilili.data.AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
+        return if (AnnouncementManager.check(applicationContext)) Result.success() else Result.retry()
+    }
 }

@@ -174,6 +174,7 @@ object Profiles {
         removals = prefs.getString(KEY_REMOVALS, null)?.let { json.decodeFromString(removalSerializer, it) }.orEmpty()
         check(removals.map { it.id }.distinct().size == removals.size) { "Duplicate profile cleanup journal" }
         _removingIds.value = removals.mapTo(mutableSetOf()) { it.id }
+        check(storageProfileId !in _removingIds.value) { "The active profile cannot have a removal journal" }
         _pendingRecovery.value = prefs.getString(KEY_RECOVERY, null)?.let { json.decodeFromString(recoverySerializer, it) }
         check(_pendingRecovery.value?.profile?.id !in _removingIds.value) { "Recovery profile is being removed" }
         _pendingRecovery.value?.let { check(it.ready == _profiles.value.any { profile -> profile.id == it.profile.id }) { "Recovery registry is incomplete" } }
@@ -443,7 +444,8 @@ object Profiles {
     /** Narrow restart from a failed startup; normal switches still require their own quiescence. */
     internal suspend fun restartRecoveredProfile(activity: Activity, isStartupFailed: () -> Boolean) {
         prepareRecoveryRestart(isStartupFailed, recoveryWork())
-        activity.startActivity(Intent(activity, ProfileRestartActivity::class.java).putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid()))
+        activity.startActivity(Intent(activity, ProfileRestartActivity::class.java).putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid())
+            .putExtra(ProfileRestartActivity.EXTRA_LEANBACK_SEEN, SettingsStore.leanbackLauncherSeen.value))
         activity.finishAffinity()
     }
 
@@ -578,7 +580,8 @@ object Profiles {
         }
         activity.startActivity(
             Intent(activity, ProfileRestartActivity::class.java)
-                .putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid()),
+                .putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid())
+                .putExtra(ProfileRestartActivity.EXTRA_LEANBACK_SEEN, SettingsStore.leanbackLauncherSeen.value),
         )
         activity.finishAffinity()
         true

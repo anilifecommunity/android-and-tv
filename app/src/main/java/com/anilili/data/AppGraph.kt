@@ -86,6 +86,12 @@ object AppGraph {
         if (startupConfigured || context?.applicationContext is com.anilili.MiruroApp) applicationStartup.awaitReady()
     }
 
+    internal suspend fun readyForBackgroundWork(context: Context): Boolean = try {
+        awaitApplicationReady(context)
+        true
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { false } // The existing work stays pending; failed startup owns recovery.
+
     private suspend fun bootstrapApplication(context: Context): LegacyLibraryStartup = withContext(Dispatchers.IO) {
         // No per-profile preference/cipher/DataStore is opened until the pending file switch lands.
         Profiles.init(context)

@@ -40,6 +40,7 @@ class EpisodeExportWorker(
     private val downloadId: String? get() = inputData.getString(KEY_DOWNLOAD_ID)
 
     override suspend fun doWork(): Result {
+        if (!com.anilili.data.AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
         val id = downloadId ?: return Result.failure()
         // A transmux and a running player are the two biggest heap consumers in this process, and
         // they share one. A device report caught both dying together: OutOfMemoryError on
