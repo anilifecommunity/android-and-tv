@@ -1,6 +1,21 @@
 package com.anilili.data.storage
 
 import com.anilili.data.library.CustomListOps
+import kotlinx.serialization.json.put
+
+/** Device-local identity fence, never a credential or a portable backup/sync record. */
+internal fun MediaDatabase.Transaction.synchronizeLegacyTrackerOwner(account: AccountScope, identity: String,
+    retainOriginalSnapshot: Boolean = false): Boolean {
+    requireLocalMutation(); requireAccountScope(account)
+    val next = legacyLocalRow("tracker-owner") { put("identity", identity) }
+    val previous = entity(LocalCollection.ANIME_LOCAL, next.key)
+    if (previous == next) return false
+    // Only the first rich import can establish ownership from the original profile's snapshot.
+    // An already-imported database with no owner cannot safely borrow the next login's identity.
+    if (previous != null || !retainOriginalSnapshot) clearLegacyTrackerState(account)
+    put(next)
+    return true
+}
 
 /** Provider tokens/transient views and launcher effects remain with the caller after commit. */
 internal fun MediaDatabase.Transaction.clearLegacyTrackerState(account: AccountScope): Boolean {

@@ -174,7 +174,6 @@ class ProfileViewModel : ViewModel() {
                 loadIfLoggedIn()
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
-                MalAuthManager.logout()
                 _profile.value = UiState.Error(
                     e.toFailure(
                         AnililiError.ACCOUNT_LOGIN_ABANDONED,
@@ -189,11 +188,8 @@ class ProfileViewModel : ViewModel() {
         loadJob?.cancel()
         loadJob = null
         _isRefreshing.value = false
-        AuthManager.logout()
-        MalAuthManager.logout()
-        val ticket = LibraryStore.captureWriteTicket()
         viewModelScope.launch {
-            try { LibraryStore.clearRemoteLibrary(ticket); _profile.value = null }
+            try { AccountAdoption.logout(); _profile.value = null }
             catch (error: Exception) {
                 error.rethrowIfCancellation()
                 DiagnosticsLog.throwable("Signed-out library cleanup failed", error)

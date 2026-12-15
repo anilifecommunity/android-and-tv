@@ -24,6 +24,7 @@ private val legacyRoleFields = mapOf(
     "list-add" to animeFields + setOf("name", "position"),
     "list-remove" to animeFields + setOf("name", "position"),
     "activity" to setOf("day", "count"),
+    "tracker-owner" to setOf("identity"),
 ).mapValues { (_, fields) -> fields + "role" }
 
 internal val LEGACY_LOCAL_FIELDS = legacyRoleFields.values.flatten().toSet()
@@ -73,6 +74,12 @@ internal fun legacyLocalKey(value: JsonObject): String {
         require(!it.jsonPrimitive.isString && it.jsonPrimitive.booleanOrNull != null)
     }
     return when (role) {
+        "tracker-owner" -> {
+            val identity = value.getValue("identity").jsonPrimitive
+            require(identity.isString && (identity.content == "guest" ||
+                Regex("(ANILIST|MAL):[0-9a-f]{64}").matches(identity.content)))
+            role
+        }
         "member" -> "$role:${value.getValue("parentId").jsonPrimitive.content}:$id"
         "list-alias" -> "$role:${nameKey()}"
         "list-create", "list-delete" -> "$role:${nameKey()}"

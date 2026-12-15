@@ -96,6 +96,10 @@ object LibraryStore {
         appContext = context.applicationContext
         prefs = appContext.getSharedPreferences("miruro_library", Context.MODE_PRIVATE)
         nativeRuntime = runtime
+        runtime?.onTrackerChanged = {
+            lastRemoteRefreshAt = 0L; remoteProgress = emptyMap()
+            CustomListStore.acceptAccountTags(emptyList())
+        }
         if (runtime != null) {
             _history.value = emptyList(); _watchlist.value = emptyList()
             _remoteStatuses.value = emptyMap(); _remoteScores.value = emptyMap()
@@ -145,6 +149,22 @@ object LibraryStore {
         tracker?.requireCurrent()
         return if (tracker == null) com.anilili.data.auth.withTrackerSession(null, action)
         else accountRequestMutexes.getValue(tracker.service).withLock { com.anilili.data.auth.withTrackerSession(tracker, action) }
+    }
+
+    /** Credential publication and native tracker cleanup share one admission barrier. */
+    internal suspend fun <T> changeTracker(action: suspend () -> T): T {
+        remoteRefreshJob?.cancel(); remoteRefreshJob = null
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) {
+            val result = action()
+            clearRemoteLibrary()
+            result
+        }
+        val seeded = _history.value.filter { it.fromRemote }.map { it.anilistId }
+        val result = runtime.changeTracker(action)
+        TasteStore.clearAccount()
+        seeded.filter { historyFor(it) == null }.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
+        return result
     }
 
     /** Called by the single runtime only after disk commit; no facade writes independently. */

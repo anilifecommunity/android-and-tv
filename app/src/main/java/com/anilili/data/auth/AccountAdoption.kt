@@ -12,35 +12,36 @@ import com.anilili.data.library.LibraryStore
  */
 internal object AccountAdoption {
     suspend fun adoptAniList(token: String) {
-        AuthManager.setToken(token)
-        // AccountService promises one active service. Only clear the previous service after the
-        // replacement login has succeeded, so a cancelled login never disconnects the user.
-        MalAuthManager.logout()
-        resetLocalLibraryForNewAccount()
+        LibraryStore.changeTracker {
+            AuthManager.setToken(token)
+            // Leave the previous service connected until its replacement has been stored.
+            MalAuthManager.logout()
+        }
+        LibraryStore.syncSavedToRemote()
     }
 
     /** The local login's own code, exchanged with the verifier it is already holding. */
     suspend fun adoptMalCode(code: String) {
-        MalAuthManager.exchangeCode(code)
-        AuthManager.logout()
-        resetLocalLibraryForNewAccount()
+        LibraryStore.changeTracker {
+            MalAuthManager.exchangeCode(code)
+            AuthManager.logout()
+        }
+        LibraryStore.syncSavedToRemote()
     }
 
     /** A code a paired phone obtained on this device's behalf, with this device's verifier. */
     suspend fun adoptMalCode(code: String, verifier: String) {
-        MalAuthManager.exchangeCodeWithVerifier(code, verifier)
-        AuthManager.logout()
-        resetLocalLibraryForNewAccount()
+        LibraryStore.changeTracker {
+            MalAuthManager.exchangeCodeWithVerifier(code, verifier)
+            AuthManager.logout()
+        }
+        LibraryStore.syncSavedToRemote()
     }
 
-    /**
-     * The snapshot on disk still describes the account being left, and nothing in it says so. A
-     * profile fetch does not hold LibraryStore's sync mutex, so it can hydrate before the push
-     * below has landed — and would then read every title the old account had and the new one does
-     * not as a save deleted elsewhere.
-     */
-    private suspend fun resetLocalLibraryForNewAccount() {
-        LibraryStore.clearRemoteLibrary()
-        LibraryStore.syncSavedToRemote()
+    suspend fun logout() {
+        LibraryStore.changeTracker {
+            AuthManager.logout()
+            MalAuthManager.logout()
+        }
     }
 }

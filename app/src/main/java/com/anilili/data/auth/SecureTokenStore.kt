@@ -8,6 +8,7 @@ import android.util.Base64
 import androidx.annotation.RequiresApi
 import com.anilili.diagnostics.CrashReporter
 import java.nio.charset.StandardCharsets
+import java.io.IOException
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -29,28 +30,38 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
         migrateLegacyToken()
         val encoded = prefs.getString(slotKey, null) ?: return null
         return runCatching { decrypt(encoded) }
-            .onFailure { prefs.edit().remove(slotKey).apply() }
+            .onFailure { clear() }
             .getOrNull()
     }
 
     fun save(token: String) {
-        val encrypted = encrypt(token)
-        prefs.edit().putString(slotKey, encrypted).apply {
-            if (slotKey == KEY_TOKEN_ENCRYPTED) remove(KEY_TOKEN_LEGACY)
-        }.apply()
+        write(encrypt(token))
     }
 
     fun clear() {
-        prefs.edit().remove(slotKey).apply {
-            if (slotKey == KEY_TOKEN_ENCRYPTED) remove(KEY_TOKEN_LEGACY)
-        }.apply()
+        write(null)
+    }
+
+    /** Auth owners publish login/logout only after the encrypted slot is durable. */
+    private fun write(encrypted: String?) = synchronized(prefs) {
+        val previous = prefs.getString(slotKey, null)
+        val legacy = if (slotKey == KEY_TOKEN_ENCRYPTED) prefs.getString(KEY_TOKEN_LEGACY, null) else null
+        val editor = prefs.edit().putString(slotKey, encrypted)
+        if (slotKey == KEY_TOKEN_ENCRYPTED) editor.remove(KEY_TOKEN_LEGACY)
+        if (!editor.commit()) {
+            // SharedPreferences updates memory even when commit fails. Restore its previous view
+            // as well, so a failed login cannot appear adopted through the next load().
+            val restore = prefs.edit().putString(slotKey, previous)
+            if (slotKey == KEY_TOKEN_ENCRYPTED) restore.putString(KEY_TOKEN_LEGACY, legacy)
+            restore.commit()
+            throw IOException("Secure credentials could not be stored")
+        }
     }
 
     private fun migrateLegacyToken() {
         if (slotKey != KEY_TOKEN_ENCRYPTED) return
         val legacy = prefs.getString(KEY_TOKEN_LEGACY, null) ?: return
-        runCatching { save(legacy) }
-            .onFailure { prefs.edit().remove(KEY_TOKEN_LEGACY).apply() }
+        save(legacy)
     }
 
     internal fun encrypt(value: String): String {

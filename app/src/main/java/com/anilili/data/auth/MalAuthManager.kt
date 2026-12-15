@@ -228,7 +228,7 @@ object MalAuthManager {
         val request = Request.Builder().url(TOKEN_ENDPOINT).post(body).build()
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) error("MAL token endpoint HTTP ${response.code}: ${text.take(200)}")
+            if (!response.isSuccessful) error("MAL token endpoint HTTP ${response.code}")
             val parsed = json.decodeFromString(MalTokenResponse.serializer(), text)
             return MalTokens(
                 accessToken = parsed.accessToken,

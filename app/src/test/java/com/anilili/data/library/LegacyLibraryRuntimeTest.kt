@@ -42,15 +42,109 @@ class LegacyLibraryRuntimeTest {
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
     private suspend fun all() = database.transaction("profile") { LocalCollection.entries.associateWith { entities(it, limit = 1000) } to outbox(true) }
 
+    private fun tracker(key: Char, generation: Long = 1L) = com.anilili.data.auth.TrackerSession(
+        com.anilili.data.auth.AccountService.ANILIST, key.toString().repeat(64), generation)
+
+    private suspend fun seedAccountSnapshot(owner: LegacyLibraryRuntime) {
+        owner.mutate { account ->
+            upsertLegacyHistory(account, history.copy(anilistId = 43, fromRemote = true), automatic = false, privateSession = false)
+            replaceLegacyRemoteCache(account, listOf(RemoteListStatus(42, "CURRENT")), listOf(RemoteListScore(42, 8.0)))
+            changeLegacySaves(account, listOf(WatchlistEntry(7, "Keep local save", null)), emptySet(), false)
+        }
+    }
+
+    @Test fun accountTransitionBlocksNewReadersUntilCleanupAndKeepsPhysicalResumeAndLocalSaves() = runBlocking<Unit> {
+        var active = tracker('a')
+        val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, activeTracker = { active })
+        owner.initialize(source); seedAccountSnapshot(owner)
+        val old = owner.capture(); val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val transition = async(start = CoroutineStart.UNDISPATCHED) {
+            owner.changeTracker { active = tracker('b'); entered.complete(Unit); release.await() }
+        }
+        entered.await()
+        assertTrue(owner.readiness.value is LegacyLibraryReadiness.Loading)
+        val read = async(start = CoroutineStart.UNDISPATCHED) { owner.snapshot() }
+        assertFalse(read.isCompleted)
+        release.complete(Unit); transition.await()
+        val state = read.await()
+        assertEquals(listOf(42), state.history.map { it.anilistId })
+        assertEquals(listOf(7), state.watchlist.map { it.anilistId })
+        assertTrue(state.remoteStatuses.isEmpty()); assertTrue(state.remoteScores.isEmpty())
+        assertEquals(state, published.last())
+        try { owner.mutate(old) { account -> removeLegacyHistory(account, setOf(42)) }; fail("Old account callback was admitted") }
+        catch (_: StaleAccountScopeException) { }
+        database.transaction("profile") { assertNotNull(entity(LocalCollection.PROGRESS, "ANIME:al-43:unit:legacy-episode:3")) }
+    }
+
+    @Test fun coldStartAfterCredentialPublicationCleansThePreviousOwnersSnapshotBeforePublishing() = runBlocking<Unit> {
+        var active = tracker('a')
+        val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, activeTracker = { active })
+        owner.initialize(source); seedAccountSnapshot(owner)
+        val before = stored()
+        active = tracker('b') // Model a process stop after credential commit, before local cleanup.
+        database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
+        val restored = mutableListOf<LegacyLibraryState>()
+        val reopened = LegacyLibraryRuntime(database, { profile }, { restored += it }, activeTracker = { active })
+        reopened.initialize { error("A migrated profile must not reload or normalize old preferences") }
+        assertEquals(1, restored.size)
+        assertTrue(restored.single().remoteStatuses.isEmpty()); assertTrue(restored.single().remoteScores.isEmpty())
+        assertEquals(listOf(42), restored.single().history.map { it.anilistId })
+        assertEquals(before.watchlist, restored.single().watchlist)
+        assertEquals(stored(), restored.single())
+    }
+
+    @Test fun cancelledTransitionStillCommitsTheActualIdentityBeforeOpeningAdmissionAgain() = runBlocking<Unit> {
+        var active = tracker('a')
+        val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, activeTracker = { active })
+        owner.initialize(source); seedAccountSnapshot(owner)
+        val entered = CompletableDeferred<Unit>()
+        val transition = launch {
+            owner.changeTracker { active = tracker('b'); entered.complete(Unit); awaitCancellation() }
+        }
+        entered.await(); transition.cancelAndJoin()
+        assertTrue(owner.readiness.value is LegacyLibraryReadiness.Ready)
+        assertTrue(owner.snapshot().remoteStatuses.isEmpty())
+        assertEquals(stored(), published.last())
+    }
+
+    @Test fun failedCleanupCannotPublishOldOwnershipAsReadyAndRetryUsesTheCommittedCredential() = runBlocking<Unit> {
+        var active = tracker('a'); var broken = false
+        val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, {
+            if (broken) throw IOException("Cleanup readback failed")
+            legacyLibraryState()
+        }, activeTracker = { active })
+        owner.initialize(source); seedAccountSnapshot(owner)
+        val before = all(); val count = published.size
+        broken = true
+        try { owner.changeTracker { active = tracker('b') }; fail("Failed cleanup reported success") } catch (_: IOException) { }
+        assertTrue(owner.readiness.value is LegacyLibraryReadiness.Failed)
+        assertEquals(before, all()); assertEquals(count, published.size)
+        broken = false
+        owner.initialize { error("Retry must not replay the recovery snapshot") }
+        assertTrue(owner.snapshot().remoteStatuses.isEmpty())
+        assertEquals(listOf(42), stored().history.map { it.anilistId })
+    }
+
+    @Test fun failedCredentialExchangeRetainsThePreviousAccountsSnapshot() = runBlocking<Unit> {
+        val active = tracker('a')
+        val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, activeTracker = { active })
+        owner.initialize(source); seedAccountSnapshot(owner)
+        val before = all(); val count = published.size
+        try { owner.changeTracker { throw IOException("Exchange refused") }; fail("Failed exchange reported success") } catch (_: IOException) { }
+        assertTrue(owner.readiness.value is LegacyLibraryReadiness.Ready)
+        assertEquals(before, all()); assertEquals(count, published.size)
+        assertEquals("CURRENT", owner.snapshot().remoteStatuses.single().status)
+    }
+
     @Test fun trackerChangesRejectOldCallbacksButAdmitNewSessionsWithoutReimportingTheProfile() = runBlocking<Unit> {
         var tracker: com.anilili.data.auth.TrackerSession? = null
         var rotateDuringRead = false
-        val replacement = com.anilili.data.auth.TrackerSession(com.anilili.data.auth.AccountService.MAL, "replacement", 2)
+        val replacement = com.anilili.data.auth.TrackerSession(com.anilili.data.auth.AccountService.MAL, "b".repeat(64), 2)
         val owner = LegacyLibraryRuntime(database, { profile }, { published += it }, {
             legacyLibraryState().also { if (rotateDuringRead) tracker = replacement }
         }, activeTracker = { tracker })
         owner.initialize(source); val guest = owner.capture()
-        tracker = com.anilili.data.auth.TrackerSession(com.anilili.data.auth.AccountService.ANILIST, "first", 1)
+        tracker = com.anilili.data.auth.TrackerSession(com.anilili.data.auth.AccountService.ANILIST, "a".repeat(64), 1)
         try { owner.mutate(guest) { account -> removeLegacyHistory(account, setOf(42)) }; fail("Old guest callback ran") }
         catch (_: StaleAccountScopeException) { }
         val observer = launch { owner.observeChanges() }

@@ -41,6 +41,9 @@ internal class LegacyLibraryRuntime(
     @Volatile private var generation = 0L
     @Volatile private var publishedRevision = -1L
     private var cache: LegacyLibraryState? = null
+    private var publishedTrackerIdentity: String? = null
+    /** Memory-only facade metadata, reset under the same committed publication fence. */
+    internal var onTrackerChanged: () -> Unit = {}
 
     fun capture(): LibraryWriteTicket {
         val profile = activeProfile()
@@ -63,12 +66,12 @@ internal class LegacyLibraryRuntime(
                     val account = accountScope()
                     val session = LibraryWriteTicket(ticket.profile, ticket.generation, account, ticket.tracker)
                     verify(ticket, session)
-                    Loaded(session, readState(), database.changes.value)
+                    synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket), retainOriginalSnapshot = needsImport)
+                    val state = readState()
+                    verify(ticket, session)
+                    Loaded(session, state, database.changes.value + if (changed) 1 else 0)
                 }
-                verify(ticket, loaded.ticket)
-                publish(loaded.state)
-                cache = loaded.state
-                publishedRevision = loaded.revision
+                publishCommitted(ticket, loaded.ticket, loaded.state, loaded.revision)
                 _readiness.value = LegacyLibraryReadiness.Ready(loaded.ticket)
             } catch (error: Throwable) {
                 _readiness.value = LegacyLibraryReadiness.Failed(error)
@@ -95,6 +98,39 @@ internal class LegacyLibraryRuntime(
             ticket.account != null && ticket.account != session.account) throw StaleAccountScopeException()
     }
 
+    private fun trackerIdentity(ticket: LibraryWriteTicket) = ticket.tracker?.let { "${it.service.name}:${it.key}" } ?: "guest"
+
+    /** Freeze admission before credentials change; recover the actual committed identity even on cancellation. */
+    suspend fun <T> changeTracker(action: suspend () -> T): T {
+        val origin = awaitReady(capture())
+        return withContext(Dispatchers.IO) { mutex.withLock {
+            session(origin)
+            generation++
+            _readiness.value = LegacyLibraryReadiness.Loading
+            val result = runCatching { action() }
+            try {
+                withContext(NonCancellable) {
+                    val ticket = LibraryWriteTicket(origin.profile, generation, origin.account, activeTracker())
+                    val loaded = database.transaction(ticket.profile) {
+                        val current = LibraryWriteTicket(ticket.profile, ticket.generation, accountScope(), ticket.tracker)
+                        verify(ticket, current)
+                        synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket))
+                        val state = readState()
+                        verify(ticket, current)
+                        Loaded(current, state, database.changes.value + if (changed) 1 else 0)
+                    }
+                    publishCommitted(ticket, loaded.ticket, loaded.state, loaded.revision)
+                    _readiness.value = LegacyLibraryReadiness.Ready(loaded.ticket)
+                }
+            } catch (error: Throwable) {
+                _readiness.value = LegacyLibraryReadiness.Failed(error)
+                result.exceptionOrNull()?.let { if (it !== error) error.addSuppressed(it) }
+                throw error
+            }
+            result.getOrThrow()
+        } }
+    }
+
     private fun session(ticket: LibraryWriteTicket): LibraryWriteTicket {
         val ready = _readiness.value
         if (ready is LegacyLibraryReadiness.Failed) throw ready.cause
@@ -116,6 +152,7 @@ internal class LegacyLibraryRuntime(
                     verify(ticket, current)
                     val account = requireNotNull(current.account)
                     requireAccountScope(account)
+                    synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket))
                     val result = action(account)
                     val state = readState()
                     verify(ticket, current)
@@ -141,7 +178,8 @@ internal class LegacyLibraryRuntime(
                     verify(ticket, current)
                     val account = requireNotNull(current.account)
                     requireAccountScope(account)
-                    val before = if (publishedRevision == database.changes.value) requireNotNull(cache) else readState()
+                    val ownerChanged = synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket))
+                    val before = if (!ownerChanged && publishedRevision == database.changes.value) requireNotNull(cache) else readState()
                     val edited = checkpointLegacyEpisode(account, animeId, episode, positionMs, durationMs, privateSession)
                     val after = if (!edited) before else {
                         val metadata = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "history:$animeId"))
@@ -169,7 +207,10 @@ internal class LegacyLibraryRuntime(
         val current = session(ticket)
         val loaded = database.transaction(ticket.profile) {
             verify(ticket, current); requireAccountScope(requireNotNull(current.account))
-            Commit(Unit, readState(), database.changes.value)
+            synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket))
+            val state = readState()
+            verify(ticket, current)
+            Commit(Unit, state, database.changes.value + if (changed) 1 else 0)
         }
         publishCommitted(ticket, current, loaded.state, loaded.revision)
         loaded.state
@@ -177,6 +218,11 @@ internal class LegacyLibraryRuntime(
 
     private fun publishCommitted(ticket: LibraryWriteTicket, session: LibraryWriteTicket, state: LegacyLibraryState, revision: Long) {
         verify(ticket, session)
+        val identity = trackerIdentity(ticket)
+        if (identity != publishedTrackerIdentity) {
+            onTrackerChanged()
+            publishedTrackerIdentity = identity
+        }
         if (state != cache) publish(state)
         cache = state
         publishedRevision = revision
