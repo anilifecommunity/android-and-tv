@@ -243,6 +243,30 @@ class LegacyLibraryStartupTest {
         assertEquals(listOf(history), published.last().history)
     }
 
+    @Test fun leanbackSignalBeforeActorInitializationPersistsOnlyAfterRawCapture() = runBlocking<Unit> {
+        val observed = ReflectionHelpers.getStaticField<MutableStateFlow<Boolean>>(SettingsStore::class.java, "_leanbackLauncherSeen")
+        val previous = observed.value
+        val previousPending = ReflectionHelpers.getStaticField<Boolean>(SettingsStore::class.java, "pendingLeanbackLaunch")
+        val previousTv = com.anilili.data.AppGraph.isTv
+        try {
+            observed.value = false
+            ReflectionHelpers.setStaticField(SettingsStore::class.java, "pendingLeanbackLaunch", false)
+            SettingsStore.recordLeanbackLaunch()
+            assertTrue(observed.value); assertTrue(published.isEmpty())
+            SettingsStore.init(context, coordinator.settingsHooks)
+            withTimeout(5000) { coordinator.state.first { it is LibraryStartupState.Ready }; SettingsStore.awaitLoaded() }
+            assertFalse("leanback_launcher_seen" in SettingsStore.backupSettings())
+            val actor = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
+            assertEquals(true, actor.data.first()[booleanPreferencesKey("leanback_launcher_seen")])
+            assertTrue(observed.value)
+            assertEquals(listOf(history), published.last().history)
+        } finally {
+            observed.value = previous
+            ReflectionHelpers.setStaticField(SettingsStore::class.java, "pendingLeanbackLaunch", previousPending)
+            com.anilili.data.AppGraph.refreshIsTv(previousTv)
+        }
+    }
+
     @Test fun laterNativeReadinessFailureOffersRetryWithoutReplayingLegacyMediaOrCreatingAnotherSettingsActor() = runBlocking<Unit> {
         SettingsStore.init(context, coordinator.settingsHooks)
         withTimeout(5000) { coordinator.state.first { it is LibraryStartupState.Ready } }

@@ -209,4 +209,48 @@ class ProfileRecoveryLifecycleTest {
         assertNull(Profiles.pendingRecovery.value); assertNull(Profiles.outgoingSettingsFile)
         assertEquals("unreadable original settings", File(context.filesDir, "profiles/${original.id}/anilili_settings.preferences_pb").readText())
     }
+
+    @Test fun unprofiledLegacyRecoveryAdoptsDefaultIdentityBeforeAddingOrRestartingTheRestoredProfile() = runBlocking<Unit> {
+        assertTrue(context.getSharedPreferences("anilili_profiles", 0).edit().clear().commit())
+        reload(); assertNull(Profiles.activeId.value); assertTrue(Profiles.profiles.value.isEmpty())
+        val ready = Profiles.prepareRecovery(document(), "Recovered", work())
+        assertEquals("default", Profiles.activeId.value)
+        assertEquals(listOf("default", ready.profile.id), Profiles.profiles.value.map { it.id })
+        database.transaction("default") { assertEquals(7, legacyLibraryState().history.single().anilistId) }
+        Profiles.prepareRecoveryRestart({ true }, work()); reload()
+        assertEquals(ready.profile.id, Profiles.activeId.value)
+        assertEquals("unreadable original settings", File(context.filesDir, "profiles/default/anilili_settings.preferences_pb").readText())
+        database.transaction("default") { assertEquals(7, legacyLibraryState().history.single().anilistId) }
+    }
+
+    @Test fun failedLegacyAdoptionCommitPublishesNeitherProfileNorRecoveryOwnership() = runBlocking<Unit> {
+        assertTrue(context.getSharedPreferences("anilili_profiles", 0).edit().clear().commit()); reload()
+        refuseRegistryCommit(1)
+        assertTrue(runCatching { Profiles.prepareRecovery(document(), "Recovered", work()) }.isFailure)
+        assertTrue(Profiles.profiles.value.isEmpty()); assertNull(Profiles.activeId.value); assertNull(Profiles.pendingRecovery.value)
+        assertFalse(File(context.filesDir, "profiles").exists())
+        reload(); assertTrue(Profiles.profiles.value.isEmpty()); assertNull(Profiles.activeId.value)
+        database.transaction("default") { assertEquals(7, legacyLibraryState().history.single().anilistId) }
+    }
+
+    @Test fun brokenOrAmbiguousRegistryNeverBecomesAnEmptyGuestOrAllowsRecoveryToOverwriteIt() = runBlocking<Unit> {
+        val registry = context.getSharedPreferences("anilili_profiles", 0)
+        val examples = listOf(
+            "damaged registry" to "default",
+            storageJson.encodeToString(listOf(original, original)) to "default",
+            storageJson.encodeToString(listOf(original.copy(id = "../outside"))) to "../outside",
+            storageJson.encodeToString(listOf(original)) to "missing-profile",
+            storageJson.encodeToString(listOf(original)) to null,
+        )
+        for ((raw, active) in examples) {
+            assertTrue(registry.edit().putString("profiles", raw).putString("active", active).commit())
+            assertTrue(runCatching { reload() }.isFailure)
+            assertTrue(runCatching { Profiles.prepareRecovery(document(), "Recovered", work()) }.isFailure)
+            assertEquals(raw, registry.getString("profiles", null))
+            assertEquals(active, registry.getString("active", null))
+        }
+        assertFalse(File(context.filesDir, "profiles").exists())
+        assertEquals("unreadable original settings", context.preferencesDataStoreFile("anilili_settings").readText())
+        database.transaction("default") { assertEquals(7, legacyLibraryState().history.single().anilistId) }
+    }
 }

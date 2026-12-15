@@ -1354,6 +1354,7 @@ object SettingsStore {
     private var initializationJob: Job? = null
     private var startupHooks: SettingsStartupHooks? = null
     private var captureGate: CaptureBeforeWritesDataStore? = null
+    @Volatile private var pendingLeanbackLaunch = false
     private val restoreMutex = Mutex()
     private val appliedWriteBarrier = MutableStateFlow<String?>(null)
     private val initializationFailure = MutableStateFlow<Throwable?>(null)
@@ -1404,6 +1405,9 @@ object SettingsStore {
             // profile's copy of these for a frame.
             com.anilili.data.profiles.Profiles.outgoingSettingsFile?.let { outgoing ->
                 step("Device settings carry-over failed") { carryDeviceSettings(outgoing) }
+            }
+            if (pendingLeanbackLaunch) step("TV launcher observation could not be saved") {
+                store.edit { it[LEANBACK_LAUNCHER_SEEN] = true }
             }
             step("Settings migration failed") { migrateLegacyPreferences(context) }
             step("Layout migration failed") { store.edit(::migrateLayoutPreferences) }
@@ -1971,8 +1975,9 @@ object SettingsStore {
      */
     fun recordLeanbackLaunch() {
         if (_leanbackLauncherSeen.value) return
+        pendingLeanbackLaunch = true
         _leanbackLauncherSeen.value = true
-        scope.launch { store.edit { it[LEANBACK_LAUNCHER_SEEN] = true } }
+        if (::store.isInitialized && initializationJob?.isActive == true) scope.launch { store.edit { it[LEANBACK_LAUNCHER_SEEN] = true } }
     }
 
     fun setDownloadHardSubsOnly(value: Boolean) = save(DOWNLOAD_HARD_SUBS_ONLY, value, _downloadHardSubsOnly)

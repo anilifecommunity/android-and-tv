@@ -162,10 +162,15 @@ object Profiles {
         prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         outgoingSettingsFile = null
         justSwitched = false
-        _profiles.value = runCatching {
-            prefs.getString(KEY_PROFILES, null)?.let { json.decodeFromString(listSerializer, it) }
-        }.getOrNull().orEmpty()
-        _activeId.value = prefs.getString(KEY_ACTIVE, null)?.takeIf { id -> _profiles.value.any { it.id == id } }
+        val storedProfiles = prefs.getString(KEY_PROFILES, null)?.let { json.decodeFromString(listSerializer, it) }.orEmpty()
+        storedProfiles.forEach { com.anilili.data.storage.validateLocalId(it.id) }
+        check(storedProfiles.map { it.id }.distinct().size == storedProfiles.size) { "Duplicate local profile identities" }
+        val storedActive = prefs.getString(KEY_ACTIVE, null)
+        check(if (storedProfiles.isEmpty()) storedActive == null else storedProfiles.any { it.id == storedActive }) {
+            "The active local profile is not available"
+        }
+        _profiles.value = storedProfiles
+        _activeId.value = storedActive
         removals = prefs.getString(KEY_REMOVALS, null)?.let { json.decodeFromString(removalSerializer, it) }.orEmpty()
         check(removals.map { it.id }.distinct().size == removals.size) { "Duplicate profile cleanup journal" }
         _removingIds.value = removals.mapTo(mutableSetOf()) { it.id }
@@ -374,6 +379,7 @@ object Profiles {
 
     internal suspend fun prepareRecovery(document: BackupDocument, name: String, work: ProfileRecoveryWork): PendingProfileRecovery =
         lifecycleMutex.withLock { withContext(Dispatchers.IO) {
+            check(initializationComplete) { "Repair the local profile registry before creating a recovery profile" }
             val existing = _pendingRecovery.value
             check(existing?.phase != ProfileRecoveryPhase.DISCARDING) { "Finish discarding the pending recovery first" }
             val profile = existing?.profile ?: newProfile(name, null, 0).copy(id = UUID.randomUUID().toString())
@@ -384,7 +390,14 @@ object Profiles {
             val pending = existing ?: PendingProfileRecovery(profile, hash)
             require(pending.inputSha256 == hash) { "A different backup is already being recovered. Finish or discard it first." }
             if (pending.ready) return@withContext pending
-            if (existing == null) synchronized(this@Profiles) { commitRecoveryRegistry(_profiles.value, pending) }
+            if (existing == null || _profiles.value.isEmpty() && _activeId.value == null) synchronized(this@Profiles) {
+                // The unprofiled legacy owner already uses native ID default. Give that owner a
+                // durable registry identity before adding a second profile; no media/file moves.
+                if (_profiles.value.isEmpty() && _activeId.value == null) {
+                    val original = newProfile("Original viewer", null, 0).copy(id = "default")
+                    commitRecoveryRegistry(listOf(original), pending, original.id)
+                } else commitRecoveryRegistry(_profiles.value, pending)
+            }
             // The journal precedes every owned byte/row; interruption leaves one retryable ID.
             withContext(NonCancellable) {
                 work.files.writeInput(pending, input)
@@ -473,15 +486,17 @@ object Profiles {
         },
     )
 
-    private fun commitRecoveryRegistry(profiles: List<LocalProfile>, pending: PendingProfileRecovery?) {
+    private fun commitRecoveryRegistry(profiles: List<LocalProfile>, pending: PendingProfileRecovery?, active: String? = _activeId.value) {
         val previousProfiles = prefs.getString(KEY_PROFILES, null)
         val previousRecovery = prefs.getString(KEY_RECOVERY, null)
+        val previousActive = prefs.getString(KEY_ACTIVE, null)
         if (!prefs.edit().putString(KEY_PROFILES, json.encodeToString(listSerializer, profiles))
-                .putString(KEY_RECOVERY, pending?.let { json.encodeToString(recoverySerializer, it) }).commit()) {
-            prefs.edit().putString(KEY_PROFILES, previousProfiles).putString(KEY_RECOVERY, previousRecovery).commit()
+                .putString(KEY_RECOVERY, pending?.let { json.encodeToString(recoverySerializer, it) }).putString(KEY_ACTIVE, active).commit()) {
+            prefs.edit().putString(KEY_PROFILES, previousProfiles).putString(KEY_RECOVERY, previousRecovery).putString(KEY_ACTIVE, previousActive).commit()
             throw IOException("Recovery profile state could not be saved")
         }
         _profiles.value = profiles
+        _activeId.value = active
         _pendingRecovery.value = pending
     }
 
