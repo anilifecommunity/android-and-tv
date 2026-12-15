@@ -65,7 +65,7 @@ class TrackerSessionTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("""{"data":{"Media":{"mediaListEntry":{"id":9,"status":"CURRENT","progress":1,"repeat":0}},"SaveMediaListEntry":{"id":9,"progress":$confirmedProgress,"status":"$confirmedStatus"}}}""".toResponseBody()).build()
         })
-        val api = AniListClient(http)
+        val api = AniListClient(http, json)
         val origin = requireNotNull(AccountService.captureSession())
         try { withTrackerSession(origin) { api.syncMediaListProgress(42, 3, 12) }; fail("Unconfirmed progress was acknowledged") }
         catch (_: IllegalStateException) { }

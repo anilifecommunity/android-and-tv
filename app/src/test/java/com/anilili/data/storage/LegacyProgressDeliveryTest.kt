@@ -24,7 +24,7 @@ class LegacyProgressDeliveryTest {
     private lateinit var database: MediaDatabase
     private val first = LegacyTrackerTarget(AccountService.ANILIST, "a".repeat(64))
     private val second = LegacyTrackerTarget(AccountService.MAL, "b".repeat(64))
-    private val history = HistoryEntry(42, "Title", null, 2.0, positionMs = 90_000, durationMs = 100_000)
+    private val history = HistoryEntry(42, "Title", null, 2.0, provider = "auto", category = "sub", positionMs = 90_000, durationMs = 100_000)
     @Before fun open() = runBlocking<Unit> {
         val context = RuntimeEnvironment.getApplication()
         context.getDatabasePath(name).parentFile!!.mkdirs()
