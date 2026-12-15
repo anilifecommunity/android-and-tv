@@ -466,11 +466,12 @@ object LibraryStore {
     /** Also called by startup/foreground recovery: WorkManager only wakes an already durable event. */
     internal fun resumePendingProgress(ticket: LibraryWriteTicket? = captureWriteTicket()) {
         val runtime = nativeRuntime ?: return
-        if (!SettingsStore.autoSyncAniList.value) return
         val captured = ticket ?: runtime.capture()
         val tracker = captured.tracker ?: return
         scope.launch {
             try {
+                SettingsStore.awaitLoaded()
+                if (!SettingsStore.autoSyncAniList.value) return@launch
                 val pending = runtime.inspect(captured) { pendingLegacyProgress(LegacyTrackerTarget(tracker.service, tracker.key)) }
                 for (delivery in pending) ListProgressSyncWorker.enqueueEvent(appContext, captured.profile, delivery)
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }

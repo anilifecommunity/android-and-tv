@@ -18,6 +18,7 @@ internal object AccountAdoption {
             MalAuthManager.logout()
         }
         LibraryStore.syncSavedToRemote()
+        LibraryStore.resumePendingProgress()
     }
 
     /** The local login's own code, exchanged with the verifier it is already holding. */
@@ -27,6 +28,7 @@ internal object AccountAdoption {
             AuthManager.logout()
         }
         LibraryStore.syncSavedToRemote()
+        LibraryStore.resumePendingProgress()
     }
 
     /** A code a paired phone obtained on this device's behalf, with this device's verifier. */
@@ -36,6 +38,7 @@ internal object AccountAdoption {
             AuthManager.logout()
         }
         LibraryStore.syncSavedToRemote()
+        LibraryStore.resumePendingProgress()
     }
 
     suspend fun logout() {

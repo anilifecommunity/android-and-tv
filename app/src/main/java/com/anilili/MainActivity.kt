@@ -490,6 +490,7 @@ class MainActivity : FragmentActivity() {
         // A save the account never received — made offline, or during a service outage — is
         // re-offered here. No-ops unless something is actually outstanding.
         LibraryStore.retryPendingSavedSync()
+        LibraryStore.resumePendingProgress()
     }
 
     override fun onResume() {
