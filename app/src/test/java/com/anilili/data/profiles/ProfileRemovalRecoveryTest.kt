@@ -3,6 +3,7 @@ package com.anilili.data.profiles
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.content.SharedPreferences
 import com.anilili.data.library.HistoryEntry
 import com.anilili.data.model.legacyAndroidAnimeRef
 import com.anilili.data.reading.ReadingProfileFiles
@@ -31,6 +32,25 @@ class ProfileRemovalRecoveryTest {
     private lateinit var database: MediaDatabase
     private val binding = CloudBinding("account", "remote")
     private fun reload() { ReflectionHelpers.setField(Profiles, "prefs", null); Profiles.init(context) }
+    private fun refuseRegistryCommit(number: Int) {
+        val original = context.getSharedPreferences("anilili_profiles", Context.MODE_PRIVATE)
+        var commits = 0
+        val wrapped = object : SharedPreferences by original {
+            override fun edit(): SharedPreferences.Editor {
+                val editor = original.edit()
+                return object : SharedPreferences.Editor by editor {
+                    override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                        editor.putString(key, value); return this
+                    }
+                    override fun commit(): Boolean {
+                        if (++commits == number) { editor.apply(); return false }
+                        return editor.commit()
+                    }
+                }
+            }
+        }
+        ReflectionHelpers.setField(Profiles, "prefs", wrapped)
+    }
     @Before fun open() {
         context.getDatabasePath(name).parentFile!!.mkdirs()
         database = MediaDatabase(context, name)
@@ -125,5 +145,32 @@ class ProfileRemovalRecoveryTest {
         assertTrue(preferences.edit().putString("pending_switch", profile.id).commit())
         assertFalse(Profiles.delete(profile.id, removal)); assertFalse(started)
         assertTrue(Profiles.removingIds.value.isEmpty())
+    }
+
+    @Test fun failedJournalCommitDoesNotBeginDestructiveCleanupOrPublishRemoval() = runBlocking<Unit> {
+        val profile = target()
+        val preferences = context.getSharedPreferences("anilili_profiles", Context.MODE_PRIVATE)
+        val before = preferences.all.toMap(); val shown = Profiles.profiles.value
+        var removed = false
+        refuseRegistryCommit(1)
+        val removal = work(remove = { _, _ -> removed = true })
+        try { Profiles.delete(profile.id, removal); fail("Failed preparation reported success") } catch (_: IOException) { }
+        assertFalse(removed); assertEquals(before, preferences.all)
+        assertEquals(shown, Profiles.profiles.value); assertTrue(Profiles.removingIds.value.isEmpty())
+        assertTrue(File(context.filesDir, "profiles/${profile.id}/miruro_auth.xml").isFile)
+    }
+
+    @Test fun failedFinalRegistryCommitRetainsTheJournalAfterFilesAndRowsAreGoneThenRetryFinishes() = runBlocking<Unit> {
+        val profile = target(); val removal = work()
+        refuseRegistryCommit(2)
+        try { Profiles.delete(profile.id, removal); fail("Failed registry acknowledgment reported success") } catch (_: IOException) { }
+        assertTrue(profile.id in Profiles.removingIds.value)
+        assertTrue(Profiles.profiles.value.any { it.id == profile.id })
+        assertFalse(File(context.filesDir, "profiles/${profile.id}").exists())
+        database.transaction(profile.id) { assertTrue(entities(LocalCollection.LIBRARY).isEmpty()) }
+        reload(); Profiles.recoverPendingRemovals(removal)
+        assertFalse(profile.id in Profiles.removingIds.value)
+        assertFalse(Profiles.profiles.value.any { it.id == profile.id })
+        assertEquals("default", Profiles.activeId.value)
     }
 }
