@@ -294,16 +294,20 @@ fun MidnightSettingSwitchRow(
     modifier: Modifier = Modifier,
     description: String? = null,
     enabled: Boolean = true,
+    busy: Boolean = false,
 ) {
     MidnightSettingRowScaffold(
-        modifier = modifier.semantics { toggleableState = if (checked) ToggleableState.On else ToggleableState.Off },
+        modifier = modifier.semantics {
+            toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            if (busy) stateDescription = "Saving"
+        },
         enabled = enabled,
-        onClick = { onCheckedChange(!checked) },
+        onClick = { if (!busy) onCheckedChange(!checked) },
         role = Role.Switch,
         title = title,
         description = description,
         danger = false,
-        trailing = { MidnightSwitch(checked = checked, enabled = enabled) },
+        trailing = { MidnightSwitch(checked = checked, enabled = enabled && !busy) },
     )
 }
 

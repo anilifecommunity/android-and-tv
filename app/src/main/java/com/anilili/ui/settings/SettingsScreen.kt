@@ -2706,7 +2706,7 @@ fun SettingsScreen(
                         title = "Movies & TV",
                         description = "Show non-anime movies and series in the content menu",
                         checked = contentAvailability.moviesAndTv,
-                        enabled = !optionalContentSaving,
+                        busy = optionalContentSaving,
                         onCheckedChange = { setOptionalContent(ContentMode.MOVIE_TV, it) },
                     )
                 }
@@ -2715,7 +2715,7 @@ fun SettingsScreen(
                         title = "Comics",
                         description = "Show manga, manhwa, manhua, webtoons and comics in the content menu",
                         checked = contentAvailability.comics,
-                        enabled = !optionalContentSaving,
+                        busy = optionalContentSaving,
                         onCheckedChange = { setOptionalContent(ContentMode.COMICS, it) },
                     )
                 }
