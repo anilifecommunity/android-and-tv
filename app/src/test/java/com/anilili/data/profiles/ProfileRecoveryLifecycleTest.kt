@@ -88,6 +88,8 @@ class ProfileRecoveryLifecycleTest {
                 val editor = original.edit()
                 return object : SharedPreferences.Editor by editor {
                     override fun putString(key: String?, value: String?): SharedPreferences.Editor { editor.putString(key, value); return this }
+                    override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor { editor.putBoolean(key, value); return this }
+                    override fun remove(key: String?): SharedPreferences.Editor { editor.remove(key); return this }
                     override fun commit(): Boolean { if (++commits == number) { editor.apply(); return false }; return editor.commit() }
                 }
             }
@@ -173,5 +175,38 @@ class ProfileRecoveryLifecycleTest {
         assertNull(Profiles.pendingRecovery.value)
         database.transaction(ready.profile.id) { assertTrue(collectionCounts().values.all { it == 0 }) }
         assertEquals(listOf(original), Profiles.profiles.value)
+    }
+
+    @Test fun recoveryRestartPreservesOriginalFilesSkipsUnreadableDeviceCarryAndWaitsForANewProcess() = runBlocking<Unit> {
+        val ready = Profiles.prepareRecovery(document(), "Recovered", work())
+        assertTrue(runCatching { Profiles.prepareRecoveryRestart({ false }, work()) }.isFailure)
+        assertEquals(ready.profile.id, Profiles.prepareRecoveryRestart({ true }, work()))
+        Profiles.init(context) // Repeated init in the still-running process must not switch live owners.
+        assertEquals(original.id, Profiles.activeId.value)
+        reload() // Simulates the next process's registry/file preparation, not a device/process test.
+        assertEquals(ready.profile.id, Profiles.activeId.value)
+        assertNull(Profiles.pendingRecovery.value); assertNull(Profiles.outgoingSettingsFile)
+        assertEquals("unreadable original settings", File(context.filesDir, "profiles/${original.id}/anilili_settings.preferences_pb").readText())
+        assertNotEquals("unreadable original settings", context.preferencesDataStoreFile("anilili_settings").readText())
+        database.transaction(original.id) { assertEquals(7, legacyLibraryState().history.single().anilistId) }
+        database.transaction(ready.profile.id) { assertEquals(42, legacyLibraryState().history.single().anilistId) }
+    }
+
+    @Test fun failedActivationCommitRetriesTheImmutableSwitchWithoutOverwritingTheOriginalSnapshot() = runBlocking<Unit> {
+        val ready = Profiles.prepareRecovery(document(), "Recovered", work())
+        Profiles.prepareRecoveryRestart({ true }, work())
+        refuseRegistryCommit(2) // Save-original marker succeeds; final active-profile commit fails.
+        ReflectionHelpers.setField(Profiles, "initializationComplete", false)
+        assertTrue(runCatching { ReflectionHelpers.callInstanceMethod<Unit>(Profiles, "applyPendingSwitch") }.isFailure)
+        val registry = context.getSharedPreferences("anilili_profiles", 0)
+        assertEquals(original.id, registry.getString("active", null))
+        assertEquals(ready.profile.id, registry.getString("pending_switch", null))
+        assertEquals("${original.id}:${ready.profile.id}", registry.getString("switch_saved", null))
+        assertEquals(original.id, Profiles.activeId.value)
+        assertEquals("unreadable original settings", File(context.filesDir, "profiles/${original.id}/anilili_settings.preferences_pb").readText())
+        Profiles.init(context) // A failed initialization may retry; the normal initialized path cannot.
+        assertEquals(ready.profile.id, Profiles.activeId.value)
+        assertNull(Profiles.pendingRecovery.value); assertNull(Profiles.outgoingSettingsFile)
+        assertEquals("unreadable original settings", File(context.filesDir, "profiles/${original.id}/anilili_settings.preferences_pb").readText())
     }
 }

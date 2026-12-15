@@ -119,6 +119,7 @@ object Profiles {
     internal val pendingRecovery = _pendingRecovery.asStateFlow()
     private lateinit var appContext: Context
     private lateinit var prefs: SharedPreferences
+    private var initializationComplete = false
 
     private val _profiles = MutableStateFlow<List<LocalProfile>>(emptyList())
     val profiles: StateFlow<List<LocalProfile>> = _profiles.asStateFlow()
@@ -155,9 +156,12 @@ object Profiles {
      * over by the stale copy.
      */
     fun init(context: Context) {
-        if (::prefs.isInitialized) return
+        if (::prefs.isInitialized && initializationComplete) return
+        initializationComplete = false
         appContext = context.applicationContext
         prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        outgoingSettingsFile = null
+        justSwitched = false
         _profiles.value = runCatching {
             prefs.getString(KEY_PROFILES, null)?.let { json.decodeFromString(listSerializer, it) }
         }.getOrNull().orEmpty()
@@ -169,6 +173,7 @@ object Profiles {
         check(_pendingRecovery.value?.profile?.id !in _removingIds.value) { "Recovery profile is being removed" }
         _pendingRecovery.value?.let { check(it.ready == _profiles.value.any { profile -> profile.id == it.profile.id }) { "Recovery registry is incomplete" } }
         applyPendingSwitch()
+        initializationComplete = true
     }
 
     private fun applyPendingSwitch() {
@@ -182,6 +187,7 @@ object Profiles {
         }
         val outgoing = profileDir(current).apply { mkdirs() }
         val incoming = profileDir(target)
+        val recovery = _pendingRecovery.value?.takeIf { it.ready && it.profile.id == target }
         val files = liveFiles()
         val marker = "$current:$target"
         ProfileFileSwitch.apply(
@@ -189,7 +195,12 @@ object Profiles {
             saved = prefs.getString(KEY_SWITCH_SAVED, null) == marker,
             prepareIncoming = {
                 val inherited = File(incoming, SETTINGS_FILE)
-                if (!inherited.exists()) {
+                if (recovery != null) {
+                    val files = ProfileRecoveryFiles(File(appContext.filesDir, PROFILE_DIR))
+                    val input = files.readInput(recovery)
+                    runBlocking(Dispatchers.IO) { SettingsStore.writeInactiveBackupSettings(files.settingsFile(target), input.settings) }
+                    files.writeSearch(target, input.searchHistory)
+                } else if (!inherited.exists()) {
                     File(outgoing, SETTINGS_FILE).takeIf(File::exists)?.let { source ->
                         try {
                             runBlocking(Dispatchers.IO) { SettingsStore.copySettingsForNewProfile(source, inherited) }
@@ -205,14 +216,29 @@ object Profiles {
                 }
             },
         )
-        outgoingSettingsFile = File(outgoing, SETTINGS_FILE)
-        val committed = prefs.edit()
+        val beforeActive = prefs.getString(KEY_ACTIVE, null)
+        val beforePending = prefs.getString(KEY_PENDING, null)
+        val beforeSaved = prefs.getString(KEY_SWITCH_SAVED, null)
+        val beforeRecovery = prefs.getString(KEY_RECOVERY, null)
+        val hadStale = prefs.contains(KEY_LOGIN_COOKIES_STALE)
+        val beforeStale = prefs.getBoolean(KEY_LOGIN_COOKIES_STALE, false)
+        val editor = prefs.edit()
             .putString(KEY_ACTIVE, target)
             .remove(KEY_PENDING)
             .remove(KEY_SWITCH_SAVED)
             .putBoolean(KEY_LOGIN_COOKIES_STALE, true)
-            .commit()
-        if (!committed) throw IOException("Active profile could not be committed")
+        if (recovery != null) editor.remove(KEY_RECOVERY)
+        if (!editor.commit()) {
+            val rollback = prefs.edit().putString(KEY_ACTIVE, beforeActive).putString(KEY_PENDING, beforePending)
+                .putString(KEY_SWITCH_SAVED, beforeSaved).putString(KEY_RECOVERY, beforeRecovery)
+            if (hadStale) rollback.putBoolean(KEY_LOGIN_COOKIES_STALE, beforeStale) else rollback.remove(KEY_LOGIN_COOKIES_STALE)
+            rollback.commit()
+            throw IOException("Active profile could not be committed")
+        }
+        // A recovery profile uses validated settings. Its failed predecessor file is retained for
+        // repair, never read back as device carry-over that could fail the restored startup again.
+        outgoingSettingsFile = if (recovery == null) File(outgoing, SETTINGS_FILE) else null
+        if (recovery != null) _pendingRecovery.value = null
         _activeId.value = target
         justSwitched = true
         DiagnosticsLog.event("Profiles switched from=$current to=$target")
@@ -401,6 +427,37 @@ object Profiles {
         }
     }
 
+    /** Narrow restart from a failed startup; normal switches still require their own quiescence. */
+    internal suspend fun restartRecoveredProfile(activity: Activity, isStartupFailed: () -> Boolean) {
+        prepareRecoveryRestart(isStartupFailed, recoveryWork())
+        activity.startActivity(Intent(activity, ProfileRestartActivity::class.java).putExtra(ProfileRestartActivity.EXTRA_PID, Process.myPid()))
+        activity.finishAffinity()
+    }
+
+    internal suspend fun prepareRecoveryRestart(isStartupFailed: () -> Boolean, work: ProfileRecoveryWork): String = lifecycleMutex.withLock {
+        withContext(Dispatchers.IO) {
+            check(isStartupFailed()) { "Recovery restart is available only after failed startup" }
+            val pending = checkNotNull(_pendingRecovery.value) { "There is no prepared recovery" }
+            val id = pending.profile.id
+            check(pending.ready && id != storageProfileId && _profiles.value.any { it.id == id }) { "Recovery profile is not ready" }
+            check(prefs.getString(KEY_PENDING, null).let { it == null || it == id }) { "A different profile switch is pending" }
+            val input = BackupManager.recoveryDocument(work.files.readInput(pending), id)
+            work.writeSettings(work.files.settingsFile(id), input.settings)
+            work.files.writeSearch(id, input.searchHistory)
+            work.restoreMedia(id, checkNotNull(input.media).prepare())
+            check(isStartupFailed()) { "Startup recovered. Use the normal profile switch instead." }
+            val previousPending = prefs.getString(KEY_PENDING, null)
+            val previousSaved = prefs.getString(KEY_SWITCH_SAVED, null)
+            val request = prefs.edit().putString(KEY_PENDING, id)
+            if (previousPending != id) request.remove(KEY_SWITCH_SAVED)
+            if (!request.commit()) {
+                prefs.edit().putString(KEY_PENDING, previousPending).putString(KEY_SWITCH_SAVED, previousSaved).commit()
+                throw IOException("Recovery restart could not be prepared")
+            }
+            id
+        }
+    }
+
     private fun recoveryWork() = ProfileRecoveryWork(
         files = ProfileRecoveryFiles(File(appContext.filesDir, PROFILE_DIR)),
         writeSettings = SettingsStore::writeInactiveBackupSettings,
@@ -478,6 +535,7 @@ object Profiles {
     suspend fun switchTo(activity: Activity, id: String): Boolean = lifecycleMutex.withLock {
         check(id !in _removingIds.value) { "Finish removing this profile before switching" }
         check(id != _pendingRecovery.value?.profile?.id) { "Finish the recovery restart before switching to this profile" }
+        check(prefs.getString(KEY_PENDING, null) == null) { "A profile restart is already pending" }
         if (id == _activeId.value || _profiles.value.none { it.id == id }) return@withLock false
         DiagnosticsLog.event("Profiles switch requested to=$id")
         withContext(Dispatchers.IO) {
