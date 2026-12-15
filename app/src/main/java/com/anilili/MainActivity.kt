@@ -349,7 +349,7 @@ class MainActivity : FragmentActivity() {
                       com.anilili.ui.startup.ApplicationStartupGate(this@MainActivity, onReady = {
                           deliverStartupIntentActions()
                           processPendingAuthRedirect()
-                          ExternalPlaybackReturns.resumePending()
+                          com.anilili.playback.ExternalPlaybackReturns.resumePending()
                       }) {
                         var showLaunchSplash by rememberSaveable {
                             mutableStateOf(SystemClock.elapsedRealtime() - launchStartedAt < LaunchIntroMaximumTotalMillis)
