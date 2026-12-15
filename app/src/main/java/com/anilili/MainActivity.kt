@@ -282,6 +282,7 @@ class MainActivity : FragmentActivity() {
     private var startupIntentActionsPending = true
     private var pendingAuthRedirect: String? = null
     private var authRedirectJob: kotlinx.coroutines.Job? = null
+    private var readyLifecycleJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val launchStartedAt = SystemClock.elapsedRealtime()
@@ -350,6 +351,7 @@ class MainActivity : FragmentActivity() {
                           deliverStartupIntentActions()
                           processPendingAuthRedirect()
                           com.anilili.playback.ExternalPlaybackReturns.resumePending()
+                          refreshWhenReady()
                       }) {
                         var showLaunchSplash by rememberSaveable {
                             mutableStateOf(SystemClock.elapsedRealtime() - launchStartedAt < LaunchIntroMaximumTotalMillis)
@@ -491,15 +493,22 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         DiagnosticsLog.event("MainActivity.onStart")
-        lifecycleScope.launch {
+        refreshWhenReady()
+    }
+
+    private fun refreshWhenReady() {
+        if (readyLifecycleJob?.isActive == true) return
+        readyLifecycleJob = lifecycleScope.launch {
             try {
                 AppGraph.awaitApplicationReady(this@MainActivity)
+                if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return@launch
                 PlaybackService.allowMediaButtonResume()
                 LibraryStore.refreshRemoteLibrary()
                 LibraryStore.retryPendingSavedSync()
                 LibraryStore.resumePendingProgress()
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { /* The startup failure surface owns retry/recovery. */ }
+            finally { readyLifecycleJob = null }
         }
     }
 

@@ -55,6 +55,17 @@ class ProfileSettingsWritesTest {
             transform(data.value).also { data.value = it }
     }
 
+    @Test fun aStoppedActorCannotReplayFailedEditsIntoItsReplacement() = runBlocking<Unit> {
+        var stored = "original"
+        val writes = ProfileSettingsWrites(this) {}
+        writes.enqueue { throw IOException("Stopped actor") }; yield()
+        writes.enqueue { stored = "old profile" }; yield()
+        writes.beginActor()
+        writes.enqueue { stored = "new profile" }
+        writes.quiesce()
+        assertEquals("new profile", stored)
+    }
+
     @Test fun theSameActorFencesDirectEditsAndCanResumeAfterAnAbortedRestart() = runBlocking<Unit> {
         val actor = MemoryStore()
         val store = ProfileSettingsDataStore(actor)

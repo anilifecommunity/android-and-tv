@@ -1358,6 +1358,7 @@ object SettingsStore {
     val preferredProvider = _preferredProvider.asStateFlow()
     private val loaded = MutableStateFlow(false)
     private var initializationJob: Job? = null
+    private var actorJob: Job? = null
     private var startupHooks: SettingsStartupHooks? = null
     private var captureGate: CaptureBeforeWritesDataStore? = null
     @Volatile private var pendingLeanbackLaunch = false
@@ -1367,14 +1368,18 @@ object SettingsStore {
 
     fun init(context: Context) = init(context, null)
 
-    internal fun init(context: Context, hooks: SettingsStartupHooks?) {
+    @Synchronized internal fun init(context: Context, hooks: SettingsStartupHooks?) {
+        check(actorJob?.isActive != true) { "Settings actor is already initialized; retry the existing actor" }
+        acceptedWrites.beginActor()
         val app = context.applicationContext
         appContext = app
         conservativeMemory = hasConservativeMemoryBudget(app)
-        val actor = PreferenceDataStoreFactory.create(
-            scope = scope,
+        val owner = SupervisorJob(scope.coroutineContext[Job])
+        val actor = try { PreferenceDataStoreFactory.create(
+            scope = CoroutineScope(scope.coroutineContext + owner),
             produceFile = { app.preferencesDataStoreFile("anilili_settings") },
-        )
+        ) } catch (error: Throwable) { owner.cancel(); throw error }
+        actorJob = owner
         startupHooks = hooks
         captureGate = if (hooks == null) null else CaptureBeforeWritesDataStore(actor)
         profileStore = ProfileSettingsDataStore(captureGate ?: actor)

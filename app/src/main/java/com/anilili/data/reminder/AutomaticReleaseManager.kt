@@ -31,9 +31,6 @@ import com.anilili.data.settings.SettingsStore
 import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.ui.nav.Routes
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -47,6 +44,7 @@ private data class ReleaseAlarm(
     val airingAt: Long,
     /** Default so alarms persisted before artwork existed still decode. */
     val cover: String? = null,
+    val profileId: String? = null,
 )
 
 /** Schedules one local notification at the release time of each tracked anime's next episode. */
@@ -73,7 +71,9 @@ object AutomaticReleaseManager {
         val oldestUseful = System.currentTimeMillis() / 1000L - 24 * 60 * 60
         synchronized(lock) {
             alarms = read().filter { it.airingAt >= oldestUseful }
-            alarms.forEach(::schedule)
+            alarms.forEach { alarm ->
+                if (alarm.profileId == com.anilili.data.profiles.Profiles.storageProfileId) schedule(alarm) else cancel(alarm)
+            }
             persist(alarms)
         }
     }
@@ -96,14 +96,16 @@ object AutomaticReleaseManager {
                 title = item.title.preferred,
                 airingAt = airingAt,
                 cover = item.coverImage.best,
+                profileId = com.anilili.data.profiles.Profiles.storageProfileId,
             )
         }.distinctBy { it.id }
 
         val desiredIds = desired.mapTo(hashSetOf()) { it.id }
         synchronized(lock) {
-            alarms.filterNot { it.id in desiredIds }.forEach(::cancel)
+            val profile = com.anilili.data.profiles.Profiles.storageProfileId
+            alarms.filter { it.profileId == profile && it.id !in desiredIds }.forEach(::cancel)
             desired.forEach(::schedule)
-            alarms = desired
+            alarms = alarms.filterNot { it.profileId == profile } + desired
             persist(alarms)
         }
     }
@@ -111,8 +113,9 @@ object AutomaticReleaseManager {
     fun cancelAll() {
         if (!::appContext.isInitialized) return
         synchronized(lock) {
-            alarms.forEach(::cancel)
-            alarms = emptyList()
+            val profile = com.anilili.data.profiles.Profiles.storageProfileId
+            alarms.filter { it.profileId == profile }.forEach(::cancel)
+            alarms = alarms.filterNot { it.profileId == profile }
             persist(alarms)
         }
     }
@@ -120,7 +123,7 @@ object AutomaticReleaseManager {
     fun markDelivered(id: String?) {
         if (id == null || !::appContext.isInitialized) return
         synchronized(lock) {
-            alarms = alarms.filterNot { it.id == id }
+            alarms = alarms.filterNot { it.id == id && it.profileId == com.anilili.data.profiles.Profiles.storageProfileId }
             persist(alarms)
         }
     }
@@ -147,11 +150,13 @@ object AutomaticReleaseManager {
         appContext,
         alarm.id.hashCode(),
         Intent(appContext, AutomaticReleaseReceiver::class.java)
+            .apply { alarm.profileId?.let { data = android.net.Uri.Builder().scheme("anilife-release").authority("local").appendPath(it).appendPath(alarm.id).build() } }
             .putExtra("releaseId", alarm.id)
             .putExtra("mediaId", alarm.mediaId)
             .putExtra("episode", alarm.episode)
             .putExtra("title", alarm.title)
-            .putExtra("cover", alarm.cover),
+            .putExtra("cover", alarm.cover)
+            .putExtra("profile", alarm.profileId),
         mode or PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -177,32 +182,35 @@ object AutomaticReleaseManager {
 
 class AutomaticReleaseReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        AutomaticReleaseManager.markDelivered(intent.getStringExtra("releaseId"))
-        ReleaseSyncScheduler.runNow(context)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        ScheduledAlertWorker.enqueue(context, "release", intent)
+    }
 
-        val app = context.applicationContext
-        val mediaId = intent.getIntExtra("mediaId", 0)
-        val episode = intent.getIntExtra("episode", 0)
-        val title = intent.getStringExtra("title") ?: "A saved anime"
-        val cover = intent.getStringExtra("cover")
-        // A cold start re-arms this alarm a second before it is marked delivered, and a logged-in
-        // user's AniList poll may already have announced the episode: either way, stay silent.
-        if (!EpisodeAlertLedger.claim(app, mediaId, episode, "local_alarm")) return
-        val open = PendingIntent.getActivity(
-            app,
-            mediaId,
-            Intent(app, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra(Routes.EXTRA_ROUTE, Routes.detail(mediaId))
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        // Fetching the poster is network work, so the broadcast has to be kept alive for it.
-        val pending = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+    companion object {
+        internal suspend fun deliver(context: Context, intent: Intent) {
+            AutomaticReleaseManager.init(context)
+            AutomaticReleaseManager.markDelivered(intent.getStringExtra("releaseId"))
+            ReleaseSyncScheduler.runNow(context)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) return
+
+            val app = context.applicationContext
+            val mediaId = intent.getIntExtra("mediaId", 0)
+            val episode = intent.getIntExtra("episode", 0)
+            val title = intent.getStringExtra("title") ?: "A saved anime"
+            val cover = intent.getStringExtra("cover")
+            // A cold start re-arms this alarm a second before it is marked delivered, and a logged-in
+            // user's AniList poll may already have announced the episode: either way, stay silent.
+            if (!EpisodeAlertLedger.claim(app, mediaId, episode, "local_alarm")) return
+            val open = PendingIntent.getActivity(
+                app,
+                mediaId,
+                Intent(app, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(Routes.EXTRA_ROUTE, Routes.detail(mediaId))
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
             val poster = runCatching { notificationPoster(app, cover) }.getOrNull()
             val text = "Episode $episode is out"
             val notification = NotificationCompat.Builder(app, AutomaticReleaseManager.CHANNEL_ID)
@@ -233,7 +241,6 @@ class AutomaticReleaseReceiver : BroadcastReceiver() {
                     .setCategory(NotificationCompat.CATEGORY_EVENT)
                     .build(),
             )
-            pending.finish()
         }
     }
 }

@@ -44,6 +44,13 @@ internal class ProfileSettingsWrites(private val scope: CoroutineScope, private 
     }
 
     fun resume() { synchronized(lock) { accepting = true } }
+
+    /** A real replacement actor cannot inherit closures accepted by its stopped predecessor. */
+    fun beginActor() {
+        check(drain.tryLock()) { "Settings writes from the previous actor are still running" }
+        try { synchronized(lock) { pending.clear(); accepting = true } }
+        finally { drain.unlock() }
+    }
 }
 
 /** A fence around the existing actor, including direct suspending edits and backup restores. */

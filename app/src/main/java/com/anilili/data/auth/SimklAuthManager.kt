@@ -184,10 +184,14 @@ object SimklAuthManager {
     fun handleRedirect(url: String) {
         _signIn.value = SimklSignIn.Working
         scope.launch {
-            _signIn.value = runCatching { completeAuthorization(url) }
+            _signIn.value = runCatching {
+                com.anilili.data.AppGraph.awaitApplicationReady()
+                completeAuthorization(url)
+            }
                 .fold(
                     onSuccess = { SimklSignIn.Connected(it) },
                     onFailure = { error ->
+                        if (error is CancellationException) throw error
                         SimklSignIn.Failed(error.toFailure(AnililiError.ACCOUNT_TRACKER_CONNECT_FAILED, "Simkl"))
                     },
                 )
