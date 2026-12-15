@@ -62,6 +62,12 @@ class BackupRuntimeTest {
         stopSettings(); LibraryStore.init(context)
         database.close(); context.deleteDatabase("backup-runtime.db")
         client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()
+        // These singleton owners can outlive a Robolectric Application sandbox. Do not leave
+        // our explicitly-created first profile installed for the next adoption/upgrade fixture.
+        assertTrue(context.getSharedPreferences("anilili_profiles", 0).edit().clear().commit())
+        ReflectionHelpers.setField(Profiles, "prefs", null)
+        Profiles.init(context)
+        ReflectionHelpers.setField(Profiles, "prefs", null)
     }
     private fun document() = BackupDocument(version = 1,
         settings = buildJsonObject { put("default_quality", "1080"); put("autoplay", false) },
