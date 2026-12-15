@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.anilili.data.settings.*
 import com.anilili.data.storage.*
+import com.anilili.data.backup.*
+import com.anilili.data.profiles.*
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.*
@@ -16,6 +18,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import okio.buffer
 import okio.sink
+import okio.source
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -144,6 +147,40 @@ class LegacyLibraryStartupTest {
         assertEquals("highest", raw[stringPreferencesKey("default_quality")])
         try { SettingsStore.captureLegacySnapshot(raw, emptyMap<String, String>(), mapOf("autoplay" to "false")); fail("Malformed legacy flag accepted") }
         catch (_: IllegalArgumentException) { }
+    }
+
+    @Test fun separateRecoveryPreflightAndSettingsSerializationNeverWaitForTheFailedCurrentActor() = runBlocking<Unit> {
+        assertTrue(prefs.edit().putString("history", "damaged original input").commit())
+        val originalLibrary = prefs.all.toMap()
+        SettingsStore.init(context, coordinator.settingsHooks)
+        withTimeout(5000) { coordinator.state.first { it is LibraryStartupState.Failed } }
+        val actor = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
+        SettingsStore.setDefaultQuality(DefaultQuality.P720) // This ordinary write remains behind failed capture.
+        val source = BackupDocument(settings = buildJsonObject { put("default_quality", "1080") }, history = listOf(history),
+            credentials = SealedCredentials(ciphertext = "sealed-login-must-not-be-staged"))
+        val recovered = BackupManager.recoveryDocument(source, "recovered-profile")
+        assertNull(recovered.credentials); assertEquals(2, recovered.version)
+        val encoded = AppBackup.encode(recovered)
+        assertFalse(encoded.contains("sealed-login-must-not-be-staged"))
+        val pending = PendingProfileRecovery(LocalProfile("recovered-profile", "Recovered viewer"), recoveryBackupHash(encoded.toByteArray()))
+        val files = ProfileRecoveryFiles(java.io.File(context.filesDir, "profiles"))
+        withTimeout(5000) {
+            files.writeInput(pending, recovered)
+            SettingsStore.writeInactiveBackupSettings(files.settingsFile(pending.profile.id), recovered.settings)
+            SettingsStore.writeInactiveBackupSettings(files.settingsFile(pending.profile.id), recovered.settings)
+        }
+        assertEquals(recovered, files.readInput(pending))
+        val saved = files.settingsFile(pending.profile.id).source().buffer().use { PreferencesSerializer.readFrom(it) }
+        assertEquals("1080", saved[stringPreferencesKey("default_quality")])
+        assertEquals("legacy", saved[stringPreferencesKey("app_layout_mode")])
+        assertEquals(originalLibrary, prefs.all)
+        assertTrue(published.isEmpty()); assertTrue(coordinator.state.value is LibraryStartupState.Failed)
+        assertSame(actor, ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store"))
+        assertEquals(JsonPrimitive("1080"), SettingsStore.backupSettings()["default_quality"])
+        assertTrue(runCatching {
+            SettingsStore.writeInactiveBackupSettings(files.settingsFile(pending.profile.id), buildJsonObject { put("default_quality", "720") })
+        }.isFailure)
+        assertEquals(recovered, files.readInput(pending))
     }
 
     @Test fun laterNativeReadinessFailureOffersRetryWithoutReplayingLegacyMediaOrCreatingAnotherSettingsActor() = runBlocking<Unit> {

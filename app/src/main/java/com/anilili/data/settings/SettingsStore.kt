@@ -1862,6 +1862,30 @@ object SettingsStore {
         }
     }
 
+    /** Writes only an inactive recovery profile's file. No second DataStore is created. */
+    internal suspend fun writeInactiveBackupSettings(to: File, values: JsonObject) = withContext(Dispatchers.IO) {
+        validateBackupSettings(values)
+        val expected = emptyPreferences().toMutablePreferences()
+        applyRestoredSettings(expected, values)
+        expected[MIGRATED] = true
+        if (to.exists()) {
+            val actual = to.source().buffer().use { androidx.datastore.preferences.core.PreferencesSerializer.readFrom(it) }
+            require(actual == expected) { "Recovery settings differ from the prepared backup" }
+            return@withContext
+        }
+        check(to.parentFile?.isDirectory == true) { "Recovery profile directory is unavailable" }
+        val staged = File(to.parentFile, "${to.name}.new")
+        try {
+            FileOutputStream(staged).use { stream -> stream.sink().buffer().use { sink ->
+                androidx.datastore.preferences.core.PreferencesSerializer.writeTo(expected, sink)
+                sink.flush(); stream.fd.sync()
+            } }
+            val readback = staged.source().buffer().use { androidx.datastore.preferences.core.PreferencesSerializer.readFrom(it) }
+            check(readback == expected) { "Recovery settings readback differs" }
+            if (!staged.renameTo(to)) throw IOException("Recovery settings could not be saved")
+        } finally { staged.delete() }
+    }
+
     internal fun migrateLayoutPreferences(prefs: MutablePreferences) {
         if ((prefs[APP_LAYOUT_MIGRATION_VERSION] ?: 0) >= 1) return
         prefs[APP_LAYOUT_MODE] = AppLayoutMode.LEGACY.storedValue

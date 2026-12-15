@@ -122,12 +122,7 @@ object BackupManager {
 
     /** Immutable validated input plus the actual originating scope/revision shown in the dialog. */
     internal suspend fun preview(document: BackupDocument, policy: BackupTitlePolicy = BackupTitlePolicy.KEEP_DEVICE): PreparedBackupRestore {
-        val frozen = AppBackup.decode(AppBackup.encode(document))
-        require(frozen.createdAt >= 0 && frozen.appVersion.length <= 128) { "Invalid backup metadata" }
-        SettingsStore.validateBackupSettings(frozen.settings)
-        require(frozen.searchHistory.size <= 20_000 && frozen.searchHistory.all { it.length <= 2048 }) { "Invalid backup search history" }
-        if (frozen.version >= 2) require(frozen.media != null && frozen.watchlist.isEmpty() && frozen.history.isEmpty() &&
-            frozen.customLists.isEmpty() && frozen.watched.isEmpty()) { "Conflicting backup media sections" }
+        val frozen = validatedDocument(document)
         val profile = Profiles.storageProfileId
         val incoming = frozen.media?.prepare() ?: frozen.prepareLegacyMedia(profile)
         val ticket = LibraryStore.captureWriteTicket()
@@ -135,6 +130,26 @@ object BackupManager {
         if (ticket == null) require(frozen.media == null) { "Native library startup must finish before restoring this backup" }
         val media = ticket?.let { LibraryStore.previewBackup(incoming, policy, it) }
         return PreparedBackupRestore(frozen, profile, ticket, media, policy)
+    }
+
+    private fun validatedDocument(document: BackupDocument): BackupDocument {
+        val frozen = AppBackup.decode(AppBackup.encode(document))
+        require(frozen.createdAt >= 0 && frozen.appVersion.length <= 128) { "Invalid backup metadata" }
+        SettingsStore.validateBackupSettings(frozen.settings)
+        require(frozen.searchHistory.size <= 20_000 && frozen.searchHistory.all { it.length <= 2048 }) { "Invalid backup search history" }
+        if (frozen.version >= 2) require(frozen.media != null && frozen.watchlist.isEmpty() && frozen.history.isEmpty() &&
+            frozen.customLists.isEmpty() && frozen.watched.isEmpty()) { "Conflicting backup media sections" }
+        return frozen
+    }
+
+    /** Pure preflight for an explicitly separate recovery profile; never touches the failed actor. */
+    internal fun recoveryDocument(document: BackupDocument, profileId: String): BackupDocument {
+        com.anilili.data.storage.validateLocalId(profileId)
+        val frozen = validatedDocument(document)
+        val media = frozen.media?.prepare() ?: frozen.prepareLegacyMedia(profileId)
+        return frozen.copy(version = AppBackup.VERSION, credentials = null, watchlist = emptyList(), history = emptyList(),
+            customLists = emptyList(), watched = emptyList(),
+            media = MediaBackup(media.rows.map { BackupMediaRow(it.collection.name, it.value) }, media.listKinds))
     }
 
     internal suspend fun restore(prepared: PreparedBackupRestore, passphrase: String?): RestoreSummary =
