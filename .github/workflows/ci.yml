@@ -189,6 +189,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Verify requested debug tester metadata
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.collect_debug_apks
+        env:
+          TESTER_FORM: ${{ matrix.form }}
+        run: python3 scripts/debug_tester_manifest.py
+
+      - name: Upload requested debug tester metadata
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.collect_debug_apks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tester-debug-metadata-${{ matrix.form }}-${{ github.sha }}
+          path: app/build/outputs/apk/${{ matrix.form }}/debug/tester-manifest.json
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Upload requested debug tester APKs
         if: success() && github.event_name == 'workflow_dispatch' && inputs.collect_debug_apks
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

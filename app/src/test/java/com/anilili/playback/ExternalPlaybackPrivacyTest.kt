@@ -3,12 +3,16 @@ package com.anilili.playback
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import com.anilili.data.library.*
 import com.anilili.data.privacy.IncognitoMode
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.storage.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CancellationException
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -18,6 +22,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.util.ReflectionHelpers
+
+class ExternalCancellingActivity : ComponentActivity() {
+    var cancelAfterDispatch: (() -> Unit)? = null
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        super.startActivityForResult(intent, requestCode, options)
+        cancelAfterDispatch?.invoke()
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
@@ -102,5 +114,37 @@ class ExternalPlaybackPrivacyTest {
             assertTrue(runBlocking { ExternalPlaybackReturns.discard(requireNotNull(ExternalPlaybackReturns.review())) })
             assertFalse(store.contains("result"))
         } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun cancellationAfterAndroidDispatchKeepsTheOriginalReceiptAvailableForTheActualReturn() {
+        val controller = Robolectric.buildActivity(ExternalCancellingActivity::class.java).create()
+        val activity = controller.get(); ExternalPlaybackReturns.register(activity); controller.start().resume()
+        try {
+            runBlocking {
+                val launch = async(start = CoroutineStart.LAZY) {
+                    ExternalPlaybackReturns.launch(Intent("fixture.external.player"), ExternalPlaybackSession(21, 1.0, 100_000,
+                        origin = externalPlaybackOrigin(LibraryStore.captureWriteTicket())))
+                }
+                activity.cancelAfterDispatch = { launch.cancel() }
+                launch.start()
+                try { launch.await(); fail("Caller cancellation was swallowed") } catch (_: CancellationException) {}
+            }
+            activity.cancelAfterDispatch = null
+            assertNotNull(shadowOf(activity).nextStartedActivityForResult)
+            assertNotNull(context.getSharedPreferences("external_playback", 0).getString("session", null))
+            val review = runBlocking { requireNotNull(ExternalPlaybackReturns.review()) }
+            assertNull(review.pending); assertTrue(review.canDiscard)
+            assertTrue(runBlocking { ExternalPlaybackReturns.discard(review) })
+        } finally { activity.cancelAfterDispatch = null; controller.pause().stop().destroy() }
+    }
+
+    @Test fun aDestroyedTrackedOwnerCannotFallBackToAnUntrackedExternalLaunch() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        ExternalPlaybackReturns.register(controller.get()); controller.start().resume().pause().stop().destroy()
+        val request = ExternalPlaybackRequest("https://stream.example/episode.mp4", "Fixture", "mp4", 0, emptyMap(), emptyList())
+        val session = ExternalPlaybackSession(21, 1.0, 100_000, origin = externalPlaybackOrigin(LibraryStore.captureWriteTicket()))
+        assertFalse(runBlocking { launchExternalPlayer(context, request, session = session) })
+        assertNull(shadowOf(context).nextStartedActivity)
+        assertNull(context.getSharedPreferences("external_playback", 0).getString("session", null))
     }
 }

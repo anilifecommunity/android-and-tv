@@ -85,7 +85,7 @@ internal data class PendingExternalPlaybackResult(
     override fun toString() = "PendingExternalPlaybackResult"
 }
 
-internal enum class ExternalLaunch { STARTED, UNAVAILABLE, BLOCKED }
+internal enum class ExternalLaunch { STARTED, BLOCKED }
 
 internal fun externalCallbackMatches(launchId: String?, legacy: ExternalPlaybackSession?, current: ExternalPlaybackSession?): Boolean =
     current != null && if (launchId != null) current.launchId == launchId else legacy != null && legacy.launchId == null && current == legacy
@@ -199,14 +199,14 @@ internal object ExternalPlaybackReturns {
     }
 
     /**
-     * Starts [intent] for a result about [session]. False when no activity is registered to take
-     * the result, and the caller launches it the ordinary way instead.
+     * Starts [intent] for a result about [session]. Tracked handoffs need their registered owner;
+     * an unavailable activity leaves the request blocked until the player is reopened.
      *
      * [intent] must not carry `FLAG_ACTIVITY_NEW_TASK`: Android answers a for-result launch into a
      * new task with an immediate cancel, before the other player has even opened.
      */
     suspend fun launch(intent: Intent, session: ExternalPlaybackSession): ExternalLaunch {
-        val activity = launcherOwner.get() ?: return ExternalLaunch.UNAVAILABLE
+        val activity = launcherOwner.get() ?: return ExternalLaunch.BLOCKED
         // An unresolved return is never overwritten by the next external-player handoff.
         if (synchronized(receiptLock) { pendingResult != null || privateReturn != null || prefs().contains(KEY_RESULT) || prefs().contains(KEY_SESSION) }) {
             android.widget.Toast.makeText(appContext, "Review the earlier handoff in Accounts & sync → External-player results first.", android.widget.Toast.LENGTH_LONG).show()
@@ -227,6 +227,7 @@ internal object ExternalPlaybackReturns {
                     check(pendingResult == null && privateReturn == null && !prefs().contains(KEY_RESULT) && !prefs().contains(KEY_SESSION))
                     save(session.copy(origin = externalPlaybackOrigin(ticket), launchId = id, baseline = baseline))
                 } }
+                var dispatched = false
                 try {
                     LibraryStore.requireExternalLaunch(ticket, session.anilistId)
                     check(baseline == LibraryStore.externalLaunchBaseline(ticket, session.anilistId, session.episodeNumber))
@@ -234,10 +235,11 @@ internal object ExternalPlaybackReturns {
                         check(launcherOwner.get() === activity && !activity.isDestroyed)
                         bindLauncher(activity, id, null)
                         requireNotNull(launcher).launch(intent)
+                        dispatched = true
                     }
                     ExternalLaunch.STARTED
                 } catch (error: Exception) {
-                    withContext(NonCancellable + Dispatchers.IO) { synchronized(receiptLock) { if (load()?.launchId == id) clear() } }
+                    if (!dispatched) withContext(NonCancellable + Dispatchers.IO) { synchronized(receiptLock) { if (load()?.launchId == id) clear() } }
                     throw error
                 }
             } finally { withContext(NonCancellable) { LibraryStore.resumePlaybackAfterFailedProfileSwitch() } }
