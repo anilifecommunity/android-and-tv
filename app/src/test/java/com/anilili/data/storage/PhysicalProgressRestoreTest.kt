@@ -101,7 +101,7 @@ class PhysicalProgressRestoreTest {
         database.transaction(profile) { applyMediaRestore(prepareMediaRestore(accountScope(), backup, BackupTitlePolicy.USE_BACKUP)) }
         for (media in listOf(novel, comic)) {
             assertFalse(store.isProgressCurrent(profile, media, old))
-            try { store.save(profile, media, "chapter:1", 8, 10, false, account = account, origin = old); fail("Stale reader saved") }
+            try { store.save(profile, media, "chapter:1", 8, if (media.kind == MediaKind.NOVEL) 1000 else 10, false, account = account, origin = old); fail("Stale reader saved") }
             catch (_: StalePhysicalProgressException) {}
         }
         assertEquals(100 to 17, store.novelResume(profile, novel, "chapter:1", revision))
