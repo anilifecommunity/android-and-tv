@@ -411,7 +411,7 @@ object LibraryStore {
         else if (AccountService.active != null) {
             ListProgressSyncWorker.enqueue(appContext, anilistId, progress, totalEpisodes)
         }
-        com.anilili.data.remote.SimklTracker.progress(anilistId, progress)
+        if (nativeRuntime == null) com.anilili.data.remote.SimklTracker.progress(anilistId, progress)
     }
 
     /**
@@ -441,8 +441,7 @@ object LibraryStore {
             val service = AccountService.active
             val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
             val preferDub = SettingsStore.preferDub.value
-            val targets = if (watched) progressTargets(captured)
-                else captured.tracker?.let { listOf(LegacyTrackerTarget(it.service, it.key)) }.orEmpty()
+            val targets = progressTargets(captured, respectPreferences = watched)
             runtime.mutate(captured) { account -> editLegacyEpisode(account, anilistId, episodeNumber,
                 watched, title, cover, preferDub, airedEpisodes, totalEpisodes, service == null, queueSaved, targets) }
             if (watched) resumePendingProgress(captured)
@@ -512,21 +511,34 @@ object LibraryStore {
 
     internal val usesNativeProgress: Boolean get() = nativeRuntime != null
 
-    private fun progressTargets(ticket: LibraryWriteTicket): List<LegacyTrackerTarget> =
-        if (!SettingsStore.autoSyncAniList.value) emptyList()
-        else ticket.tracker?.let { listOf(LegacyTrackerTarget(it.service, it.key)) }.orEmpty()
+    private fun progressTargets(ticket: LibraryWriteTicket, respectPreferences: Boolean = true): List<LegacyTrackerTarget> {
+        if (respectPreferences && !SettingsStore.autoSyncAniList.value) return emptyList()
+        return buildList {
+            ticket.tracker?.let { add(LegacyTrackerTarget(it.service, it.key)) }
+            com.anilili.data.auth.SimklAuthManager.session()?.takeIf { it.profile == ticket.profile }?.let {
+                add(LegacyTrackerTarget(LegacyProgressService.SIMKL, it.key))
+            }
+        }
+    }
 
     /** Also called by startup/foreground recovery: WorkManager only wakes an already durable event. */
     internal fun resumePendingProgress(ticket: LibraryWriteTicket? = captureWriteTicket()) {
         val runtime = nativeRuntime ?: return
         val captured = ticket ?: runtime.capture()
-        val tracker = captured.tracker ?: return
         scope.launch {
             try {
                 SettingsStore.awaitLoaded()
                 if (!SettingsStore.autoSyncAniList.value) return@launch
-                val pending = runtime.inspect(captured) { pendingLegacyProgress(LegacyTrackerTarget(tracker.service, tracker.key)) }
-                for (delivery in pending) ListProgressSyncWorker.enqueueEvent(appContext, captured.profile, delivery)
+                val simkl = com.anilili.data.auth.SimklAuthManager.session()
+                val origin = simkl?.let { com.anilili.data.remote.SimklWorkOrigin.forTicket(captured, it) }
+                val targets = progressTargets(captured)
+                val pending = runtime.inspect(captured) { targets.flatMap { pendingLegacyProgress(it) } }
+                for (delivery in pending) {
+                    if (delivery.target.service == LegacyProgressService.SIMKL) {
+                        if (origin != null && delivery.target.identity == origin.loginKey)
+                            com.anilili.data.remote.SimklSyncWorker.enqueueEvent(appContext, origin, delivery)
+                    } else ListProgressSyncWorker.enqueueEvent(appContext, captured.profile, delivery)
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Exception) { DiagnosticsLog.throwable("Pending progress scheduling failed", error) }
         }
@@ -539,8 +551,31 @@ object LibraryStore {
 
     internal suspend fun retainProgress(delivery: LegacyProgressDelivery, ticket: LibraryWriteTicket,
         state: LegacyDeliveryState = LegacyDeliveryState.PENDING) {
-        require(delivery.target.service == ticket.tracker?.service && delivery.target.identity == ticket.tracker?.key)
+        require(delivery.target.service.listService == ticket.tracker?.service && delivery.target.identity == ticket.tracker?.key)
         requireNotNull(nativeRuntime).mutate(ticket) { account -> retryLegacyProgress(account, delivery, state) }
+    }
+
+    /** Simkl has its own target authority. Primary-list reconnects cannot consume or block its ACK. */
+    internal suspend fun verifyPhysicalOwner(ticket: LibraryWriteTicket) {
+        val runtime = requireNotNull(nativeRuntime)
+        runtime.withPhysicalTicket(ticket) { current -> runtime.inspect(current) { Unit } }
+    }
+
+    internal suspend fun queuedSimklProgress(eventId: String, identity: String, ticket: LibraryWriteTicket): LegacyProgressDelivery? {
+        val runtime = requireNotNull(nativeRuntime)
+        return runtime.withPhysicalTicket(ticket) { current -> runtime.inspect(current) {
+            legacyProgressDelivery(eventId, LegacyTrackerTarget(LegacyProgressService.SIMKL, identity))
+        } }
+    }
+
+    internal suspend fun settleSimklProgress(delivery: LegacyProgressDelivery, ticket: LibraryWriteTicket,
+        retryState: LegacyDeliveryState? = null): Boolean {
+        require(delivery.target.service == LegacyProgressService.SIMKL)
+        val runtime = requireNotNull(nativeRuntime)
+        return runtime.withPhysicalTicket(ticket) { current -> runtime.mutate(current) { account ->
+            if (retryState == null) acknowledgeLegacyProgress(account, delivery)
+            else retryLegacyProgress(account, delivery, retryState)
+        } }
     }
 
     fun historyFor(anilistId: Int): HistoryEntry? = _history.value.firstOrNull { it.anilistId == anilistId }
@@ -1104,7 +1139,7 @@ object LibraryStore {
         val captured = ticket ?: runtime.capture()
         val removed = runtime.mutate(captured) { account ->
             if (delivery != null) {
-                require(delivery.event.animeId == anilistId && delivery.target.service == captured.tracker?.service &&
+                require(delivery.event.animeId == anilistId && delivery.target.service.listService == captured.tracker?.service &&
                     delivery.target.identity == captured.tracker?.key)
                 check(acknowledgeLegacyProgress(account, delivery)) { "Progress acknowledgment is no longer current" }
             }
@@ -1202,8 +1237,9 @@ object LibraryStore {
         }
         val captured = ticket ?: runtime.capture()
         val dismiss = AccountService.active != null
+        val supersededTargets = progressTargets(captured, respectPreferences = false)
         val cleanup = runtime.mutate(captured) { account ->
-            captured.tracker?.let { cancelLegacyProgress(account, LegacyTrackerTarget(it.service, it.key), anilistId) }
+            supersededTargets.forEach { cancelLegacyProgress(account, it, anilistId) }
             val state = legacyLibraryState()
             replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
                 if (normalized == null) emptyList() else listOf(RemoteListStatus(anilistId, normalized)),

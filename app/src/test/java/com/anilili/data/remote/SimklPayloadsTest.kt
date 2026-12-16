@@ -7,10 +7,24 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import java.io.IOException
 import org.junit.Test
 
 class SimklPayloadsTest {
     private fun parse(text: String) = Json.parseToJsonElement(text) as JsonObject
+
+    @Test fun confirmationRequiresTheActualWriteAndMatchEnvelopeIncludingIdempotentZeroCounts() {
+        val emptyMatches = """"not_found":{"movies":[],"shows":[],"episodes":[]}"""
+        assertTrue(SimklPayloads.writeMatched(parse("""{"added":{"movies":0,"shows":0,"episodes":0},$emptyMatches}"""), false))
+        assertTrue(SimklPayloads.writeMatched(parse("""{"added":{"movies":[],"shows":[{"to":"hold"}]},$emptyMatches}"""), false))
+        assertTrue(SimklPayloads.writeMatched(parse("""{"deleted":{"movies":0,"shows":1},$emptyMatches}"""), true))
+        assertFalse(SimklPayloads.writeMatched(parse("""{"added":{"shows":0},"not_found":{"movies":[],"shows":[{"ids":{"anilist":42}}],"episodes":[]}}"""), false))
+        for (raw in listOf("{}", """{"added":{"shows":1}}""", """{"added":{"shows":1},"not_found":{}}""",
+            """{"added":{},$emptyMatches}""", """{"added":{"shows":-1},$emptyMatches}""")) {
+            try { SimklPayloads.writeMatched(parse(raw), false); fail("Unconfirmed update became success") } catch (_: IOException) {}
+        }
+    }
 
     @Test
     fun `ids carry the AniList id and a known MAL id`() {

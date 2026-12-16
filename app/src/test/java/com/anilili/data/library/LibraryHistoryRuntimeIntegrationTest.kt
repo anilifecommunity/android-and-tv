@@ -62,6 +62,32 @@ class LibraryHistoryRuntimeIntegrationTest {
     }
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
 
+    @Test fun actualFacadeCommitsSimklAloneAndItsAckSurvivesAPrimaryTrackerFenceWithoutChangingTheClock() = runBlocking<Unit> {
+        profile = com.anilili.data.profiles.Profiles.storageProfileId
+        val secure = com.anilili.data.auth.SecureTokenStore(context, com.anilili.data.auth.SecureTokenStore.KEY_SIMKL_TOKENS)
+        secure.save(storageJson.encodeToString(com.anilili.data.auth.SimklTokens("fixture-access", "fixture-refresh",
+            System.currentTimeMillis() + 3_600_000, sessionId = "fixture-native-simkl")))
+        com.anilili.data.auth.SimklAuthManager.init(context, client)
+        try {
+            runtime.initialize(source)
+            val origin = requireNotNull(LibraryStore.captureWriteTicket())
+            val login = requireNotNull(com.anilili.data.auth.SimklAuthManager.session())
+            LibraryStore.setEpisodeWatched(42, 3.0, true, totalEpisodes = 12, ticket = origin)
+            val target = LegacyTrackerTarget(LegacyProgressService.SIMKL, login.key)
+            val delivery = database.transaction(profile) { pendingLegacyProgress(target).single() }
+            val before = LibraryStore.history.value
+            runtime.changeTracker {} // Different primary-list epoch, same physical owner.
+            assertEquals(delivery, LibraryStore.queuedSimklProgress(delivery.event.id, login.key, origin))
+            assertTrue(LibraryStore.settleSimklProgress(delivery, origin))
+            assertEquals(before, LibraryStore.history.value)
+            database.transaction(profile) {
+                assertTrue(animeLocalRoleRows("progress-event").isEmpty())
+                assertTrue(animeLocalRoleRows("progress-delivery").isEmpty())
+            }
+            assertFalse(LibraryStore.settleSimklProgress(delivery, origin))
+        } finally { secure.clear(); com.anilili.data.auth.SimklAuthManager.init(context, client) }
+    }
+
     @Test fun theActualPlaybackFacadeKeepsThePhysicalClockWhenItsOriginalTrackerChanges() = runBlocking<Unit> {
         var tracker: com.anilili.data.auth.TrackerSession? = null
         val owner = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, activeTracker = { tracker })

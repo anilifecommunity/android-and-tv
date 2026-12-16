@@ -101,7 +101,7 @@ internal fun legacyLocalKey(value: JsonObject): String {
             val identity = value.getValue("identity").jsonPrimitive
             val state = value.getValue("state").jsonPrimitive
             require(eventId.isString && PROGRESS_EVENT_PATTERN.matches(eventId.content))
-            require(service.isString && service.content in setOf("ANILIST", "MAL"))
+            require(service.isString && service.content in setOf("ANILIST", "MAL", "SIMKL"))
             require(identity.isString && TRACKER_KEY_PATTERN.matches(identity.content))
             nonnegative("attempts")
             require(state.isString && state.content in setOf("PENDING", "UNMAPPED", "RECONNECT"))

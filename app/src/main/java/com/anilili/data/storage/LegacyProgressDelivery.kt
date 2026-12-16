@@ -7,7 +7,17 @@ import java.util.UUID
 import kotlinx.serialization.json.*
 
 /** One existing secure owner's opaque login key; never a credential or a portable identity. */
-internal data class LegacyTrackerTarget(val service: AccountService, val identity: String) {
+internal enum class LegacyProgressService {
+    ANILIST, MAL, SIMKL;
+    val listService: AccountService? get() = when (this) {
+        ANILIST -> AccountService.ANILIST
+        MAL -> AccountService.MAL
+        SIMKL -> null
+    }
+}
+
+internal data class LegacyTrackerTarget(val service: LegacyProgressService, val identity: String) {
+    constructor(service: AccountService, identity: String) : this(LegacyProgressService.valueOf(service.name), identity)
     init { require(TRACKER_KEY_PATTERN.matches(identity)) }
     override fun toString() = "LegacyTrackerTarget"
 }
@@ -33,7 +43,7 @@ internal fun MediaDatabase.Transaction.queueLegacyProgress(account: AccountScope
     progress: Int, totalEpisodes: Int?, targets: List<LegacyTrackerTarget>): String? {
     requireLocalMutation(); requireAccountScope(account)
     if (targets.isEmpty()) return null
-    require(animeId > 0 && progress > 0 && targets.size <= 2 && targets.distinctBy { it.service }.size == targets.size)
+    require(animeId > 0 && progress > 0 && targets.size <= LegacyProgressService.entries.size && targets.distinctBy { it.service }.size == targets.size)
     val id = UUID.randomUUID().toString()
     put(legacyLocalRow("progress-event", animeId) {
         put("eventId", id); put("unitId", unitId); put("progress", progress)
@@ -88,7 +98,7 @@ internal fun MediaDatabase.Transaction.acknowledgeLegacyProgress(account: Accoun
     val current = legacyProgressDelivery(delivery.event.id, delivery.target) ?: return false
     if (current != delivery) return false
     remove(LocalCollection.ANIME_LOCAL, "progress-delivery:${delivery.event.id}:${delivery.target.service.name}")
-    val outstanding = AccountService.entries.any { entity(LocalCollection.ANIME_LOCAL, "progress-delivery:${delivery.event.id}:${it.name}") != null }
+    val outstanding = LegacyProgressService.entries.any { entity(LocalCollection.ANIME_LOCAL, "progress-delivery:${delivery.event.id}:${it.name}") != null }
     if (!outstanding) remove(LocalCollection.ANIME_LOCAL, "progress-event:${delivery.event.id}")
     return true
 }

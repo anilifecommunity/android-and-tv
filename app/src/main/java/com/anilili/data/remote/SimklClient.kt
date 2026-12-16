@@ -104,8 +104,8 @@ object SimklClient {
     }
 
     private suspend fun write(path: String, body: JsonObject): Boolean {
-        val response = request("POST", path, body) as? JsonObject ?: return true
-        return !SimklPayloads.notFound(response)
+        val response = request("POST", path, body) as? JsonObject ?: throw IOException("Simkl did not confirm the update")
+        return SimklPayloads.writeMatched(response, removal = path.endsWith("/remove"))
     }
 
     private suspend fun request(method: String, path: String, body: JsonElement?): JsonElement? {
@@ -152,12 +152,13 @@ object SimklClient {
             authority.requireCurrent()
             response
         }
-        if (method != "POST") return withContext(Dispatchers.IO) { call() }
+        if (method != "POST") return withContext(Dispatchers.IO) { authority.beforeRequest(); call() }
         return postGate.withLock {
             val wait = lastPostAtMs + MIN_POST_GAP_MS - System.currentTimeMillis()
             if (wait > 0) delay(wait)
             authority.requireCurrent()
             currentCoroutineContext().ensureActive()
+            authority.beforeRequest()
             try {
                 withContext(Dispatchers.IO) { call() }
             } finally {

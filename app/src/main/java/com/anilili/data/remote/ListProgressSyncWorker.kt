@@ -253,7 +253,7 @@ class ListProgressSyncWorker(
         }
 
         internal fun enqueueEvent(context: Context, profile: String, delivery: LegacyProgressDelivery) {
-            enqueueScoped(context, profile, delivery.target.service, delivery.target.identity, delivery.event.animeId,
+            enqueueScoped(context, profile, requireNotNull(delivery.target.service.listService), delivery.target.identity, delivery.event.animeId,
                 delivery.event.progress, delivery.event.totalEpisodes, delivery.event.id)
         }
 

@@ -16,13 +16,16 @@ internal class SimklSession(val profile: String, val key: String, private val ge
     override fun toString() = "SimklSession"
 }
 
-internal class SimklRequestContext(val session: SimklSession, private val verifyOrigin: () -> Unit = {}) : AbstractCoroutineContextElement(Key) {
+internal class SimklRequestContext(val session: SimklSession, private val verifyOrigin: () -> Unit = {},
+    private val verifyRequest: suspend () -> Unit = {}) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<SimklRequestContext>
     fun requireCurrent() { session.requireCurrent(); verifyOrigin() }
+    suspend fun beforeRequest() { requireCurrent(); verifyRequest(); requireCurrent() }
 }
 
-internal suspend fun <T> withSimklSession(session: SimklSession, verifyOrigin: () -> Unit = {}, action: suspend () -> T): T {
-    val authority = SimklRequestContext(session, verifyOrigin)
+internal suspend fun <T> withSimklSession(session: SimklSession, verifyOrigin: () -> Unit = {},
+    verifyRequest: suspend () -> Unit = {}, action: suspend () -> T): T {
+    val authority = SimklRequestContext(session, verifyOrigin, verifyRequest)
     authority.requireCurrent()
     return withContext(authority) {
         val result = action()

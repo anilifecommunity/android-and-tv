@@ -195,4 +195,30 @@ class SimklSessionTest {
             assertEquals(login, SimklAuthManager.session()); assertEquals(1, writes.get())
         } finally { release.countDown() }
     }
+
+    @Test fun aSupersededNativeEventIsRecheckedAfterWaitingForTheActualPostGate() = runBlocking<Unit> {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val writes = AtomicInteger()
+        val eventPending = AtomicBoolean(true)
+        val http = client(Interceptor {
+            if (it.request().url.encodedPath.startsWith("/sync/")) {
+                writes.incrementAndGet(); entered.countDown(); check(release.await(5, TimeUnit.SECONDS))
+            }
+            response(it.request(), """{"added":{"shows":0,"episodes":0},"not_found":{"movies":[],"shows":[],"episodes":[]}}""")
+        })
+        seed(http); ReflectionHelpers.setStaticField(AppGraph::class.java, "httpClient", http)
+        val login = requireNotNull(SimklAuthManager.session())
+        val first = async(Dispatchers.IO) { withSimklSession(login) { SimklClient.addToHistory(buildJsonObject {}) } }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val queued = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                runCatching { withSimklSession(login, verifyRequest = {
+                    if (!eventPending.get()) throw StaleAccountScopeException()
+                }) { SimklClient.addToHistory(buildJsonObject {}) } }
+            }
+            assertFalse(queued.isCompleted); eventPending.set(false); release.countDown()
+            assertTrue(first.await())
+            assertTrue(withTimeout(5000) { queued.await() }.exceptionOrNull() is StaleAccountScopeException)
+            assertEquals(login, SimklAuthManager.session()); assertEquals(1, writes.get())
+        } finally { release.countDown() }
+    }
 }

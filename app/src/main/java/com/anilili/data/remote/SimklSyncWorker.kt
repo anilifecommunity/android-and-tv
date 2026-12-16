@@ -13,6 +13,8 @@ import androidx.work.workDataOf
 import com.anilili.data.AppGraph
 import com.anilili.data.auth.SimklAuthManager
 import com.anilili.data.auth.withSimklSession
+import com.anilili.data.library.LibraryStore
+import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.*
 import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.ui.rethrowIfCancellation
@@ -88,6 +90,8 @@ class SimklSyncWorker(
     }
 
     private suspend fun runOwnedWork(): Result {
+        val eventId = inputData.getString(KEY_EVENT_ID)
+        if (eventId != null) return runNativeEvent(eventId)
         // Includes discard tombstones: a process death before WorkManager's ACK cannot resurrect it.
         if (AppGraph.mediaDatabase.trackerWorkReceipt(id.toString()) != null) return Result.success()
         val anilistId = inputData.getInt(KEY_ANILIST_ID, 0)
@@ -111,10 +115,15 @@ class SimklSyncWorker(
         }
         if (!valid) return retain(TrackerWorkReason.INVALID_INPUT)
         if (origin == null) return retain(TrackerWorkReason.UNKNOWN_ORIGIN)
+        if (op == OP_PROGRESS && value.toInt() > SimklPayloads.MAX_HISTORY_EPISODES)
+            return retain(TrackerWorkReason.REJECTED)
         val session = SimklAuthManager.session() ?: return retain(TrackerWorkReason.SIGNED_OUT)
         if (origin != SimklWorkOrigin.capture()) return retain(TrackerWorkReason.ORIGIN_CHANGED)
+        val ticket = LibraryStore.captureWriteTicket() ?: return Result.retry()
         return try {
-            val outcome = withSimklSession(session, origin::requireCurrent) { deliver(anilistId, op, value) }
+            val outcome = withSimklSession(session, origin::requireCurrent, verifyRequest = {
+                LibraryStore.verifyPhysicalOwner(ticket)
+            }) { deliver(anilistId, op, value) }
             if (outcome.startsWith("not_found")) retain(TrackerWorkReason.UNMAPPED)
             else { log(outcome, anilistId, op, ""); Result.success() }
         } catch (error: CancellationException) {
@@ -137,6 +146,47 @@ class SimklSyncWorker(
             }
         }
     }
+
+    private suspend fun runNativeEvent(eventId: String): Result {
+        SettingsStore.awaitLoaded()
+        if (!SettingsStore.autoSyncAniList.value) return Result.success()
+        val origin = readOrigin() ?: return Result.success() // The native event stays with its owner.
+        if (origin != SimklWorkOrigin.capture()) return Result.success()
+        val session = SimklAuthManager.session() ?: return Result.success()
+        val ticket = LibraryStore.captureWriteTicket() ?: return Result.retry()
+        val delivery = LibraryStore.queuedSimklProgress(eventId, origin.loginKey, ticket) ?: return Result.success()
+        if (delivery.state != LegacyDeliveryState.PENDING) return Result.success()
+        if (delivery.event.progress > SimklPayloads.MAX_HISTORY_EPISODES) {
+            // Preserve an unsupported mapping/count instead of ACKing a silently clamped request.
+            LibraryStore.settleSimklProgress(delivery, ticket, LegacyDeliveryState.UNMAPPED)
+            return Result.success()
+        }
+        return try {
+            val outcome = withSimklSession(session, origin::requireCurrent, verifyRequest = {
+                if (LibraryStore.queuedSimklProgress(eventId, origin.loginKey, ticket) != delivery)
+                    throw StaleAccountScopeException()
+            }) {
+                deliver(delivery.event.animeId, OP_PROGRESS, delivery.event.progress.toString())
+            }
+            if (outcome.startsWith("not_found")) LibraryStore.settleSimklProgress(delivery, ticket, LegacyDeliveryState.UNMAPPED)
+            else LibraryStore.settleSimklProgress(delivery, ticket)
+            Result.success()
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: StaleAccountScopeException) { Result.success() }
+        catch (error: Exception) {
+            val state = if (error is SimklSignedOutException || error is SimklHttpException && error.status == 401)
+                LegacyDeliveryState.RECONNECT else LegacyDeliveryState.PENDING
+            LibraryStore.settleSimklProgress(delivery, ticket, state)
+            DiagnosticsLog.throwable("Simkl native completion remains pending", error)
+            // OS attempts never consume this target. A primary-list failure is unrelated.
+            if (state == LegacyDeliveryState.RECONNECT) Result.success() else Result.retry()
+        }
+    }
+
+    private fun readOrigin(): SimklWorkOrigin? = runCatching {
+        SimklWorkOrigin(requireNotNull(inputData.getString(KEY_PROFILE)),
+            requireNotNull(inputData.getString(KEY_SCOPE)), requireNotNull(inputData.getString(KEY_LOGIN)))
+    }.getOrNull()
 
     /** Sends one update and names what happened, for the diagnostics line. */
     private suspend fun deliver(anilistId: Int, op: String, value: String): String {
@@ -196,23 +246,34 @@ class SimklSyncWorker(
         private const val KEY_PROFILE = "profile"
         private const val KEY_SCOPE = "scope_key"
         private const val KEY_LOGIN = "login_key"
+        private const val KEY_EVENT_ID = "completion_event"
         private const val MAX_ATTEMPTS = 6
         private const val TAG = "simkl-sync"
 
         internal fun enqueue(context: Context, anilistId: Int, op: String, value: String) {
             require(validOperation(anilistId, op, value))
             val origin = SimklWorkOrigin.capture() ?: return
+            enqueueOwned(context, origin, anilistId, op, value)
+        }
+
+        internal fun enqueueEvent(context: Context, origin: SimklWorkOrigin, delivery: LegacyProgressDelivery) {
+            require(delivery.target.service == LegacyProgressService.SIMKL && delivery.target.identity == origin.loginKey)
+            enqueueOwned(context, origin, delivery.event.animeId, OP_PROGRESS, delivery.event.progress.toString(), delivery.event.id)
+        }
+
+        private fun enqueueOwned(context: Context, origin: SimklWorkOrigin, anilistId: Int, op: String, value: String, eventId: String? = null) {
             val request = OneTimeWorkRequestBuilder<SimklSyncWorker>()
                 .setInputData(workDataOf(KEY_ANILIST_ID to anilistId, KEY_OP to op, KEY_VALUE to value,
-                    KEY_PROFILE to origin.profile, KEY_SCOPE to origin.scopeKey, KEY_LOGIN to origin.loginKey))
+                    KEY_PROFILE to origin.profile, KEY_SCOPE to origin.scopeKey, KEY_LOGIN to origin.loginKey, KEY_EVENT_ID to eventId))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag(TAG)
                 .addTag(profileTag(origin.profile))
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                "simkl:${origin.profile}:${origin.scopeKey}:${origin.loginKey}:$anilistId",
-                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                if (eventId == null) "simkl:${origin.profile}:${origin.scopeKey}:${origin.loginKey}:$anilistId"
+                else "simkl-native:${origin.profile}:${origin.scopeKey}:${origin.loginKey}:$eventId",
+                if (eventId == null) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
                 request,
             )
             DiagnosticsLog.event(

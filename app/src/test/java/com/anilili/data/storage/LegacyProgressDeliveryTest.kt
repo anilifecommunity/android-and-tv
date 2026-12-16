@@ -1,6 +1,7 @@
 package com.anilili.data.storage
 
 import android.app.Application
+import com.anilili.data.backup.exportMediaBackup
 import com.anilili.data.auth.AccountService
 import com.anilili.data.library.HistoryEntry
 import com.anilili.data.privacy.IncognitoMode
@@ -24,6 +25,7 @@ class LegacyProgressDeliveryTest {
     private lateinit var database: MediaDatabase
     private val first = LegacyTrackerTarget(AccountService.ANILIST, "a".repeat(64))
     private val second = LegacyTrackerTarget(AccountService.MAL, "b".repeat(64))
+    private val simkl = LegacyTrackerTarget(LegacyProgressService.SIMKL, "c".repeat(64))
     private val history = HistoryEntry(42, "Title", null, 2.0, provider = "auto", category = "sub", positionMs = 90_000, durationMs = 100_000)
     @Before fun open() = runBlocking<Unit> {
         val context = RuntimeEnvironment.getApplication()
@@ -86,6 +88,43 @@ class LegacyProgressDeliveryTest {
             val remaining = pendingLegacyProgress(first, includeBlocked = true).single()
             assertTrue(acknowledgeLegacyProgress(accountScope(), remaining))
             assertTrue(animeLocalRoleRows("progress-event").isEmpty()); assertTrue(animeLocalRoleRows("progress-delivery").isEmpty())
+        }
+    }
+
+    @Test fun allThreeProvidersShareOneCompletionAndAcknowledgingBothListServicesStillRetainsSimkl() = runBlocking<Unit> {
+        assertEquals(LegacyCompletionResult.COMPLETED, complete(listOf(first, second, simkl)))
+        database.transaction("profile") {
+            val one = pendingLegacyProgress(first).single(); val two = pendingLegacyProgress(second).single()
+            val third = pendingLegacyProgress(simkl).single()
+            assertEquals(one.event, third.event); assertEquals(two.event, third.event)
+            assertTrue(acknowledgeLegacyProgress(accountScope(), one)); assertTrue(acknowledgeLegacyProgress(accountScope(), two))
+            assertEquals(1, animeLocalRoleRows("progress-event").size)
+            assertEquals(listOf(third), pendingLegacyProgress(simkl))
+            assertTrue(retryLegacyProgress(accountScope(), third, LegacyDeliveryState.RECONNECT))
+            assertFalse(acknowledgeLegacyProgress(accountScope(), third))
+            assertTrue(pendingLegacyProgress(simkl).isEmpty())
+        }
+        database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
+        database.transaction("profile") {
+            val third = pendingLegacyProgress(simkl, includeBlocked = true).single()
+            assertEquals(LegacyDeliveryState.RECONNECT, third.state); assertEquals(1, third.attempts)
+            assertTrue(pendingLegacyProgress(LegacyTrackerTarget(LegacyProgressService.SIMKL, "d".repeat(64))).isEmpty())
+            assertTrue(acknowledgeLegacyProgress(accountScope(), third))
+            assertTrue(animeLocalRoleRows("progress-event").isEmpty())
+        }
+    }
+
+    @Test fun aBlockedSimklTargetDoesNotStopOtherDeliveryOrLeakIntoBackupAndUnreadCanSupersedeIt() = runBlocking<Unit> {
+        complete(listOf(first, second, simkl))
+        database.transaction("profile") {
+            assertTrue(retryLegacyProgress(accountScope(), pendingLegacyProgress(simkl).single(), LegacyDeliveryState.UNMAPPED))
+            assertEquals(1, pendingLegacyProgress(first).size); assertEquals(1, pendingLegacyProgress(second).size)
+            assertTrue(exportMediaBackup(accountScope()).rows.none { it.value["role"]?.jsonPrimitive?.content in setOf("progress-event", "progress-delivery") })
+            assertTrue(editLegacyEpisode(accountScope(), 42, 2.0, false, null, null, false, emptyList(), 12, false, false,
+                deliveryTargets = listOf(simkl)))
+            assertTrue(pendingLegacyProgress(simkl, includeBlocked = true).isEmpty())
+            assertEquals(1, pendingLegacyProgress(first).size); assertEquals(1, pendingLegacyProgress(second).size)
+            assertEquals(1, animeLocalRoleRows("progress-event").size)
         }
     }
 
