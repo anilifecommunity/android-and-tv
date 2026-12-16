@@ -7,6 +7,7 @@ import com.anilili.data.auth.AccountService
 import com.anilili.data.auth.MalAuthManager
 import com.anilili.data.backup.prepare
 import com.anilili.data.model.*
+import com.anilili.data.recs.TasteStore
 import com.anilili.data.storage.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.encodeToString
@@ -310,14 +311,31 @@ class LibraryHistoryRuntimeIntegrationTest {
         assertNull(LibraryStore.historyFor(43)); assertFalse(LibraryStore.isInWatchlist(43))
         assertEquals(state.customLists, CustomListStore.lists.value)
         assertEquals(state.remoteStatuses.associate { it.anilistId to it.status }, LibraryStore.remoteStatuses.value)
+        assertEquals(listOf(42), TasteStore.ratings.value.map { it.anilistId })
+        assertFalse(prefs.contains("taste_ratings"))
         assertNull(LibraryStore.historyFor(42)!!.resumeFor(2.5))
         database.transaction("profile") {
             assertEquals(40L, entity(LocalCollection.PROGRESS, "ANIME:al-42:unit:legacy-episode:2.5")!!.value.getValue("positionMs").jsonPrimitive.long)
         }
     }
 
+    @Test fun nativeOfflineRecommendationsReopenFromCanonicalStatusAndScoreWithoutOldAccountPreferences() = runBlocking<Unit> {
+        runtime.initialize(source)
+        LibraryStore.hydrateRemoteLibrary(listOf(remote(42)), service = null)
+        database.close(); database = MediaDatabase(context, name)
+        runtime = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted)
+        LibraryStore.init(context, runtime)
+        assertTrue(TasteStore.ratings.value.isEmpty())
+        runtime.initialize(source)
+        assertEquals(listOf(42), TasteStore.ratings.value.map { it.anilistId })
+        assertEquals("CURRENT", TasteStore.ratings.value.single().status)
+        assertEquals(7.0, TasteStore.ratings.value.single().score, 0.0)
+        assertFalse(prefs.contains("taste_ratings"))
+    }
+
     @Test fun invalidAccountSnapshotRollsBackThePrecedingHistoryAndCacheEdits() = runBlocking<Unit> {
         runtime.initialize(source); val before = stored()
+        val ratings = TasteStore.ratings.value
         try {
             LibraryStore.hydrateRemoteLibrary(listOf(remote(42, score = 11.0), remote(43, lists = listOf("New"))),
                 listOf("New"), AccountService.ANILIST)
@@ -326,6 +344,42 @@ class LibraryHistoryRuntimeIntegrationTest {
         assertEquals(before, stored()); assertEquals(before.history, LibraryStore.history.value)
         assertEquals(before.customLists, CustomListStore.lists.value)
         assertTrue(LibraryStore.remoteStatuses.value.isEmpty()); assertTrue(LibraryStore.remoteScores.value.isEmpty())
+        assertEquals(ratings, TasteStore.ratings.value)
+    }
+
+    @Test fun nativeAccountRatingsFollowCommittedOwnerAndKeepOriginalCacheAndLocalFeedback() = runBlocking<Unit> {
+        val original = "original unassigned account cache"
+        assertTrue(prefs.edit().putString("taste_ratings", original).commit())
+        LibraryStore.init(context, runtime)
+        runtime.initialize(source)
+        TasteStore.recordDice(77, opened = true)
+        val feedback = TasteStore.feedback.value
+        val persistedFeedback = prefs.getString("taste_dice", null)
+        LibraryStore.hydrateRemoteLibrary(listOf(remote(42)), service = null)
+        assertEquals(listOf(42), TasteStore.ratings.value.map { it.anilistId })
+        assertEquals(original, prefs.getString("taste_ratings", null))
+
+        val old = runtime.capture()
+        val secure = com.anilili.data.auth.SecureTokenStore(context)
+        val previous = secure.load()
+        try {
+            runtime.changeTracker { secure.save("fixture-taste-owner"); AuthManager.init(context) }
+            assertTrue(TasteStore.ratings.value.isEmpty())
+            LibraryStore.hydrateRemoteLibrary(listOf(remote(43)), service = null)
+            try {
+                LibraryStore.hydrateRemoteLibrary(listOf(remote(42)), service = null, ticket = old)
+                fail("An old account replaced current recommendations")
+            } catch (_: StaleAccountScopeException) { }
+            assertEquals(listOf(43), TasteStore.ratings.value.map { it.anilistId })
+            LibraryStore.clearRemoteLibrary()
+            assertTrue(TasteStore.ratings.value.isEmpty())
+            assertEquals(original, prefs.getString("taste_ratings", null))
+            assertEquals(feedback, TasteStore.feedback.value)
+            assertEquals(persistedFeedback, prefs.getString("taste_dice", null))
+        } finally {
+            if (previous == null) secure.clear() else secure.save(previous)
+            AuthManager.init(context)
+        }
     }
 
     @Test fun cacheEditsPreserveOtherRemoteRowsAndCannotCreateLocalTitlesOrCrossProfiles() = runBlocking<Unit> {

@@ -127,13 +127,14 @@ object LibraryStore {
         runtime?.onTrackerChanged = {
             lastRemoteRefreshAt = 0L; remoteProgress = emptyMap()
             CustomListStore.acceptAccountTags(emptyList())
+            TasteStore.clearAccount()
         }
         if (runtime != null) {
             _history.value = emptyList(); _watchlist.value = emptyList()
             _remoteStatuses.value = emptyMap(); _remoteScores.value = emptyMap()
             dismissedRemoteHistory = emptyMap(); pendingSavedSync = emptySet(); remoteProgress = emptyMap()
             CustomListStore.init(prefs, runtime); LocalWatchedStore.init(prefs, runtime)
-            WatchActivityStore.init(prefs, runtime); TasteStore.init(prefs)
+            WatchActivityStore.init(prefs, runtime); TasteStore.init(prefs, persistAccountRatings = false)
             return
         }
         val rawHistory = prefs.getString(KEY_HISTORY, null)
@@ -319,7 +320,6 @@ object LibraryStore {
         }
         val seeded = _history.value.filter { it.fromRemote }.map { it.anilistId }
         val result = runtime.changeTracker(requeueDeviceLists, action)
-        TasteStore.clearAccount()
         scheduleWatchNext(removed = seeded, ticket = runtime.capture())
         return result
     }
@@ -327,6 +327,7 @@ object LibraryStore {
     /** Called by the single runtime only after disk commit; no facade writes independently. */
     internal fun acceptCommitted(state: LegacyLibraryState) {
         _history.value = state.history; _watchlist.value = state.watchlist
+        TasteStore.acceptCommitted(state)
         _remoteStatuses.value = state.remoteStatuses.associate { it.anilistId to it.status }
         _remoteScores.value = state.remoteScores.associate { it.anilistId to it.score }
         dismissedRemoteHistory = state.dismissals.associateBy(DismissedRemoteRow::anilistId)
@@ -1167,6 +1168,7 @@ object LibraryStore {
                 remoteProgress = history.remoteProgress
                 lastRemoteRefreshAt = System.currentTimeMillis()
                 lists?.let { CustomListStore.acceptAccountTags(it.tags) }
+                TasteStore.recordAccount(entries)
             }) { account ->
                 val before = legacyLibraryState()
                 val history = reconcileLegacyRemoteHistory(account, entries, preferDub)
@@ -1191,7 +1193,6 @@ object LibraryStore {
                     runtime.awaitReady(captured)
                     CustomListStore.pushAfterHydration()
                     scheduleWatchNext(removed = result.finishedElsewhere, ticket = captured)
-                    TasteStore.recordAccount(entries)
                     service?.let { LocalWatchedStore.deliverToAccount(it, entries, captured) }
                     if (syncSaves) ReleaseSyncScheduler.runNow(appContext)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -1553,12 +1554,12 @@ object LibraryStore {
             val seeded = runtime.mutate(captured, onCommitted = { _: List<Int> ->
                 lastRemoteRefreshAt = 0L; remoteProgress = emptyMap()
                 CustomListStore.acceptAccountTags(emptyList())
+                TasteStore.clearAccount()
             }) { account ->
                 val seeded = legacyLibraryState().history.filter { it.fromRemote }.map { it.anilistId }
                 clearLegacyTrackerState(account)
                 seeded
             }
-            TasteStore.clearAccount()
             scheduleWatchNext(removed = seeded, ticket = captured)
             return
         }
