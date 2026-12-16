@@ -51,7 +51,7 @@ class OwnedWatchNextProvider : ContentProvider() {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
+@Config(sdk = [26, 35], manifest = Config.NONE, application = Application::class)
 class WatchNextOwnershipTest {
     private val context get() = RuntimeEnvironment.getApplication()
     private lateinit var database: MediaDatabase
@@ -79,6 +79,14 @@ class WatchNextOwnershipTest {
     private suspend fun send(entry: HistoryEntry, profile: String = "default", validate: suspend () -> Unit = {}) =
         WatchNextManager.reconcile(context, profile, listOf(entry), emptyList(), false, validate)
 
+    @Test @Config(sdk = [22]) fun unsupportedPlatformKeepsNativeHistoryWithoutIncompleteLauncherRows() = runBlocking<Unit> {
+        val entry = LibraryStore.historyFor(42)!!
+        send(entry)
+        assertTrue(provider.rows.isEmpty())
+        assertTrue(context.getSharedPreferences("anilili_watch_next", Context.MODE_PRIVATE).all.isEmpty())
+        assertEquals(entry, LibraryStore.historyFor(42))
+    }
+
     @Test fun originalProfileAndNativeValidationCoverTheRealLauncherEffectAndIntent() = runBlocking<Unit> {
         val entry = LibraryStore.historyFor(42)!!
         try { send(entry, "other"); fail("Other profile published") } catch (_: IllegalStateException) {}
@@ -89,7 +97,7 @@ class WatchNextOwnershipTest {
         val intent = Intent.parseUri(values.getAsString("intent_uri"), Intent.URI_INTENT_SCHEME)
         assertEquals("default", intent.getStringExtra(Routes.EXTRA_PROFILE))
         assertEquals(Routes.watch(42, "chosen", "dub", "2.5"), intent.getStringExtra(Routes.EXTRA_ROUTE))
-        assertEquals(30_000, values.getAsInteger("last_playback_position_millis").toInt())
+        assertEquals(30_000, requireNotNull(values.getAsInteger("last_playback_position_millis")).toInt())
     }
 
     @Test fun queuedOldPublishAndClearCannotReplaceOrDeleteTheNewCurrentClock() = runBlocking<Unit> {
@@ -99,7 +107,7 @@ class WatchNextOwnershipTest {
         send(LibraryStore.historyFor(42)!!)
         WatchNextManager.reconcile(context, "default", emptyList(), listOf(42), true) { }
         assertEquals(1, provider.rows.size)
-        assertEquals(65_000, provider.rows.values.single().getAsInteger("last_playback_position_millis").toInt())
+        assertEquals(65_000, requireNotNull(provider.rows.values.single().getAsInteger("last_playback_position_millis")).toInt())
     }
 
     @Test fun failedNativeInsertDoesNotThrottleTheNextRetry() = runBlocking<Unit> {

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
 import com.anilili.data.AppGraph
@@ -43,7 +44,7 @@ object WatchNextManager {
     @SuppressLint("RestrictedApi") // tvprovider exposes these builder methods for launcher clients.
     private fun publish(context: Context, entry: HistoryEntry, profile: String) {
         if (com.anilili.data.privacy.IncognitoMode.on) return
-        if (!AppGraph.isTv) return
+        if (Build.VERSION.SDK_INT < 26 || !AppGraph.isTv) return
         val now = System.currentTimeMillis()
         val throttleKey = "$profile:${entry.anilistId}"
         val last = lastPublished[throttleKey] ?: 0L
@@ -107,7 +108,7 @@ object WatchNextManager {
     }
 
     private fun remove(context: Context, anilistId: Int) {
-        if (!AppGraph.isTv) return
+        if (Build.VERSION.SDK_INT < 26 || !AppGraph.isTv) return
         runCatching {
             val app = context.applicationContext
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -121,7 +122,7 @@ object WatchNextManager {
     }
 
     fun removeAll(context: Context) {
-        if (!AppGraph.isTv) return
+        if (Build.VERSION.SDK_INT < 26 || !AppGraph.isTv) return
         runCatching {
             val app = context.applicationContext
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
