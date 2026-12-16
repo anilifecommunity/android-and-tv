@@ -66,6 +66,8 @@ object SimklClient {
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMedia = "application/json".toMediaType()
     private val postGate = Mutex()
+    /** Restore waits for older POSTs and holds admission until native intent/settings are settled. */
+    internal suspend fun <T> withDeliveryFence(action: suspend () -> T): T = postGate.withLock { action() }
     private var lastPostAtMs = 0L
 
     /** The account's display name, from `/users/settings`. */

@@ -15,6 +15,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.Protocol
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -76,6 +79,38 @@ class BackupRuntimeTest {
             durationMs = 100, updatedAt = 10, watchedEpisodes = setOf(1.0), unwatchedEpisodes = setOf(2.0))),
         customLists = listOf(CustomList("Favourites", listOf(WatchlistEntry(42, "Saved", null)), 1)),
         searchHistory = listOf("saved query"))
+
+    @Test fun refusedBackupLoginKeepsLocalRestoreButNeverQueuesItToThePreviousAccount() = runBlocking<Unit> {
+        val secure = com.anilili.data.auth.SecureTokenStore(context)
+        val previous = secure.load()
+        var rejectedRequests = 0
+        val refusing = OkHttpClient.Builder().addInterceptor { chain ->
+            rejectedRequests++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(400).message("Fixture code expired")
+                .body("{\"error\":\"invalid_grant\"}".toResponseBody()).build()
+        }.build()
+        try {
+            runtime.changeTracker { secure.save("fixture-previous-account"); AuthManager.init(context) }
+            val original = requireNotNull(com.anilili.data.auth.AccountService.captureSession())
+            MalAuthManager.init(context, refusing)
+            val source = document().copy(settings = buildJsonObject { put("sync_saved_to_anilist", true) })
+            val sealed = source.copy(credentials = BackupCrypto.seal("K7M4-9QXR", storageJson.encodeToString(
+                BackupCredentials.serializer(), BackupCredentials(malCode = "fixture-spent-code", malVerifier = "v".repeat(64))), source.credentialAssociatedData()))
+            val summary = withTimeout(15_000) { BackupManager.restore(sealed, "K7M4-9QXR") }
+            assertEquals(1, rejectedRequests); assertEquals(0, summary.logins)
+            assertEquals(original, com.anilili.data.auth.AccountService.captureSession())
+            assertTrue(summary.warnings.any { it.contains("previous tracker account") })
+            assertEquals(listOf(42), LibraryStore.watchlist.value.map { it.anilistId })
+            database.transaction(profile) {
+                assertTrue(legacyLibraryState().pendingSavedSync.isEmpty())
+                assertTrue(legacyLibraryState().customListOps.isEmpty)
+            }
+        } finally {
+            if (previous == null) secure.clear() else secure.save(previous)
+            AuthManager.init(context); MalAuthManager.init(context, client)
+            refusing.connectionPool.evictAll(); refusing.dispatcher.executorService.shutdown()
+        }
+    }
 
     @Test fun v1RestoresThroughOneNativeOwnerAndTheNextFileIsTypedV2() = runBlocking<Unit> {
         val originalPreferences = context.getSharedPreferences("miruro_library", 0).all.toMap()

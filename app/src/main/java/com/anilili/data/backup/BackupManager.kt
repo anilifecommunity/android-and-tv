@@ -7,6 +7,9 @@ import com.anilili.data.auth.AccountAdoption
 import com.anilili.data.auth.AuthManager
 import com.anilili.data.auth.MalAuthManager
 import com.anilili.data.auth.OpenSubtitlesAuthManager
+import com.anilili.data.auth.AccountService
+import com.anilili.data.auth.TrackerSession
+import com.anilili.data.AppGraph
 import com.anilili.data.library.HistoryEntry
 import com.anilili.data.library.LibraryStore
 import com.anilili.data.library.SearchHistoryStore
@@ -18,6 +21,7 @@ import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 
 internal class PreparedBackupRestore internal constructor(
     internal val document: BackupDocument, internal val profile: String,
@@ -164,25 +168,47 @@ object BackupManager {
         // Complete preflight and credential authentication happen before the first write. Media has
         // one transaction; the existing settings/search/auth owners are deliberately separate outcomes.
         return withContext(NonCancellable) {
-            val changed = LibraryStore.restoreBackup(checkNotNull(prepared.media), checkNotNull(prepared.ticket))
+            var settingsPaused = false
+            try {
+            withContext(Dispatchers.Main.immediate) { com.anilili.playback.PlaybackService.pauseForProfileSwitch() }
+            LibraryStore.quiescePlaybackForProfileSwitch()
+            AppGraph.quiesceSourceProgressForProfileSwitch()
+            SettingsStore.quiesceForProfileSwitch(); settingsPaused = true
+            LibraryStore.withRestoreDeliveryFence(checkNotNull(prepared.ticket)) { fresh ->
+            val changed = LibraryStore.restoreBackup(checkNotNull(prepared.media), fresh)
             val warnings = mutableListOf<String>()
+            SettingsStore.resumeAfterFailedProfileSwitch(); settingsPaused = false
             val settingsResult = runCatching { SettingsStore.restoreSettings(prepared.document.settings) }
             if (settingsResult.isFailure) warnings += "The library was restored, but settings could not be saved. Review and retry the backup."
             val searches = runCatching { SearchHistoryStore.restoreDurably(prepared.document.searchHistory) }.getOrElse {
                 warnings += "The library was restored, but search history could not be saved."
                 0
             }
-            val logins = if (settingsResult.isSuccess) applyCredentials(credentials) else {
+            val logins = if (settingsResult.isSuccess) applyCredentials(credentials, adoptDeviceLibrary = false) else {
                 if (credentials != null) warnings += "Backup logins were not applied because settings could not be saved."
                 AppliedCredentials(0, emptyList())
             }
             warnings += logins.warnings
+            val current = AccountService.captureSession()
+            val approved = if (logins.requestedList != null) logins.approvedList
+                else fresh.tracker?.takeIf { it == current }
+            if (settingsResult.isSuccess && approved != null && approved == current) {
+                runCatching { LibraryStore.queueRestoredTrackerChoices(prepared.media, approved) }
+                    .onFailure { warnings += "The library was restored, but tracker updates could not be queued. Review the linked account before retrying." }
+            } else if (settingsResult.isSuccess && logins.requestedList != null && approved == null) {
+                warnings += "Restored titles were kept on this device; no new updates were queued to the previous tracker account."
+            }
             if (prepared.media.preview.sourceTitles > 0) warnings += "Source connections are not copied. Install or reconnect the original sources as needed; saved title IDs and progress are kept."
             if (prepared.media.preview.renamedLists.isNotEmpty()) warnings += "Renamed incoming lists: ${prepared.media.preview.renamedLists.joinToString()}."
             RestoreSummary(settingsResult.getOrDefault(0), 0, 0, searches, logins.count,
                 warnings = warnings, libraryChanges = changed).also { summary ->
                 DiagnosticsLog.event("backup", "restore.applied", mapOf("settings" to summary.settings, "libraryChanges" to changed,
                     "searchHistory" to searches, "logins" to logins.count, "warnings" to warnings.size))
+            }
+            }
+            } finally {
+                try { if (settingsPaused) SettingsStore.resumeAfterFailedProfileSwitch() }
+                finally { LibraryStore.resumePlaybackAfterFailedProfileSwitch() }
             }
         }
     }
@@ -248,7 +274,8 @@ object BackupManager {
     }
 
     /** What taking on the unsealed logins actually achieved. */
-    private class AppliedCredentials(val count: Int, val warnings: List<String>)
+    private class AppliedCredentials(val count: Int, val warnings: List<String>,
+        val requestedList: AccountService? = null, val approvedList: TrackerSession? = null)
 
     /**
      * Take on the unsealed logins.
@@ -257,18 +284,25 @@ object BackupManager {
      * reason to abandon a restore that has already replaced the settings — so the failure comes
      * back as a warning and the rest of the backup still lands.
      */
-    private suspend fun applyCredentials(credentials: BackupCredentials?): AppliedCredentials {
+    private suspend fun applyCredentials(credentials: BackupCredentials?, adoptDeviceLibrary: Boolean = true): AppliedCredentials {
         if (credentials == null) return AppliedCredentials(0, emptyList())
         var applied = 0
+        val requested = when {
+            credentials.hasMalHandoff -> AccountService.MAL
+            credentials.hasAniList -> AccountService.ANILIST
+            else -> null
+        }
+        var approved: TrackerSession? = null
         val warnings = mutableListOf<String>()
         // AniList and MyAnimeList are one-at-a-time, and adopting either drops the other, so a file
         // should never carry both. If one somehow does, the MyAnimeList hand-off wins: it was
         // deliberate enough to require a sign-in when the backup was written, and it expires.
         if (credentials.hasMalHandoff) {
             runCatching {
-                AccountAdoption.adoptMalCode(credentials.malCode!!, credentials.malVerifier!!)
+                AccountAdoption.adoptMalCode(credentials.malCode!!, credentials.malVerifier!!, adoptDeviceLibrary)
             }.onSuccess {
                 applied++
+                approved = AccountService.captureSession()?.takeIf { it.service == AccountService.MAL }
             }.onFailure { error ->
                 DiagnosticsLog.throwable("MAL hand-off from a backup was refused", error)
                 // The age is the useful part of the explanation: MAL never says whether a code was
@@ -282,8 +316,8 @@ object BackupManager {
         } else if (credentials.hasAniList) {
             // The same path a paired phone's token takes on a television, so a restored login and
             // a paired one leave the device in exactly the same state.
-            runCatching { AccountAdoption.adoptAniList(credentials.aniListToken!!) }
-                .onSuccess { applied++ }
+            runCatching { AccountAdoption.adoptAniList(credentials.aniListToken!!, adoptDeviceLibrary) }
+                .onSuccess { applied++; approved = AccountService.captureSession()?.takeIf { it.service == AccountService.ANILIST } }
                 .onFailure { warnings += "AniList sign-in could not finish. Check the linked account before retrying." }
         }
         if (credentials.hasOpenSubtitles) {
@@ -293,7 +327,7 @@ object BackupManager {
             ) }.onSuccess { applied++ }
                 .onFailure { warnings += "OpenSubtitles sign-in could not finish. Sign in again in Settings." }
         }
-        return AppliedCredentials(applied, warnings)
+        return AppliedCredentials(applied, warnings, requested, approved)
     }
 
     /**

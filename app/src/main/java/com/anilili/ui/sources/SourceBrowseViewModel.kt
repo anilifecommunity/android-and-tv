@@ -99,6 +99,7 @@ internal class SourceBrowseViewModel(private val owner: String,
 
     init {
         viewModelScope.launch {
+            SettingsStore.awaitLoaded()
             AppGraph.mediaDatabase.physicalProgressChanges.collectLatest {
                 try {
                 val before = _state.value

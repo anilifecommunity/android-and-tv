@@ -182,6 +182,35 @@ object LibraryStore {
         }.first
     }
 
+    /** Stable lock order: AniList, MAL, Simkl POST admission, then short native transactions. */
+    internal suspend fun <T> withRestoreDeliveryFence(ticket: LibraryWriteTicket, action: suspend (LibraryWriteTicket) -> T): T {
+        val runtime = checkNotNull(nativeRuntime)
+        runtime.awaitReady(ticket)
+        return accountRequestMutexes.getValue(AccountService.ANILIST).withLock {
+            accountRequestMutexes.getValue(AccountService.MAL).withLock {
+                com.anilili.data.remote.SimklClient.withDeliveryFence {
+                    runtime.awaitReady(ticket)
+                    runtime.changeTracker { }
+                    val fresh = runtime.capture()
+                    check(fresh.account == ticket.account && fresh.tracker == ticket.tracker)
+                    action(fresh)
+                }
+            }
+        }
+    }
+
+    internal suspend fun queueRestoredTrackerChoices(plan: PreparedMediaRestore, tracker: com.anilili.data.auth.TrackerSession) {
+        val runtime = checkNotNull(nativeRuntime)
+        val ticket = runtime.capture()
+        check(ticket.account == plan.account && ticket.tracker == tracker)
+        tracker.requireCurrent()
+        runtime.mutate(ticket) { account ->
+            tracker.requireCurrent()
+            queueRestoredTrackerChoices(account, plan, SettingsStore.syncSavedToAniList.value)
+        }
+        retryPendingSavedSync()
+    }
+
     internal suspend fun <T> accountRequest(ticket: LibraryWriteTicket? = captureWriteTicket(), action: suspend () -> T): T {
         val runtime = nativeRuntime
         val captured = ticket ?: runtime?.capture()
@@ -201,7 +230,7 @@ object LibraryStore {
     }
 
     /** Credential publication and native tracker cleanup share one admission barrier. */
-    internal suspend fun <T> changeTracker(action: suspend () -> T): T {
+    internal suspend fun <T> changeTracker(requeueDeviceLists: Boolean = true, action: suspend () -> T): T {
         remoteRefreshJob?.cancel(); remoteRefreshJob = null
         val runtime = nativeRuntime
         if (runtime == null) return withContext(Dispatchers.IO) {
@@ -210,7 +239,7 @@ object LibraryStore {
             result
         }
         val seeded = _history.value.filter { it.fromRemote }.map { it.anilistId }
-        val result = runtime.changeTracker(action)
+        val result = runtime.changeTracker(requeueDeviceLists, action)
         TasteStore.clearAccount()
         seeded.filter { historyFor(it) == null }.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
         return result

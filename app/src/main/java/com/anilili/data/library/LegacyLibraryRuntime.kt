@@ -162,7 +162,7 @@ internal class LegacyLibraryRuntime(
     }
 
     /** Freeze admission before credentials change; recover the actual committed identity even on cancellation. */
-    suspend fun <T> changeTracker(action: suspend () -> T): T {
+    suspend fun <T> changeTracker(requeueDeviceLists: Boolean = true, action: suspend () -> T): T {
         val origin = awaitReady(capture())
         return withContext(Dispatchers.IO) { mutex.withLock {
             session(origin)
@@ -175,7 +175,7 @@ internal class LegacyLibraryRuntime(
                     val loaded = database.transaction(ticket.profile) {
                         val current = LibraryWriteTicket(ticket.profile, ticket.generation, accountScope(), ticket.tracker, physicalProgressOrigin())
                         verify(ticket, current)
-                        synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket))
+                        synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket), requeueDeviceLists = requeueDeviceLists)
                         val state = readState()
                         verify(ticket, current)
                         Loaded(current, state, legacyRevision + if (legacyChanged) 1 else 0)

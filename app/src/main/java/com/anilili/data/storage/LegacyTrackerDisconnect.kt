@@ -5,20 +5,20 @@ import kotlinx.serialization.json.put
 
 /** Device-local identity fence, never a credential or a portable backup/sync record. */
 internal fun MediaDatabase.Transaction.synchronizeLegacyTrackerOwner(account: AccountScope, identity: String,
-    retainOriginalSnapshot: Boolean = false): Boolean {
+    retainOriginalSnapshot: Boolean = false, requeueDeviceLists: Boolean = true): Boolean {
     requireLocalMutation(); requireAccountScope(account)
     val next = legacyLocalRow("tracker-owner") { put("identity", identity) }
     val previous = entity(LocalCollection.ANIME_LOCAL, next.key)
     if (previous == next) return false
     // Only the first rich import can establish ownership from the original profile's snapshot.
     // An already-imported database with no owner cannot safely borrow the next login's identity.
-    if (previous != null || !retainOriginalSnapshot) clearLegacyTrackerState(account)
+    if (previous != null || !retainOriginalSnapshot) clearLegacyTrackerState(account, requeueDeviceLists)
     put(next)
     return true
 }
 
 /** Provider tokens/transient views and launcher effects remain with the caller after commit. */
-internal fun MediaDatabase.Transaction.clearLegacyTrackerState(account: AccountScope): Boolean {
+internal fun MediaDatabase.Transaction.clearLegacyTrackerState(account: AccountScope, requeueDeviceLists: Boolean = true): Boolean {
     requireLocalMutation(); requireAccountScope(account)
     val state = legacyLibraryState()
     var changed = replaceLegacyRemoteCache(account, emptyList(), emptyList())
@@ -27,7 +27,7 @@ internal fun MediaDatabase.Transaction.clearLegacyTrackerState(account: AccountS
     val seeded = state.history.filter { it.fromRemote }.map { it.anilistId }.toSet()
     if (seeded.isNotEmpty() && removeLegacyHistory(account, seeded).isNotEmpty()) changed = true
     var ops = CustomListOps()
-    state.customLists.forEach { list ->
+    if (requeueDeviceLists) state.customLists.forEach { list ->
         ops = ops.created(list.name)
         list.entries.filter { it.anilistId > 0 }.forEach { ops = ops.added(list.name, it.anilistId) }
     }

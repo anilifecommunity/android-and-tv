@@ -63,6 +63,38 @@ class LibraryHistoryRuntimeIntegrationTest {
     }
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
 
+    @Test fun restoreWaitsForAnAdmittedProviderRequestAndQueuedOldRequestsCannotRunAfterItsFence() = runBlocking<Unit> {
+        runtime.initialize(source)
+        val secure = com.anilili.data.auth.SecureTokenStore(context)
+        val previous = secure.load()
+        try {
+            runtime.changeTracker { secure.save("fixture-restore-provider-session"); AuthManager.init(context) }
+            val old = runtime.capture()
+            assertNotNull(old.tracker)
+            val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+            var staleEffect = false
+            val older = async(start = CoroutineStart.UNDISPATCHED) {
+                LibraryStore.accountRequest(old) { entered.complete(Unit); release.await() }
+            }
+            withTimeout(5000) { entered.await() }
+            val restoring = async(start = CoroutineStart.UNDISPATCHED) {
+                LibraryStore.withRestoreDeliveryFence(old) { it }
+            }
+            val queued = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { LibraryStore.accountRequest(old) { staleEffect = true } }
+            }
+            assertFalse(restoring.isCompleted)
+            release.complete(Unit)
+            withTimeout(5000) { older.await(); restoring.await() }
+            val rejected = withTimeout(5000) { queued.await() }
+            assertTrue(rejected.exceptionOrNull() is StaleAccountScopeException); assertFalse(staleEffect)
+            LibraryStore.accountRequest(runtime.capture()) { assertFalse(staleEffect) }
+        } finally {
+            if (previous == null) secure.clear() else secure.save(previous)
+            AuthManager.init(context)
+        }
+    }
+
     @Test fun restorePublishesFreshClockAuthorityAndOldPhysicalTicketsCannotOverwriteAdoptedTitlesAcrossReconnect() = runBlocking<Unit> {
         runtime.initialize(source)
         val old = runtime.capture()

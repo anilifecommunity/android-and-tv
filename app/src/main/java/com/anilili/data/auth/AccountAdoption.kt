@@ -11,14 +11,16 @@ import com.anilili.data.library.LibraryStore
  * two paths.
  */
 internal object AccountAdoption {
-    suspend fun adoptAniList(token: String) {
-        LibraryStore.changeTracker {
+    suspend fun adoptAniList(token: String, adoptDeviceLibrary: Boolean = true) {
+        LibraryStore.changeTracker(requeueDeviceLists = adoptDeviceLibrary) {
             AuthManager.setToken(token)
             // Leave the previous service connected until its replacement has been stored.
             MalAuthManager.logout()
         }
-        LibraryStore.syncSavedToRemote()
-        LibraryStore.resumePendingProgress()
+        if (adoptDeviceLibrary) {
+            LibraryStore.syncSavedToRemote()
+            LibraryStore.resumePendingProgress()
+        }
     }
 
     /** The local login's own code, exchanged with the verifier it is already holding. */
@@ -32,13 +34,15 @@ internal object AccountAdoption {
     }
 
     /** A code a paired phone obtained on this device's behalf, with this device's verifier. */
-    suspend fun adoptMalCode(code: String, verifier: String) {
-        LibraryStore.changeTracker {
+    suspend fun adoptMalCode(code: String, verifier: String, adoptDeviceLibrary: Boolean = true) {
+        LibraryStore.changeTracker(requeueDeviceLists = adoptDeviceLibrary) {
             MalAuthManager.exchangeCodeWithVerifier(code, verifier)
             AuthManager.logout()
         }
-        LibraryStore.syncSavedToRemote()
-        LibraryStore.resumePendingProgress()
+        if (adoptDeviceLibrary) {
+            LibraryStore.syncSavedToRemote()
+            LibraryStore.resumePendingProgress()
+        }
     }
 
     suspend fun logout() {
