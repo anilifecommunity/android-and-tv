@@ -94,7 +94,7 @@ fun buildConfigString(value: String): String =
 
 val anilistClientId = infrastructureValue("ANILIST_CLIENT_ID", "anilistClientId")
 val malClientId = infrastructureValue("MAL_CLIENT_ID", "malClientId")
-val malRedirectUri = infrastructureValue("MAL_REDIRECT_URI", "malRedirectUri")
+val malRedirectUri = "https://localhost/"
 val simklClientId = infrastructureValue("SIMKL_CLIENT_ID", "simklClientId")
 val discordApplicationId = infrastructureValue("DISCORD_APPLICATION_ID", "discordApplicationId")
 val discordInviteUrl = infrastructureValue("DISCORD_INVITE_URL", "discordInviteUrl")
