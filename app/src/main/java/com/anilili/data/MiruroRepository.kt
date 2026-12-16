@@ -1355,9 +1355,10 @@ class MiruroRepository(
     suspend fun syncSavedAnime(mediaId: Int, saved: Boolean) = aniList.syncSavedAnime(mediaId, saved)
 
     /** Move one title on whichever anime-list service is currently signed in. */
-    suspend fun updateAnimeListStatus(anilistId: Int, status: String) {
+    suspend fun updateAnimeListStatus(anilistId: Int, status: String, explicitChoice: Boolean) {
         require(status in LIST_STATUSES) { "Unsupported anime list status: $status" }
         val service = AccountService.active ?: AnililiError.ACCOUNT_SIGN_IN_REQUIRED.raise()
+        val simkl = if (explicitChoice) com.anilili.data.remote.SimklTracker.prepareStatus(anilistId, status) else null
         when (service) {
             AccountService.ANILIST -> aniList.updateMediaListStatus(anilistId, status)
             AccountService.MAL -> {
@@ -1382,7 +1383,7 @@ class MiruroRepository(
             }
         }
         DiagnosticsLog.event("${service.label} status moved id=$anilistId status=$status")
-        com.anilili.data.remote.SimklTracker.status(anilistId, status)
+        if (explicitChoice) com.anilili.data.remote.SimklTracker.confirmStatus(anilistId, status, simkl)
     }
 
     /**
@@ -1474,6 +1475,7 @@ class MiruroRepository(
      */
     suspend fun deleteAnimeListEntry(anilistId: Int): Boolean {
         val service = AccountService.active ?: AnililiError.ACCOUNT_SIGN_IN_REQUIRED.raise()
+        val simkl = com.anilili.data.remote.SimklTracker.prepareRemoval(anilistId)
         val deleted = when (service) {
             AccountService.ANILIST -> aniList.deleteMediaListEntry(anilistId)
             AccountService.MAL -> {
@@ -1488,9 +1490,8 @@ class MiruroRepository(
             }
         }
         DiagnosticsLog.event("${service.label} entry removed id=$anilistId deleted=$deleted")
-        // Simkl mirrors the removal whether or not this account had the entry: the viewer asked for
-        // the title to be off their list, and Simkl may well have it from an earlier episode.
-        com.anilili.data.remote.SimklTracker.removed(anilistId)
+        // The same explicit user choice applies even when the primary list had no entry.
+        com.anilili.data.remote.SimklTracker.confirmRemoval(anilistId, simkl)
         return deleted
     }
 
@@ -1503,12 +1504,13 @@ class MiruroRepository(
      * services let the viewer trim it themselves from their own UI. A null [totalEpisodes]
      * (airing or announced titles that don't know their count yet) marks with status alone.
      */
-    suspend fun setAnimeWatched(anilistId: Int, watched: Boolean, totalEpisodes: Int?) {
+    suspend fun setAnimeWatched(anilistId: Int, watched: Boolean, totalEpisodes: Int?, explicitChoice: Boolean) {
         val service = AccountService.active ?: AnililiError.ACCOUNT_SIGN_IN_REQUIRED.raise()
         if (!watched) {
-            updateAnimeListStatus(anilistId, "CURRENT")
+            updateAnimeListStatus(anilistId, "CURRENT", explicitChoice)
             return
         }
+        val simkl = if (explicitChoice) com.anilili.data.remote.SimklTracker.prepareStatus(anilistId, "COMPLETED") else null
         when (service) {
             AccountService.ANILIST -> aniList.setWatched(anilistId, totalEpisodes)
             AccountService.MAL -> {
@@ -1534,7 +1536,7 @@ class MiruroRepository(
         DiagnosticsLog.event(
             "${service.label} marked watched id=$anilistId episodes=${totalEpisodes ?: "unknown"}",
         )
-        com.anilili.data.remote.SimklTracker.status(anilistId, "COMPLETED")
+        if (explicitChoice) com.anilili.data.remote.SimklTracker.confirmStatus(anilistId, "COMPLETED", simkl)
     }
 
     suspend fun syncSavedAnime(mediaIds: Collection<Int>) {

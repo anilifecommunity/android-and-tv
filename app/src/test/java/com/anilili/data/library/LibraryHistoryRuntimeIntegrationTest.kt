@@ -64,6 +64,10 @@ class LibraryHistoryRuntimeIntegrationTest {
 
     @Test fun actualFacadeCommitsSimklAloneAndItsAckSurvivesAPrimaryTrackerFenceWithoutChangingTheClock() = runBlocking<Unit> {
         profile = com.anilili.data.profiles.Profiles.storageProfileId
+        val sync = org.robolectric.util.ReflectionHelpers.getStaticField<kotlinx.coroutines.flow.MutableStateFlow<Boolean>>(
+            com.anilili.data.settings.SettingsStore::class.java, "_autoSyncAniList")
+        val originalSync = sync.value
+        sync.value = true // This fixture explicitly opts in; startup fixtures deliberately leave it off.
         val secure = com.anilili.data.auth.SecureTokenStore(context, com.anilili.data.auth.SecureTokenStore.KEY_SIMKL_TOKENS)
         secure.save(storageJson.encodeToString(com.anilili.data.auth.SimklTokens("fixture-access", "fixture-refresh",
             System.currentTimeMillis() + 3_600_000, sessionId = "fixture-native-simkl")))
@@ -72,7 +76,10 @@ class LibraryHistoryRuntimeIntegrationTest {
             runtime.initialize(source)
             val origin = requireNotNull(LibraryStore.captureWriteTicket())
             val login = requireNotNull(com.anilili.data.auth.SimklAuthManager.session())
+            assertEquals(origin.profile, login.profile)
+            assertFalse(LibraryStore.historyFor(42)!!.isEpisodeWatched(3.0))
             LibraryStore.setEpisodeWatched(42, 3.0, true, totalEpisodes = 12, ticket = origin)
+            assertTrue(LibraryStore.historyFor(42)!!.isEpisodeWatched(3.0))
             val target = LegacyTrackerTarget(LegacyProgressService.SIMKL, login.key)
             val delivery = database.transaction(profile) { pendingLegacyProgress(target).single() }
             val before = LibraryStore.history.value
@@ -85,7 +92,7 @@ class LibraryHistoryRuntimeIntegrationTest {
                 assertTrue(animeLocalRoleRows("progress-delivery").isEmpty())
             }
             assertFalse(LibraryStore.settleSimklProgress(delivery, origin))
-        } finally { secure.clear(); com.anilili.data.auth.SimklAuthManager.init(context, client) }
+        } finally { sync.value = originalSync; secure.clear(); com.anilili.data.auth.SimklAuthManager.init(context, client) }
     }
 
     @Test fun theActualPlaybackFacadeKeepsThePhysicalClockWhenItsOriginalTrackerChanges() = runBlocking<Unit> {

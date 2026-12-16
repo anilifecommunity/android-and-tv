@@ -196,9 +196,9 @@ fun AnimeListActionsDialog(
             runCatching {
                 LibraryStore.accountRequest(libraryTicket) {
                     if (status == "COMPLETED" && completedMarksWatched) {
-                        AppGraph.repository.setAnimeWatched(anilistId, true, totalEpisodes)
+                        AppGraph.repository.setAnimeWatched(anilistId, true, totalEpisodes, explicitChoice = true)
                     } else {
-                        AppGraph.repository.updateAnimeListStatus(anilistId, status)
+                        AppGraph.repository.updateAnimeListStatus(anilistId, status, explicitChoice = true)
                     }
                     LibraryStore.confirmRemoteListChange(anilistId, status, libraryTicket, planningEntry = listEntry)
                 }

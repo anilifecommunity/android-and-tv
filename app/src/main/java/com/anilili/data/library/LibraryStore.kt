@@ -188,7 +188,7 @@ object LibraryStore {
             // Admission can change while this request waits for the provider's mutex. A stable
             // credential identity alone does not authorize an old native-generation callback.
             if (runtime != null) runtime.awaitReady(requireNotNull(captured))
-            val result = com.anilili.data.auth.withTrackerSession(tracker, action)
+            val result = withContext(LibraryRequestContext(captured)) { com.anilili.data.auth.withTrackerSession(tracker, action) }
             if (runtime != null) runtime.awaitReady(requireNotNull(captured))
             return result
         }
@@ -523,6 +523,7 @@ object LibraryStore {
 
     /** Also called by startup/foreground recovery: WorkManager only wakes an already durable event. */
     internal fun resumePendingProgress(ticket: LibraryWriteTicket? = captureWriteTicket()) {
+        resumePendingSimklIntents(ticket)
         val runtime = nativeRuntime ?: return
         val captured = ticket ?: runtime.capture()
         scope.launch {
@@ -576,6 +577,67 @@ object LibraryStore {
             if (retryState == null) acknowledgeLegacyProgress(account, delivery)
             else retryLegacyProgress(account, delivery, retryState)
         } }
+    }
+
+    /** Persist before a primary-provider side effect; failure leaves a blocked, reviewable choice. */
+    internal suspend fun prepareSimklIntent(animeId: Int, operation: String, value: String): PreparedTrackerIntent? {
+        val runtime = nativeRuntime ?: return null
+        if (animeId <= 0) return null
+        val ticket = kotlinx.coroutines.currentCoroutineContext()[LibraryRequestContext]?.ticket ?: runtime.capture()
+        val trackerContext = kotlinx.coroutines.currentCoroutineContext()[com.anilili.data.auth.TrackerRequestContext]
+        if (trackerContext != null && trackerContext.session != ticket.tracker) throw StaleAccountScopeException()
+        val simkl = com.anilili.data.auth.SimklAuthManager.session()?.takeIf { it.profile == ticket.profile } ?: return null
+        simkl.requireCurrent()
+        val intent = runtime.mutate(ticket) { account -> queueLegacyTrackerIntent(account, animeId,
+            LegacyTrackerTarget(LegacyProgressService.SIMKL, simkl.key), operation, value, prepared = true) }
+        return PreparedTrackerIntent(ticket, intent)
+    }
+
+    internal suspend fun activateSimklIntent(prepared: PreparedTrackerIntent?) {
+        if (prepared == null) return
+        val activated = requireNotNull(nativeRuntime).mutate(prepared.ticket) { account ->
+            if (!changeLegacyTrackerIntent(account, prepared.intent, LegacyIntentState.PENDING)) false
+            else {
+                cancelLegacyProgress(account, prepared.intent.target, prepared.intent.animeId)
+                true
+            }
+        }
+        if (activated) resumePendingSimklIntents(prepared.ticket)
+    }
+
+    internal suspend fun queuedSimklIntent(id: String, identity: String, ticket: LibraryWriteTicket): LegacyTrackerIntent? {
+        val runtime = requireNotNull(nativeRuntime)
+        return runtime.withPhysicalTicket(ticket) { current -> runtime.inspect(current) {
+            legacyTrackerIntent(id, LegacyTrackerTarget(LegacyProgressService.SIMKL, identity))
+        } }
+    }
+
+    internal suspend fun settleSimklIntent(intent: LegacyTrackerIntent, ticket: LibraryWriteTicket,
+        state: LegacyIntentState? = null): Boolean {
+        require(intent.target.service == LegacyProgressService.SIMKL)
+        val runtime = requireNotNull(nativeRuntime)
+        return runtime.withPhysicalTicket(ticket) { current -> runtime.mutate(current) { account ->
+            changeLegacyTrackerIntent(account, intent, state, attempt = state != null)
+        } }
+    }
+
+    internal fun resumePendingSimklIntents(ticket: LibraryWriteTicket? = captureWriteTicket()) {
+        val runtime = nativeRuntime ?: return
+        val captured = ticket ?: runtime.capture()
+        scope.launch {
+            try {
+                SettingsStore.awaitLoaded()
+                val simkl = com.anilili.data.auth.SimklAuthManager.session() ?: return@launch
+                val origin = com.anilili.data.remote.SimklWorkOrigin.forTicket(captured, simkl) ?: return@launch
+                val pending = runtime.inspect(captured) {
+                    pendingLegacyTrackerIntents(LegacyTrackerTarget(LegacyProgressService.SIMKL, simkl.key))
+                }
+                pending.filter { it.operation != "saved" || SettingsStore.syncSavedToAniList.value }.forEach {
+                    com.anilili.data.remote.SimklSyncWorker.enqueueIntent(appContext, origin, it)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Pending tracker choices could not be scheduled", error) }
+        }
     }
 
     fun historyFor(anilistId: Int): HistoryEntry? = _history.value.firstOrNull { it.anilistId == anilistId }
@@ -672,16 +734,18 @@ object LibraryStore {
         if (runtime == null) return withContext(Dispatchers.IO) { toggleWatchlistLegacy(entry) }
         val captured = ticket ?: runtime.capture()
         val sync = SettingsStore.syncSavedToAniList.value
-        val saved = runtime.mutate(captured) { account ->
+        val simkl = if (sync) progressTargets(captured, respectPreferences = false).firstOrNull { it.service == LegacyProgressService.SIMKL } else null
+        runtime.mutate(captured) { account ->
             val saved = legacyLibraryState().watchlist.none { it.anilistId == entry.anilistId }
             changeLegacySaves(account, if (saved) listOf(entry) else emptyList(), if (saved) emptySet() else setOf(entry.anilistId), sync)
+            if (simkl != null && entry.anilistId > 0) queueLegacyTrackerIntent(account, entry.anilistId, simkl, "saved", saved.toString())
             saved
         }
         scope.launch {
             try {
                 runtime.awaitReady(captured)
                 ReleaseSyncScheduler.runNow(appContext)
-                if (sync && entry.anilistId > 0) com.anilili.data.remote.SimklTracker.saved(entry.anilistId, saved)
+                resumePendingSimklIntents(captured)
                 retryPendingSavedSync()
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Exception) { DiagnosticsLog.throwable("Saved title follow-up failed", error) }
@@ -740,6 +804,7 @@ object LibraryStore {
 
     /** Push the whole device watchlist to whichever list service is signed in. */
     fun syncSavedToRemote() {
+        resumePendingSimklIntents()
         val service = AccountService.active ?: return
         if (!SettingsStore.syncSavedToAniList.value) return
         val runtime = nativeRuntime
@@ -1257,7 +1322,6 @@ object LibraryStore {
                 runtime.awaitReady(captured)
                 cleanup.first.forEach { WatchNextManager.remove(appContext, it) }
                 if (cleanup.second) {
-                    if (anilistId > 0 && SettingsStore.syncSavedToAniList.value) com.anilili.data.remote.SimklTracker.saved(anilistId, keepsSave)
                     ReleaseSyncScheduler.runNow(appContext)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }

@@ -212,7 +212,7 @@ fun WatchedToggleButton(
                 runCatching {
                     val status = if (target) "COMPLETED" else "CURRENT"
                     LibraryStore.accountRequest(ticket) {
-                        AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes)
+                        AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes, explicitChoice = true)
                         LibraryStore.confirmRemoteListChange(anilistId, status, ticket)
                     }
                     LibraryStore.refreshRemoteLibrary(force = true)

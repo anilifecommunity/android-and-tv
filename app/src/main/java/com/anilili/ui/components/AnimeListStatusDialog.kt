@@ -74,7 +74,7 @@ fun AnimeListStatusDialog(
         scope.launch {
             runCatching {
                     LibraryStore.accountRequest(ticket) {
-                        AppGraph.repository.updateAnimeListStatus(anilistId, status)
+                        AppGraph.repository.updateAnimeListStatus(anilistId, status, explicitChoice = true)
                         LibraryStore.confirmRemoteListChange(anilistId, status, ticket,
                             planningEntry = com.anilili.data.library.WatchlistEntry(anilistId, title, artworkUrl))
                     }

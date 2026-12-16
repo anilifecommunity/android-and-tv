@@ -27,6 +27,7 @@ private val legacyRoleFields = mapOf(
     "tracker-owner" to setOf("identity"),
     "progress-event" to animeFields + setOf("eventId", "unitId", "progress", "totalEpisodes", "createdAt"),
     "progress-delivery" to setOf("eventId", "service", "identity", "attempts", "state"),
+    "tracker-intent" to animeFields + setOf("intentId", "service", "identity", "operation", "value", "createdAt", "attempts", "state"),
 ).mapValues { (_, fields) -> fields + "role" }
 
 internal val LEGACY_LOCAL_FIELDS = legacyRoleFields.values.flatten().toSet()
@@ -106,6 +107,24 @@ internal fun legacyLocalKey(value: JsonObject): String {
             nonnegative("attempts")
             require(state.isString && state.content in setOf("PENDING", "UNMAPPED", "RECONNECT"))
             "$role:${eventId.content}:${service.content}"
+        }
+        "tracker-intent" -> {
+            require(id != null && id > 0)
+            val intent = value.getValue("intentId").jsonPrimitive
+            val service = value.getValue("service").jsonPrimitive
+            val identity = value.getValue("identity").jsonPrimitive
+            val operation = value.getValue("operation").jsonPrimitive
+            val content = value.getValue("value").jsonPrimitive
+            val state = value.getValue("state").jsonPrimitive
+            val created = value.getValue("createdAt").jsonPrimitive
+            require(intent.isString && PROGRESS_EVENT_PATTERN.matches(intent.content))
+            require(service.isString && service.content in LegacyProgressService.entries.map { it.name })
+            require(identity.isString && TRACKER_KEY_PATTERN.matches(identity.content))
+            require(operation.isString && content.isString && validTrackerIntent(operation.content, content.content))
+            require(state.isString && state.content in LegacyIntentState.entries.map { it.name })
+            require(!created.isString && created.longOrNull?.let { it >= 0 } == true)
+            nonnegative("attempts")
+            "$role:${intent.content}"
         }
         "member" -> "$role:${value.getValue("parentId").jsonPrimitive.content}:$id"
         "list-alias" -> "$role:${nameKey()}"

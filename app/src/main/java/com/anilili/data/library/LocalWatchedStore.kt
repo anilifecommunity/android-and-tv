@@ -143,7 +143,18 @@ object LocalWatchedStore {
         val runtime = nativeRuntime
         if (runtime == null) return withContext(Dispatchers.IO) { setWatchedLegacy(entry, watched) }
         val queueSaved = AccountService.active != null && SettingsStore.syncSavedToAniList.value
-        runtime.mutate(ticket ?: runtime.capture()) { account -> editLegacyWatched(account, entry, watched, true, queueSaved) }
+        val captured = ticket ?: runtime.capture()
+        val simkl = com.anilili.data.auth.SimklAuthManager.session()?.takeIf { it.profile == captured.profile }
+        val changed = runtime.mutate(captured) { account ->
+            val edited = editLegacyWatched(account, entry, watched, true, queueSaved)
+            if (edited && simkl != null && entry.anilistId > 0) {
+                val target = LegacyTrackerTarget(LegacyProgressService.SIMKL, simkl.key)
+                cancelLegacyProgress(account, target, entry.anilistId)
+                queueLegacyTrackerIntent(account, entry.anilistId, target, "status", if (watched) "COMPLETED" else "CURRENT")
+            }
+            edited
+        }
+        if (changed) LibraryStore.resumePendingSimklIntents(captured)
     }
 
     suspend fun importEntries(imported: List<WatchedEntry>, ticket: LibraryWriteTicket? = null): Int {
@@ -248,7 +259,7 @@ object LocalWatchedStore {
                     try {
                         if (runtime != null) runtime.awaitReady(requireNotNull(captured))
                         LibraryStore.accountRequest(captured) {
-                            AppGraph.repository.setAnimeWatched(entry.anilistId, true, entry.episodes)
+                            AppGraph.repository.setAnimeWatched(entry.anilistId, true, entry.episodes, explicitChoice = false)
                             if (runtime != null) runtime.mutate(requireNotNull(captured)) { account ->
                                 val state = legacyLibraryState()
                                 replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == entry.anilistId } +
