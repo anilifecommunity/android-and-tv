@@ -55,6 +55,7 @@ class MalClientTest {
         assertEquals("PATCH", request.method)
         assertEquals("/v2/anime/62331/my_list_status", request.path)
         assertEquals("Bearer test-token", request.getHeader("Authorization"))
+        assertEquals("no-store", request.getHeader("Cache-Control"))
         val form = request.body.readUtf8()
         assertTrue(form.contains("num_watched_episodes=1"))
         assertTrue(form.contains("status=watching"))

@@ -142,6 +142,7 @@ import com.anilili.data.settings.SKIP_BUTTON_MAX_SECONDS
 import com.anilili.data.settings.SKIP_BUTTON_MIN_SECONDS
 import com.anilili.R
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.settings.ContentMode
 import com.anilili.data.settings.SourceFilterLanguage
 import com.anilili.data.settings.SubtitleSearchLanguage
 import com.anilili.data.settings.ThemeAccent
@@ -222,8 +223,6 @@ import com.anilili.ui.theme.wallpaperAccentAvailable
 import com.anilili.ui.theme.wallpaperSeed
 import com.anilili.ui.watch.PlaybackSpeeds
 import com.anilili.ui.watch.formatPlaybackSpeed
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -318,6 +317,7 @@ private enum class SettingsPicker {
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
+    onSourcesClick: () -> Unit,
     modifier: Modifier = Modifier,
     vm: ProfileViewModel = viewModel(),
 ) {
@@ -406,9 +406,14 @@ fun SettingsScreen(
     val releaseNotifications by SettingsStore.releaseNotifications.collectAsState()
     val announcements by SettingsStore.announcements.collectAsState()
     val automaticDiagnostics by DiagnosticsUploadManager.automatic.collectAsState()
+    val incognito by com.anilili.data.privacy.IncognitoMode.active.collectAsState()
+    var incognitoBusy by remember { mutableStateOf(false) }
+    var incognitoError by remember { mutableStateOf(false) }
     val diagnosticDetail by SettingsStore.diagnosticDetail.collectAsState()
     val diagnosticsUploadStatus by DiagnosticsUploadManager.status.collectAsState()
     val hideAdultContent by SettingsStore.hideAdultContent.collectAsState()
+    val contentAvailability by SettingsStore.contentAvailability.collectAsState()
+    val contentProfileId by com.anilili.data.profiles.Profiles.activeId.collectAsState()
     val hideAiringTomorrowFromContinue by SettingsStore.hideAiringTomorrowFromContinue.collectAsState()
     val blurEpisodeImages by SettingsStore.blurEpisodeImages.collectAsState()
     val showSeriesLogos by SettingsStore.showSeriesLogos.collectAsState()
@@ -433,6 +438,22 @@ fun SettingsScreen(
     val badgedSections = if (pendingUpdate != null) setOf("app") else emptySet()
     val profile = (profileState as? UiState.Success<AniListProfile>)?.data
     val scope = rememberCoroutineScope()
+    var optionalContentSaving by remember(contentProfileId) { mutableStateOf(false) }
+    var optionalContentError by remember(contentProfileId) { mutableStateOf<String?>(null) }
+    fun setOptionalContent(mode: ContentMode, enabled: Boolean) {
+        if (optionalContentSaving) return
+        optionalContentSaving = true; optionalContentError = null
+        val profile = contentProfileId ?: "default"
+        scope.launch {
+            try { SettingsStore.setContentModeEnabled(mode, enabled, profile) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { optionalContentError = "The content setting could not be saved. Check storage, then retry." }
+            finally { optionalContentSaving = false }
+        }
+    }
+    val historyTicket = remember { LibraryStore.captureWriteTicket() }
+    var historyClearing by remember { mutableStateOf(false) }
+    var historyClearError by remember { mutableStateOf<String?>(null) }
     val perScreen = remember { SettingsScreenState() }
     var pendingMalExport by perScreen.pendingMalExport
     var malExportBusy by perScreen.malExportBusy
@@ -443,6 +464,8 @@ fun SettingsScreen(
     var malImportJob by perScreen.malImportJob
     var loginService by perScreen.loginService
     var tvPairingVisible by perScreen.tvPairingVisible
+    var browserDeviceLinkVisible by perScreen.browserDeviceLinkVisible
+    var tvLocalPairingVisible by perScreen.tvLocalPairingVisible
     var diagnosticsMessage by perScreen.diagnosticsMessage
     var diagnosticsBusy by perScreen.diagnosticsBusy
     var diagnosticsDialogVisible by perScreen.diagnosticsDialogVisible
@@ -478,8 +501,6 @@ fun SettingsScreen(
     var restoreBusy by perScreen.restoreBusy
     var restoreMessage by perScreen.restoreMessage
     var restoreTone by perScreen.restoreTone
-    var restorePassphrase by perScreen.restorePassphrase
-    var restorePassphraseError by perScreen.restorePassphraseError
     var pendingDownloadDestination by perScreen.pendingDownloadDestination
     var downloadDestinationMessage by perScreen.downloadDestinationMessage
     val downloadLocation by DownloadLocations.selected(context).collectAsState()
@@ -1001,6 +1022,16 @@ fun SettingsScreen(
 
     // Signing a television in from this phone — the same flow as the one on My List's sign-in card
     // and account sheet. It lived only there, and a viewer looking for it went to Settings first.
+    if (tvLocalPairingVisible) {
+        com.anilili.ui.pairing.TvPairingScreen(
+            onFinished = { tvLocalPairingVisible = false }, onCancel = { tvLocalPairingVisible = false })
+        return
+    }
+    if (browserDeviceLinkVisible) {
+        com.anilili.ui.pairing.BrowserDeviceLinkDialog(
+            onDismiss = { browserDeviceLinkVisible = false },
+            onUsePhonePairing = { browserDeviceLinkVisible = false; tvLocalPairingVisible = true })
+    }
     if (tvPairingVisible) {
         PhonePairingScreen(
             onFinished = { tvPairingVisible = false },
@@ -1181,50 +1212,6 @@ fun SettingsScreen(
         }
     }
 
-    fun applyRestore(document: BackupDocument, passphrase: String) {
-        restoreMessage = null
-        restoreTone = MidnightNoticeTone.SUCCESS
-        restorePassphraseError = null
-        restoreBusy = true
-        scope.launch {
-            try {
-                val summary = BackupManager.restore(document, passphrase.takeIf { it.isNotBlank() })
-                pendingRestore = null
-                restorePassphrase = ""
-                // A refused credential is reported alongside what did land, not instead of it:
-                // the restore worked, one part of it did not, and both facts matter.
-                restoreTone = if (summary.warnings.isEmpty()) {
-                    MidnightNoticeTone.SUCCESS
-                } else {
-                    MidnightNoticeTone.WARNING
-                }
-                restoreMessage = buildString {
-                    append(
-                        if (summary.isEmpty) {
-                            "This device already matches that backup"
-                        } else {
-                            "Restored ${summary.describe()}"
-                        },
-                    )
-                    summary.warnings.forEach { append(". $it") }
-                }
-            } catch (error: Exception) {
-                // A mistyped passphrase is the one failure the viewer can fix without starting
-                // over, so it is reported inside the dialog and the dialog stays put. Nothing has
-                // been written at that point: the seal is opened before the restore begins.
-                if (document.credentials != null) {
-                    restorePassphraseError = error.message ?: "Restore failed"
-                } else {
-                    pendingRestore = null
-                    restoreTone = MidnightNoticeTone.ERROR
-                    restoreMessage = error.message ?: "Restore failed"
-                }
-            } finally {
-                restoreBusy = false
-            }
-        }
-    }
-
     CompiledSeparately {
     if (backupOptionsVisible) {
         BackupOptionsDialog(
@@ -1266,68 +1253,15 @@ fun SettingsScreen(
     }
 
     pendingRestore?.let { document ->
-        val saved = remember(document) {
-            document.createdAt.takeIf { it > 0L }?.let { millis ->
-                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
-            }
-        }
-        val sealedServices = document.credentials?.services.orEmpty()
-        MidnightConfirmDialog(
-            kicker = "Data",
-            title = "Restore this backup?",
-            body = buildString {
-                append("It holds ${document.describe()}")
-                if (saved != null) append(", saved $saved")
-                if (document.appVersion.isNotBlank()) append(" from v${document.appVersion}")
-                append(
-                    ". Your settings are replaced by the file's; saved anime and Continue Watching " +
-                        "are added to what is already on this device.",
-                )
-                if (sealedServices.isEmpty()) {
-                    append(" Signed-in accounts are left alone — this backup carries no logins.")
-                } else {
-                    val names = sealedServices.joinToString(" and ") { BackupCredentials.label(it) }
-                    append(" It also carries a $names login, which replaces whichever account is signed in here.")
-                    if (BackupCredentials.SERVICE_MAL in sealedServices) {
-                        append(
-                            " The MyAnimeList part is a one-time sign-in made for this device and " +
-                                "expires quickly, so it may already be spent.",
-                        )
-                    }
-                }
-            },
-            confirmText = "Restore",
-            confirmEnabled = !restoreBusy,
-            onConfirm = { applyRestore(document, restorePassphrase) },
-            onDismiss = {
+        BackupRestoreDialog(document = document, busy = restoreBusy,
+            onBusyChange = { restoreBusy = it },
+            onDismiss = { pendingRestore = null },
+            onRestored = { summary ->
                 pendingRestore = null
-                restorePassphrase = ""
-                restorePassphraseError = null
-            },
-            details = if (sealedServices.isEmpty()) {
-                null
-            } else {
-                {
-                    OutlinedTextField(
-                        value = restorePassphrase,
-                        onValueChange = {
-                            restorePassphrase = it
-                            restorePassphraseError = null
-                        },
-                        label = { Text("Backup passphrase") },
-                        enabled = !restoreBusy,
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                    )
-                    restorePassphraseError?.let {
-                        MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR)
-                    }
-                    MidnightHelper(
-                        "Leave it blank to restore everything except the logins.",
-                    )
+                restoreTone = if (summary.warnings.isEmpty()) MidnightNoticeTone.SUCCESS else MidnightNoticeTone.WARNING
+                restoreMessage = buildString {
+                    append(if (summary.isEmpty) "This device already matches that backup" else "Restored ${summary.describe()}")
+                    summary.warnings.forEach { append(". $it") }
                 }
             },
         )
@@ -1431,8 +1365,8 @@ fun SettingsScreen(
         SettingsPicker.DEFAULT_QUALITY -> MidnightChoicePicker(
             kicker = "Player",
             title = "Default quality",
-            explanation = "Picked automatically when an episode starts. Data Saver caps playback " +
-                "at 360p when possible and otherwise uses the closest available low resolution.",
+            explanation = "Resolution choices select that quality when each episode or movie starts, using the closest available quality when needed. " +
+                "Auto and Highest adapt to the connection. Data Saver adapts up to 360p when possible.",
             options = DefaultQuality.entries,
             selected = defaultQuality,
             label = { it.label },
@@ -2191,7 +2125,7 @@ fun SettingsScreen(
                 item(key = "Skip button") {
                     MidnightSettingSwitchRow(
                         title = "Skip button",
-                        description = "A one-press jump on the controls when a show has no skip timings",
+                        description = "Show the fixed +${skipButtonSeconds}s jump when no timed skip applies",
                         checked = showSkipButton,
                         onCheckedChange = SettingsStore::setShowSkipButton,
                     )
@@ -2453,6 +2387,10 @@ fun SettingsScreen(
             }
 
             settingsSection("servers", openSectionId) {
+                item(key = "Sources and repositories") {
+                    MidnightSettingRow(title = "Sources and repositories", description = "Installed sources, signed repositories and source choices",
+                        value = "Manage", onClick = onSourcesClick)
+                }
                 item(key = "Enabled servers") {
                     MidnightSettingRow(
                         title = "Enabled servers",
@@ -2526,7 +2464,7 @@ fun SettingsScreen(
                         title = "AniList",
                         description = when {
                             token != null -> "The active list service"
-                            malLoggedIn -> "Signing in switches list sync to AniList"
+                            malLoggedIn -> "Connect alongside MyAnimeList; choose completion updates below"
                             else -> "Your lists and episode progress, on every device"
                         },
                         connected = token != null,
@@ -2539,7 +2477,8 @@ fun SettingsScreen(
                         title = "MyAnimeList",
                         description = when {
                             malLoggedIn && token == null -> "The active list service"
-                            token != null -> "Signing in switches list sync to MyAnimeList"
+                            malLoggedIn -> "Connected alongside AniList; completion updates are independent"
+                            token != null -> "Connect alongside AniList; choose completion updates below"
                             else -> "Your lists and episode progress, on every device"
                         },
                         connected = malLoggedIn,
@@ -2558,6 +2497,10 @@ fun SettingsScreen(
                         )
                     }
                 }
+                if (device.isTv) item(key = "Anilife browser device link") {
+                    MidnightSettingRow("Anilife account linking", description = "Linking options for this TV; guest use stays available",
+                        onClick = { browserDeviceLinkVisible = true })
+                }
                 item(key = "Sync episode progress") {
                     MidnightSettingSwitchRow(
                         title = "Sync episode progress",
@@ -2566,6 +2509,10 @@ fun SettingsScreen(
                         onCheckedChange = SettingsStore::setAutoSyncAniList,
                     )
                 }
+                item(key = "AniList completion destination") { TrackerCompletionSettingRow(AccountService.ANILIST, token != null) }
+                item(key = "MAL completion destination") { TrackerCompletionSettingRow(AccountService.MAL, malLoggedIn) }
+                if (token != null) item(key = "Disconnect AniList") { TrackerDisconnectSettingRow(AccountService.ANILIST) { vm.loadIfLoggedIn() } }
+                if (malLoggedIn) item(key = "Disconnect MAL") { TrackerDisconnectSettingRow(AccountService.MAL) { vm.loadIfLoggedIn() } }
                 item(key = "Sync watchlist with Planning") {
                     MidnightSettingSwitchRow(
                         title = "Sync watchlist with Planning",
@@ -2576,6 +2523,9 @@ fun SettingsScreen(
                 }
                 // Beside the list service rather than one of them: see SimklSettingRow.
                 item(key = "Simkl") { SimklSettingRow() }
+                item(key = "Pending tracker updates") { TrackerReviewSettingRow() }
+                item(key = "External-player results") { ExternalResultSettingRow() }
+                item(key = "Upload local watched marks") { LocalWatchedUploadSettingRow() }
                 if (malLoggedIn) {
                     item(key = "MyAnimeList tags as lists") {
                         MidnightSettingRow(
@@ -2673,6 +2623,27 @@ fun SettingsScreen(
             }
 
             settingsSection("content", openSectionId) {
+                item { MidnightHelper("Anime is always available. Enable the additional content modes you want to use.") }
+                item(key = "Movies & TV") {
+                    MidnightSettingSwitchRow(
+                        title = "Movies & TV",
+                        description = "Show non-anime movies and series in the content menu",
+                        checked = contentAvailability.moviesAndTv,
+                        busy = optionalContentSaving,
+                        onCheckedChange = { setOptionalContent(ContentMode.MOVIE_TV, it) },
+                    )
+                }
+                item(key = "Comics") {
+                    MidnightSettingSwitchRow(
+                        title = "Comics",
+                        description = "Show manga, manhwa, manhua, webtoons and comics in the content menu",
+                        checked = contentAvailability.comics,
+                        busy = optionalContentSaving,
+                        onCheckedChange = { setOptionalContent(ContentMode.COMICS, it) },
+                    )
+                }
+                if (optionalContentSaving) item { MidnightInlineNotice("Saving content preference…") }
+                optionalContentError?.let { message -> item { MidnightInlineNotice(message, tone = MidnightNoticeTone.ERROR) } }
                 item(key = "Hide adult content") {
                     MidnightSettingSwitchRow(
                         title = "Hide adult content",
@@ -3052,6 +3023,22 @@ fun SettingsScreen(
             }
 
             settingsSection("data", openSectionId) {
+                item(key = "Incognito") {
+                    MidnightSettingSwitchRow(
+                        title = "Incognito",
+                        description = "Pause automatic search, viewing and reading history, progress, tracker updates and presence. Manual edits and diagnostics choices stay available.",
+                        checked = incognito,
+                        enabled = !incognitoBusy,
+                        onCheckedChange = { value -> scope.launch {
+                            incognitoBusy = true
+                            try { incognitoError = !com.anilili.data.privacy.IncognitoMode.set(value) }
+                            finally { incognitoBusy = false }
+                        } },
+                    )
+                }
+                if (incognitoError) item {
+                    MidnightInlineNotice("The privacy choice could not be saved. Incognito remains on. Check storage and try again.")
+                }
                 item(key = "Back up to a file") {
                     MidnightSettingRow(
                         title = "Back up to a file",
@@ -3160,11 +3147,23 @@ fun SettingsScreen(
                     MidnightSettingRow(
                         title = "Clear viewing history",
                         description = "Empties Continue Watching on this device",
-                        enabled = history.isNotEmpty(),
+                        enabled = history.isNotEmpty() && !historyClearing,
+                        busy = historyClearing,
                         danger = true,
-                        onClick = LibraryStore::clearHistory,
+                        onClick = {
+                            if (!historyClearing) {
+                                historyClearing = true; historyClearError = null
+                                scope.launch {
+                                    try { LibraryStore.clearHistory(historyTicket) }
+                                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                                    catch (_: Exception) { historyClearError = "Viewing history could not be cleared. Check storage, then retry." }
+                                    finally { historyClearing = false }
+                                }
+                            }
+                        },
                     )
                 }
+                historyClearError?.let { message -> item { MidnightInlineNotice(message, tone = MidnightNoticeTone.ERROR) } }
             }
 
             settingsSection("app", openSectionId) {
@@ -4198,6 +4197,8 @@ private class SettingsScreenState {
     val malImportJob = mutableStateOf<Job?>(null)
     val loginService = mutableStateOf<AccountService?>(null)
     val tvPairingVisible = mutableStateOf(false)
+    val browserDeviceLinkVisible = mutableStateOf(false)
+    val tvLocalPairingVisible = mutableStateOf(false)
     val diagnosticsMessage = mutableStateOf<String?>(null)
     val diagnosticsBusy = mutableStateOf(false)
     val diagnosticsDialogVisible = mutableStateOf(false)
@@ -4228,8 +4229,6 @@ private class SettingsScreenState {
     val restoreBusy = mutableStateOf(false)
     val restoreMessage = mutableStateOf<String?>(null)
     val restoreTone = mutableStateOf(MidnightNoticeTone.SUCCESS)
-    val restorePassphrase = mutableStateOf("")
-    val restorePassphraseError = mutableStateOf<String?>(null)
     val pendingDownloadDestination = mutableStateOf<DownloadDestination?>(null)
     val downloadDestinationMessage = mutableStateOf<String?>(null)
     val downloadLocationOptions = mutableStateOf<List<DownloadLocationOption>>(emptyList())

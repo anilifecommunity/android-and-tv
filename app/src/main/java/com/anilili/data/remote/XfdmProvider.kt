@@ -31,9 +31,8 @@ import okhttp3.Request
  * That matters twice over, because neither of the usual matching routes works here:
  *  - AniList carries no Chinese title at all, so there is nothing to search this site with until
  *    the Bangumi join has run. A title the join did not place is simply unavailable here.
- *  - [NativeProviderParsers.normalize] reduces to `[^a-z0-9]`, which erases CJK completely. Every
- *    shared title scorer built on it compares two empty strings for these names and would score
- *    unrelated shows as identical. None of them is used below.
+ *  - A shared title score cannot confirm a Bangumi identity. This provider keeps its exact subject
+ *    id check even though the shared normalizer now retains CJK; no fuzzy scorer is used below.
  *
  * Searching by [KonohaBangumi.name_cn] alone is not enough either: sites title a page with whatever
  * name their uploader used. `search_names` carries Bangumi's aliases for exactly that reason.

@@ -47,6 +47,7 @@ internal fun AnimeScoreDialog(
     val scores by LibraryStore.remoteScores.collectAsState()
     val current = scores[anilistId]
     val scope = rememberCoroutineScope()
+    val ticket = remember(anilistId) { LibraryStore.captureWriteTicket() }
     var busyScore by remember(anilistId) { mutableStateOf<Int?>(null) }
     var errorMessage by remember(anilistId) { mutableStateOf<String?>(null) }
     val busy = busyScore != null
@@ -58,12 +59,16 @@ internal fun AnimeScoreDialog(
         errorMessage = null
         DiagnosticsLog.event("List score requested service=${service.label} id=$anilistId score=$score")
         scope.launch {
-            runCatching { AppGraph.repository.updateAnimeListScore(anilistId, score) }
-                .onSuccess {
-                    LibraryStore.updateRemoteScore(anilistId, score)
+            runCatching {
+                LibraryStore.accountRequest(ticket) {
+                    AppGraph.repository.updateAnimeListScore(anilistId, score)
+                    LibraryStore.updateRemoteScore(anilistId, score, ticket)
+                }
+            }.onSuccess {
                     onDismiss()
                 }
                 .onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
                     errorMessage = error.toFailure(
                         AnililiError.ACCOUNT_SCORE_UPDATE_FAILED,
                         service.label,

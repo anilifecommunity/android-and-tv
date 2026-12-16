@@ -34,7 +34,8 @@ import kotlinx.serialization.json.JsonObject
 @Serializable
 data class BackupDocument(
     val format: String = AppBackup.FORMAT,
-    val version: Int = AppBackup.VERSION,
+    // Versionless historical files are v1. The v2 writer must select its version explicitly.
+    val version: Int = 1,
     /** Epoch millis, shown to the viewer before a restore so they can tell two files apart. */
     val createdAt: Long = 0L,
     val appVersion: String = "",
@@ -53,11 +54,13 @@ data class BackupDocument(
      * they reach another device; once an account holds them they are its Completed, not these.
      */
     val watched: List<com.anilili.data.library.WatchedEntry> = emptyList(),
+    /** Version2 typed media graph; includes retained novels and exact local reading/video positions. */
+    val media: MediaBackup? = null,
     /** Present only when the viewer asked for logins and set a passphrase. */
     val credentials: SealedCredentials? = null,
 ) {
     /** "31 settings · 12 saved · 8 continue watching", skipping whatever the file has none of. */
-    fun describe(): String = describeCounts(
+    fun describe(): String = listOfNotNull(describeCounts(
         settings = settings.size,
         watchlist = watchlist.size,
         history = history.size,
@@ -65,7 +68,7 @@ data class BackupDocument(
         logins = credentials?.services.orEmpty().size,
         customLists = customLists.size,
         watched = watched.size,
-    )
+    ).takeUnless { it == "nothing" }, media?.describe()?.takeIf { it.isNotEmpty() }).joinToString(" · ").ifEmpty { "nothing" }
 
     /**
      * What the sealed section is bound to.
@@ -175,12 +178,16 @@ data class RestoreSummary(
      * hand-off MAL refused, say. Anything the whole restore depends on throws instead.
      */
     val warnings: List<String> = emptyList(),
+    val libraryChanges: Int = 0,
 ) {
     val isEmpty: Boolean
         get() = settings == 0 && watchlist == 0 && history == 0 && searchHistory == 0 && logins == 0 &&
-            customLists == 0 && watched == 0
+            customLists == 0 && watched == 0 && libraryChanges == 0
 
-    fun describe(): String = describeCounts(settings, watchlist, history, searchHistory, logins, customLists, watched)
+    fun describe(): String = listOfNotNull(
+        describeCounts(settings, watchlist, history, searchHistory, logins, customLists, watched).takeUnless { it == "nothing" },
+        libraryChanges.takeIf { it > 0 }?.let { "$it library change${plural(it)}" },
+    ).joinToString(" · ").ifEmpty { "nothing" }
 }
 
 private fun describeCounts(
@@ -215,7 +222,7 @@ object AppBackup {
      * The document version, bumped only when an older Anilili could *misread* a newer file —
      * adding a field does not count, because unknown keys are ignored and missing ones default.
      */
-    const val VERSION = 1
+    const val VERSION = 2
 
     const val MIME_TYPE = "application/json"
 
@@ -233,8 +240,22 @@ object AppBackup {
         prettyPrint = true
     }
 
-    fun encode(document: BackupDocument): String =
-        json.encodeToString(BackupDocument.serializer(), document)
+    fun encode(document: BackupDocument): String = json.encodeToString(BackupDocument.serializer(), document).also {
+        require(it.length <= MAX_SOURCE_BYTES && it.toByteArray(Charsets.UTF_8).size <= MAX_SOURCE_BYTES) { "Backup is too large (maximum 8 MiB)." }
+    }
+
+    /** SAF providers may not report a size; bound bytes while reading rather than trusting metadata. */
+    fun read(input: java.io.InputStream): BackupDocument {
+        val bytes = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            require(bytes.size().toLong() + count <= MAX_SOURCE_BYTES) { "Backup is too large (maximum 8 MiB)." }
+            bytes.write(buffer, 0, count)
+        }
+        return decode(bytes.toString(Charsets.UTF_8.name()))
+    }
 
     /**
      * Parse [text], or raise `BAK-03` with something worth showing the viewer.
@@ -247,6 +268,9 @@ object AppBackup {
     fun decode(text: String): BackupDocument {
         if (text.isBlank()) {
             AnililiError.BACKUP_NOT_A_BACKUP.raise(detail = "The chosen file is empty.")
+        }
+        if (text.length > MAX_SOURCE_BYTES || text.toByteArray(Charsets.UTF_8).size > MAX_SOURCE_BYTES) {
+            AnililiError.BACKUP_NOT_A_BACKUP.raise(detail = "The chosen backup is too large (maximum 8 MiB).")
         }
         val document = runCatching { json.decodeFromString(BackupDocument.serializer(), text) }
             .getOrElse { error ->
@@ -265,6 +289,12 @@ object AppBackup {
                 detail = "That backup was written by a newer version of Anilife " +
                     "(format v${document.version}). Update the app, then restore it.",
             )
+        }
+        if (document.version < 1 || document.version == 1 && document.media != null) {
+            AnililiError.BACKUP_NOT_A_BACKUP.raise(detail = "The chosen backup has an invalid format version.")
+        }
+        runCatching { document.media?.prepare() }.getOrElse { error ->
+            AnililiError.BACKUP_NOT_A_BACKUP.raise(detail = "The media in that backup is incomplete or invalid.", cause = error)
         }
         return document
     }

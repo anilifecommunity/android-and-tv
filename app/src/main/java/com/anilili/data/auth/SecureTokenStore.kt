@@ -8,6 +8,7 @@ import android.util.Base64
 import androidx.annotation.RequiresApi
 import com.anilili.diagnostics.CrashReporter
 import java.nio.charset.StandardCharsets
+import java.io.IOException
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -29,30 +30,41 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
         migrateLegacyToken()
         val encoded = prefs.getString(slotKey, null) ?: return null
         return runCatching { decrypt(encoded) }
-            .onFailure { prefs.edit().remove(slotKey).apply() }
+            .onFailure { clear() }
             .getOrNull()
     }
 
     fun save(token: String) {
-        val encrypted = encrypt(token)
-        prefs.edit()
-            .putString(slotKey, encrypted)
-            .remove(KEY_TOKEN_LEGACY)
-            .apply()
+        write(encrypt(token))
     }
 
     fun clear() {
-        prefs.edit().remove(slotKey).remove(KEY_TOKEN_LEGACY).apply()
+        write(null)
+    }
+
+    /** Auth owners publish login/logout only after the encrypted slot is durable. */
+    private fun write(encrypted: String?) = synchronized(prefs) {
+        val previous = prefs.getString(slotKey, null)
+        val legacy = if (slotKey == KEY_TOKEN_ENCRYPTED) prefs.getString(KEY_TOKEN_LEGACY, null) else null
+        val editor = prefs.edit().putString(slotKey, encrypted)
+        if (slotKey == KEY_TOKEN_ENCRYPTED) editor.remove(KEY_TOKEN_LEGACY)
+        if (!editor.commit()) {
+            // SharedPreferences updates memory even when commit fails. Restore its previous view
+            // as well, so a failed login cannot appear adopted through the next load().
+            val restore = prefs.edit().putString(slotKey, previous)
+            if (slotKey == KEY_TOKEN_ENCRYPTED) restore.putString(KEY_TOKEN_LEGACY, legacy)
+            restore.commit()
+            throw IOException("Secure credentials could not be stored")
+        }
     }
 
     private fun migrateLegacyToken() {
         if (slotKey != KEY_TOKEN_ENCRYPTED) return
         val legacy = prefs.getString(KEY_TOKEN_LEGACY, null) ?: return
-        runCatching { save(legacy) }
-            .onFailure { prefs.edit().remove(KEY_TOKEN_LEGACY).apply() }
+        save(legacy)
     }
 
-    private fun encrypt(value: String): String {
+    internal fun encrypt(value: String): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             // Some TV boxes ship a broken Keystore HAL and throw on key access; losing
             // hardware-backing there beats crashing the login. decrypt() picks the key
@@ -73,7 +85,7 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
             Base64.encodeToString(ciphertext, Base64.NO_WRAP)
     }
 
-    private fun decrypt(encoded: String): String {
+    internal fun decrypt(encoded: String): String {
         val parts = encoded.split(':')
         val softwareKey = parts.size == 3 && parts[0] == SOFTWARE_KEY_PREFIX
         val valueOffset = if (softwareKey) 1 else 0
@@ -93,23 +105,26 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
             hardwareSecretKey()
         }
 
-    private fun softwareSecretKey(): SecretKey {
+    private fun softwareSecretKey(): SecretKey = synchronized(KEY_LOCK) {
         val stored = prefs.getString(KEY_SOFTWARE_KEY, null)
         val bytes = if (stored != null) {
             Base64.decode(stored, Base64.NO_WRAP)
         } else {
             ByteArray(32).also(SecureRandom()::nextBytes).also { generated ->
-                prefs.edit().putString(KEY_SOFTWARE_KEY, Base64.encodeToString(generated, Base64.NO_WRAP)).apply()
+                if (!prefs.edit().putString(KEY_SOFTWARE_KEY, Base64.encodeToString(generated, Base64.NO_WRAP)).commit()) {
+                    prefs.edit().remove(KEY_SOFTWARE_KEY).commit()
+                    error("Software token key could not be stored")
+                }
             }
         }
-        return SecretKeySpec(bytes, "AES")
+        SecretKeySpec(bytes, "AES")
     }
 
     @RequiresApi(Build.VERSION_CODES.M)
-    private fun hardwareSecretKey(): SecretKey {
+    private fun hardwareSecretKey(): SecretKey = synchronized(KEY_LOCK) {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).run {
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).run {
             init(
                 KeyGenParameterSpec.Builder(
                     KEY_ALIAS,
@@ -150,5 +165,6 @@ internal class SecureTokenStore(context: Context, private val slotKey: String = 
         const val GCM_TAG_BITS = 128
         private const val SOFTWARE_KEY_PREFIX = "s"
         private const val KEY_SOFTWARE_KEY = "legacy_api22_software_key"
+        private val KEY_LOCK = Any()
     }
 }

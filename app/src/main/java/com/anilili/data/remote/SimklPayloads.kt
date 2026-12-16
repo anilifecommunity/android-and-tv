@@ -6,6 +6,9 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import java.io.IOException
 
 /**
  * The request bodies the Simkl tracker sends, and the decisions behind them, kept free of Android
@@ -80,6 +83,25 @@ internal object SimklPayloads {
     fun notFound(response: JsonObject): Boolean {
         val missing = response["not_found"] as? JsonObject ?: return false
         return missing.values.any { (it as? JsonArray)?.isNotEmpty() == true }
+    }
+
+    /** /sync writes confirm the result in their envelope, never by a bare 2xx or empty body. */
+    fun writeMatched(response: JsonObject, removal: Boolean): Boolean {
+        val missing = response["not_found"] as? JsonObject ?: throw IOException("Simkl did not confirm title matching")
+        val buckets = listOf("movies", "shows", "episodes").map {
+            missing[it] as? JsonArray ?: throw IOException("Simkl returned an incomplete title match result")
+        }
+        val summary = response[if (removal) "deleted" else "added"] as? JsonObject
+            ?: throw IOException("Simkl did not confirm the update")
+        val hasSummary = listOf("movies", "shows").any { key ->
+            when (val value = summary[key]) {
+                is JsonArray -> true // add-to-list returns echoed item arrays.
+                is JsonPrimitive -> !value.isString && value.longOrNull?.let { it >= 0 } == true
+                else -> false
+            }
+        }
+        if (!hasSummary) throw IOException("Simkl returned an incomplete update result")
+        return buckets.all { it.isEmpty() } && !notFound(response)
     }
 }
 

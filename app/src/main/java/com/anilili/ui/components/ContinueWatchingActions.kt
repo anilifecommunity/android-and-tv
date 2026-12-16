@@ -30,8 +30,10 @@ import com.anilili.ui.dialogs.midnightInitialFocus
 import com.anilili.ui.dialogs.MidnightInlineNotice
 import com.anilili.ui.dialogs.MidnightMediaHeader
 import com.anilili.ui.dialogs.MidnightNoticeTone
+import com.anilili.ui.dialogs.MidnightConfirmDialog
 import com.anilili.ui.dialogs.MidnightStatusRow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 internal data class ListDestination(
     val status: String,
@@ -71,6 +73,7 @@ fun ContinueWatchingActionsDialog(
     val remoteStatuses by LibraryStore.remoteStatuses.collectAsState()
     val currentStatus = remoteStatuses[entry.anilistId]
     val scope = rememberCoroutineScope()
+    val ticket = remember(entry.anilistId) { LibraryStore.captureWriteTicket() }
     var busyStatus by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -79,16 +82,19 @@ fun ContinueWatchingActionsDialog(
         busyStatus = status
         errorMessage = null
         scope.launch {
-            runCatching { AppGraph.repository.updateAnimeListStatus(entry.anilistId, status) }
-                .onSuccess {
-                    LibraryStore.updateRemoteStatus(entry.anilistId, status)
-                    if (status != "CURRENT" && status != "REPEATING") {
-                        LibraryStore.removeHistory(entry.anilistId, dismissRemoteSeed = true)
+            runCatching {
+                    LibraryStore.accountRequest(ticket) {
+                        AppGraph.repository.updateAnimeListStatus(entry.anilistId, status, explicitChoice = true)
+                        LibraryStore.confirmRemoteListChange(entry.anilistId, status, ticket,
+                            planningEntry = com.anilili.data.library.WatchlistEntry(entry.anilistId, entry.title, entry.cover))
                     }
                     LibraryStore.refreshRemoteLibrary(force = true)
+                }
+                .onSuccess {
                     onDismiss()
                 }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     errorMessage = error.toFailure(
                         AnililiError.ACCOUNT_LIST_UPDATE_FAILED,
                         service?.label ?: "your list",
@@ -146,10 +152,18 @@ fun ContinueWatchingActionsDialog(
             danger = true,
             enabled = busyStatus == null,
             onClick = {
-                LibraryStore.removeHistory(entry.anilistId, dismissRemoteSeed = true)
-                onDismiss()
+                if (busyStatus == null) {
+                    busyStatus = "REMOVING"; errorMessage = null
+                    scope.launch {
+                        try { LibraryStore.removeHistory(entry.anilistId, true, ticket); onDismiss() }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { errorMessage = "The title could not be removed. Check storage, then retry." }
+                        finally { busyStatus = null }
+                    }
+                }
             },
         )
+        errorMessage?.let { message -> MidnightInlineNotice(message, tone = MidnightNoticeTone.ERROR) }
         if (service == null) {
             MidnightSectionLabel("Your list")
             MidnightInlineNotice("Sign in to AniList or MyAnimeList to move this title between lists.")
@@ -169,10 +183,36 @@ fun ContinueWatchingActionsDialog(
                 onSelect = { moveTo(destination.status) },
             )
         }
-        errorMessage?.let { message ->
-            MidnightInlineNotice(message, tone = MidnightNoticeTone.ERROR)
-        }
     }
+}
+
+/** Both card layouts keep confirmation visible until the removal is durably saved. */
+@Composable
+fun ContinueWatchingRemoveDialog(entry: HistoryEntry, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val ticket = remember(entry.anilistId) { LibraryStore.captureWriteTicket() }
+    var saving by remember(entry.anilistId) { mutableStateOf(false) }
+    var error by remember(entry.anilistId) { mutableStateOf<String?>(null) }
+    MidnightConfirmDialog(
+        kicker = "Continue watching", title = "Remove ${entry.title}?",
+        body = AccountService.active?.let { "It comes off this row only. Your ${it.label} list stays as it is." }
+            ?: "It comes off this row only.",
+        confirmText = if (saving) "Removing…" else "Remove",
+        confirmEnabled = !saving, dismissEnabled = !saving,
+        onConfirm = {
+            if (!saving) {
+                saving = true; error = null
+                scope.launch {
+                    try { LibraryStore.removeHistory(entry.anilistId, true, ticket); onDismiss() }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { error = "The title could not be removed. Check storage, then retry." }
+                    finally { saving = false }
+                }
+            }
+        },
+        onDismiss = onDismiss,
+        details = { error?.let { MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR) } },
+    )
 }
 
 /** Episode numbers are stored as doubles for the half-episode recaps; 12.0 should read as 12. */

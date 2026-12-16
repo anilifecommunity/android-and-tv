@@ -47,7 +47,7 @@ internal fun settingsSearchEntries(isTv: Boolean): List<SettingsSearchEntry> = b
             "Show details when paused" to listOf("pause", "description", "synopsis"),
             "Auto-skip intro, recap and outro" to listOf("skip", "opening", "ending", "op", "ed"),
             "Skip filler episodes" to listOf("skip", "filler", "canon", "next", "autoplay"),
-            "Skip button" to listOf("skip", "button"),
+            "Skip button" to listOf("skip", "button", "fixed", "jump", "hide", "85"),
             "Skip button length" to listOf("skip", "seconds", "length", "85"),
             "Watched at" to listOf("progress", "watched", "percent", "complete"),
             "Default quality" to listOf("quality", "resolution", "1080", "720", "480", "data"),
@@ -95,6 +95,7 @@ internal fun settingsSearchEntries(isTv: Boolean): List<SettingsSearchEntry> = b
     section(
         "servers", "Servers",
         listOf(
+            "Sources and repositories" to listOf("sources", "extensions", "plugins", "repositories", "install", "manga", "novel"),
             "Enabled servers" to listOf(
                 "server", "source", "provider", "enable", "disable", "off", "on", "hide", "block",
             ),
@@ -142,6 +143,8 @@ internal fun settingsSearchEntries(isTv: Boolean): List<SettingsSearchEntry> = b
         "content", "Content",
         listOf(
             "Hide adult content" to listOf("adult", "nsfw", "hentai", "mature", "filter"),
+            "Movies & TV" to listOf("movies", "films", "series", "television", "content", "enable", "disable"),
+            "Comics" to listOf("manga", "manhwa", "manhua", "webtoons", "reading", "content", "enable", "disable"),
             "Only episodes you can watch" to
                 listOf(
                     "continue watching", "home", "episode", "airing", "tomorrow", "upcoming",
@@ -238,6 +241,7 @@ internal fun settingsSearchEntries(isTv: Boolean): List<SettingsSearchEntry> = b
     section(
         "data", "Data",
         listOf(
+            "Incognito" to listOf("privacy", "private", "history", "record", "tracking", "presence"),
             "Back up to a file" to listOf("backup", "export", "save", "transfer"),
             "Restore from a backup" to listOf("restore", "import", "backup", "transfer"),
             "Export MyAnimeList XML" to listOf("export", "mal", "myanimelist", "xml"),

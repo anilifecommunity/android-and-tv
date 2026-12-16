@@ -37,6 +37,7 @@ import com.anilili.ui.dialogs.MidnightSectionLabel
 import com.anilili.ui.dialogs.MidnightSelectionRow
 import com.anilili.ui.dialogs.MidnightStatusRow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 /**
  * Whether the device's saved row should survive a move to [status].
@@ -62,17 +63,19 @@ internal fun savedRowSurvivesMoveTo(status: String): Boolean = status == "PLANNI
  * the viewer asked for the title to be off their list and it is — so callers close on it either way,
  * and the repository's diagnostics event is what records which of the two happened.
  */
-internal suspend fun deleteAnimeListEntry(anilistId: Int, from: String): Result<Boolean> {
+internal suspend fun deleteAnimeListEntry(anilistId: Int, from: String,
+    ticket: com.anilili.data.library.LibraryWriteTicket? = LibraryStore.captureWriteTicket()): Result<Boolean> {
     DiagnosticsLog.event("List entry removal requested from=$from id=$anilistId")
-    return runCatching { AppGraph.repository.deleteAnimeListEntry(anilistId) }
-        .onSuccess {
-            LibraryStore.updateRemoteStatus(anilistId, null)
-            LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true)
-            LibraryStore.watchlist.value
-                .firstOrNull { it.anilistId == anilistId }
-                ?.let(LibraryStore::toggleWatchlist)
+    return runCatching {
+            val deleted = LibraryStore.accountRequest(ticket) {
+                val deleted = AppGraph.repository.deleteAnimeListEntry(anilistId)
+                LibraryStore.confirmRemoteListChange(anilistId, null, ticket)
+                deleted
+            }
             LibraryStore.refreshRemoteLibrary(force = true)
+            deleted
         }
+        .onFailure { if (it is CancellationException) throw it }
 }
 
 /**
@@ -127,35 +130,59 @@ fun AnimeListActionsDialog(
     val scope = rememberCoroutineScope()
     var busyStatus by remember(anilistId) { mutableStateOf<String?>(null) }
     var deleting by remember(anilistId) { mutableStateOf(false) }
+    var savingList by remember(anilistId) { mutableStateOf(false) }
+    var savingWatched by remember(anilistId) { mutableStateOf(false) }
+    var savingSaved by remember(anilistId) { mutableStateOf(false) }
     var confirmingDelete by remember(anilistId) { mutableStateOf(false) }
     var errorMessage by remember(anilistId) { mutableStateOf<String?>(null) }
-    val busy = busyStatus != null || deleting
+    val busy = busyStatus != null || deleting || savingList || savingWatched || savingSaved
     val customLists by CustomListStore.lists.collectAsState()
     var namingList by remember(anilistId) { mutableStateOf(false) }
     // What a list holds for this title. The detail page's save entry is the richest; a card that
     // passes none still knows the title and the cover, which is all a list needs to draw it.
     val listEntry = saveEntry ?: savedEntry ?: WatchlistEntry(anilistId = anilistId, title = title, cover = cover)
+    val listTicket = remember(anilistId) { CustomListStore.captureWriteTicket() }
+    val watchedTicket = remember(anilistId) { LocalWatchedStore.captureWriteTicket() }
+    val libraryTicket = remember(anilistId) { LibraryStore.captureWriteTicket() }
     val toggleList: (CustomList) -> Unit = { list ->
-        CustomListStore.setMember(list.name, listEntry, !list.holds(anilistId))
+        if (busyStatus == null && !deleting && !savingList && !savingWatched && !savingSaved) {
+            savingList = true; errorMessage = null
+            scope.launch {
+                try { CustomListStore.setMember(list.name, listEntry, !list.holds(anilistId), listTicket) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { errorMessage = "The list change could not be saved. Check storage, then retry." }
+                finally { savingList = false }
+            }
+        }
+    }
+
+    fun toggleSaved() {
+        val entry = savedEntry ?: saveEntry ?: return
+        if (busyStatus != null || deleting || savingList || savingWatched || savingSaved) return
+        savingSaved = true; errorMessage = null
+        scope.launch {
+            try { LibraryStore.toggleWatchlist(entry, libraryTicket); onDismiss() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { errorMessage = "The saved title could not be updated. Check storage, then retry." }
+            finally { savingSaved = false }
+        }
     }
     // Signed out, Completed has nowhere to live but this device. The mark stands in for it until
     // an account takes it over, so it is offered only when there is no account to move the title on.
     val localWatched by LocalWatchedStore.entries.collectAsState()
     val markedWatched = localWatched.any { it.anilistId == anilistId }
     val toggleWatched: () -> Unit = {
-        LocalWatchedStore.setWatched(
-            WatchedEntry(
-                anilistId = anilistId,
-                title = listEntry.title,
-                cover = listEntry.cover,
-                format = listEntry.format,
-                averageScore = listEntry.averageScore,
-                episodes = totalEpisodes,
-            ),
-            watched = !markedWatched,
-        )
-        onMoved()
-        onDismiss()
+        if (busyStatus == null && !deleting && !savingList && !savingWatched && !savingSaved) {
+            savingWatched = true; errorMessage = null
+            scope.launch {
+                try {
+                    LocalWatchedStore.setWatched(WatchedEntry(anilistId, listEntry.title, listEntry.cover, listEntry.format, listEntry.averageScore, totalEpisodes), !markedWatched, watchedTicket)
+                    onMoved(); onDismiss()
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { errorMessage = "The watched mark could not be saved. Check storage, then retry." }
+                finally { savingWatched = false }
+            }
+        }
     }
 
     fun moveTo(status: String) {
@@ -167,21 +194,17 @@ fun AnimeListActionsDialog(
         )
         scope.launch {
             runCatching {
-                if (status == "COMPLETED" && completedMarksWatched) {
-                    AppGraph.repository.setAnimeWatched(anilistId, true, totalEpisodes)
-                } else {
-                    AppGraph.repository.updateAnimeListStatus(anilistId, status)
+                LibraryStore.accountRequest(libraryTicket) {
+                    if (status == "COMPLETED" && completedMarksWatched) {
+                        AppGraph.repository.setAnimeWatched(anilistId, true, totalEpisodes, explicitChoice = true)
+                    } else {
+                        AppGraph.repository.updateAnimeListStatus(anilistId, status, explicitChoice = true)
+                    }
+                    LibraryStore.confirmRemoteListChange(anilistId, status, libraryTicket, planningEntry = listEntry)
                 }
+                LibraryStore.refreshRemoteLibrary(force = true)
             }
                 .onSuccess {
-                    LibraryStore.updateRemoteStatus(anilistId, status)
-                    if (status != "CURRENT" && status != "REPEATING") {
-                        LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true)
-                    }
-                    if (!savedRowSurvivesMoveTo(status)) {
-                        savedEntry?.let(LibraryStore::toggleWatchlist)
-                    }
-                    LibraryStore.refreshRemoteLibrary(force = true)
                     DiagnosticsLog.event(
                         "List status confirmed from=$kicker service=${service.label} id=$anilistId status=$status",
                     )
@@ -189,6 +212,7 @@ fun AnimeListActionsDialog(
                     onDismiss()
                 }
                 .onFailure { error ->
+                    if (error is CancellationException) throw error
                     errorMessage = error.toFailure(
                         AnililiError.ACCOUNT_LIST_UPDATE_FAILED,
                         service.label,
@@ -209,7 +233,7 @@ fun AnimeListActionsDialog(
         deleting = true
         errorMessage = null
         scope.launch {
-            deleteAnimeListEntry(anilistId, from = kicker)
+            deleteAnimeListEntry(anilistId, from = kicker, ticket = libraryTicket)
                 .onSuccess {
                     onMoved()
                     onDismiss()
@@ -238,7 +262,7 @@ fun AnimeListActionsDialog(
         CustomListNameDialog(
             title = "New list",
             confirmText = "Create",
-            onSave = { name -> createListWith(name, listEntry)?.also { namingList = false } },
+            onSave = { name -> createListWith(name, listEntry, listTicket)?.also { namingList = false } },
             onDismiss = { namingList = false },
         )
         return
@@ -305,10 +329,7 @@ fun AnimeListActionsDialog(
             onToggleList = { name -> customLists.firstOrNull { it.name == name }?.let(toggleList) },
             onNewList = { namingList = true },
             onMoveTo = ::moveTo,
-            onToggleSaved = {
-                (savedEntry ?: saveEntry)?.let(LibraryStore::toggleWatchlist)
-                onDismiss()
-            },
+            onToggleSaved = ::toggleSaved,
             onDelete = { confirmingDelete = true },
             score = currentScore,
             onRate = { scoring = true },
@@ -337,8 +358,7 @@ fun AnimeListActionsDialog(
                 dangerText = "Remove from watchlist".takeIf { savedEntry != null },
                 onDanger = savedEntry?.let {
                     {
-                        LibraryStore.toggleWatchlist(it)
-                        onDismiss()
+                        toggleSaved()
                     }
                 },
                 quietText = "Close",
@@ -348,8 +368,7 @@ fun AnimeListActionsDialog(
                     .takeIf { savedEntry == null && saveEntry != null },
                 onExtraQuiet = saveEntry?.takeIf { savedEntry == null }?.let {
                     {
-                        LibraryStore.toggleWatchlist(it)
-                        onDismiss()
+                        toggleSaved()
                     }
                 },
             )

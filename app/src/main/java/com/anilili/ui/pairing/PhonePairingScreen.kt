@@ -28,7 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +46,7 @@ import com.anilili.data.pairing.PAIRING_SERVICE_MAL
 import com.anilili.ui.adaptive.focusFill
 import com.anilili.ui.adaptive.rememberFocusFill
 import com.anilili.ui.profile.LoginWebView
+import java.net.URI
 
 /**
  * "Link a TV" on the phone: pick the account, pick the television, compare six digits, sign in.
@@ -62,7 +63,8 @@ fun PhonePairingScreen(
 ) {
     val context = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
-    var service by remember { mutableStateOf(PAIRING_SERVICE_ANILIST) }
+    var service by rememberSaveable { mutableStateOf(PAIRING_SERVICE_ANILIST) }
+    var manualAddress by rememberSaveable { mutableStateOf("") }
 
     DisposableEffect(Unit) {
         vm.startBrowsing(context)
@@ -94,6 +96,8 @@ fun PhonePairingScreen(
                     vm = vm,
                     service = service,
                     onServiceChange = { service = it },
+                    manualAddress = manualAddress,
+                    onAddressChange = { manualAddress = it.take(MAX_MANUAL_PAIRING_ADDRESS_LENGTH) },
                 )
 
                 is PhonePairingState.Connecting -> Centered {
@@ -184,10 +188,11 @@ private fun BrowsingContent(
     vm: PhonePairingViewModel,
     service: String,
     onServiceChange: (String) -> Unit,
+    manualAddress: String,
+    onAddressChange: (String) -> Unit,
 ) {
-    val context = LocalContext.current
     val televisions by vm.televisions.collectAsStateWithLifecycle()
-    var manualAddress by remember { mutableStateOf("") }
+    val addressError = manualAddressError(manualAddress)
 
     Text("Link a TV", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
     Text(
@@ -263,8 +268,11 @@ private fun BrowsingContent(
     ) {
         OutlinedTextField(
             value = manualAddress,
-            onValueChange = { manualAddress = it },
+            onValueChange = onAddressChange,
             singleLine = true,
+            label = { Text("TV address") },
+            isError = addressError != null,
+            supportingText = { Text(addressError ?: "Use the address and port shown on your television.") },
             placeholder = { Text("192.168.1.50:47001") },
             modifier = Modifier.weight(1f),
         )
@@ -302,13 +310,21 @@ private fun Body(text: String) {
     )
 }
 
+internal fun manualAddressError(value: String): String? =
+    if (value.isNotBlank() && parseManualAddress(value) == null) "Enter the TV address and port, for example 192.168.1.50:47001." else null
+
+private const val MAX_MANUAL_PAIRING_ADDRESS_LENGTH = 320
+
 /** `host:port`, as printed on the television. Rejects anything that is not both. */
 internal fun parseManualAddress(value: String): DiscoveredTv? {
     val trimmed = value.trim()
+    if (trimmed.length > MAX_MANUAL_PAIRING_ADDRESS_LENGTH) return null
     val separator = trimmed.lastIndexOf(':')
     if (separator <= 0 || separator == trimmed.length - 1) return null
     val host = trimmed.substring(0, separator).trim()
     val port = trimmed.substring(separator + 1).trim().toIntOrNull() ?: return null
     if (host.isEmpty() || port !in 1..65535) return null
+    val endpoint = runCatching { URI("pairing", null, host, port, null, null, null) }.getOrNull() ?: return null
+    if (endpoint.host?.removeSurrounding("[", "]") != host.removeSurrounding("[", "]") || endpoint.port != port) return null
     return DiscoveredTv(name = host, host = host, port = port)
 }

@@ -46,6 +46,7 @@ internal fun AnimeProgressDialog(
     kicker: String = "Episodes watched",
 ) {
     val scope = rememberCoroutineScope()
+    val ticket = remember(anilistId) { LibraryStore.captureWriteTicket() }
     var loaded by remember(anilistId) { mutableStateOf<AnimeListProgress?>(null) }
     var loading by remember(anilistId) { mutableStateOf(true) }
     var count by remember(anilistId) { mutableStateOf(0) }
@@ -54,7 +55,7 @@ internal fun AnimeProgressDialog(
 
     LaunchedEffect(anilistId, service) {
         loading = true
-        runCatching { AppGraph.repository.animeListProgress(anilistId) }
+        runCatching { LibraryStore.accountRequest(ticket) { AppGraph.repository.animeListProgress(anilistId) } }
             .onSuccess { progress ->
                 loaded = progress
                 count = progress?.progress ?: 0
@@ -96,7 +97,7 @@ internal fun AnimeProgressDialog(
                 "from=${current.progress} to=$count",
         )
         scope.launch {
-            runCatching { AppGraph.repository.setAnimeListProgress(anilistId, count) }
+            runCatching { LibraryStore.accountRequest(ticket) { AppGraph.repository.setAnimeListProgress(anilistId, count) } }
                 .onSuccess {
                     // The library's Continue Watching rows follow the account's count on the next
                     // read, forwards only; a lowered count leaves this device's own row alone.

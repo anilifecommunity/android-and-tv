@@ -10,11 +10,14 @@ import com.anilili.data.model.MediaListEntry
 import com.anilili.data.recs.TasteStore
 import com.anilili.data.remote.ListProgressSyncWorker
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.storage.*
+import com.anilili.data.backup.*
 import com.anilili.diagnostics.DiagnosticsLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +37,7 @@ object LibraryStore {
     private const val KEY_REMOTE_SCORES = "remote_scores"
     private const val KEY_DISMISSED_REMOTE_HISTORY = "dismissed_remote_history"
     private const val KEY_PENDING_SAVED_SYNC = "pending_saved_sync"
-    private const val MAX_HISTORY = 100
+    internal const val MAX_HISTORY = 100
     private const val REMOTE_REFRESH_INTERVAL_MS = 30_000L
 
     /**
@@ -47,8 +50,40 @@ object LibraryStore {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private lateinit var prefs: SharedPreferences
     private lateinit var appContext: Context
+    @Volatile private var nativeRuntime: LegacyLibraryRuntime? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val playbackWriters = linkedSetOf<LibraryPlaybackWriter>()
+    private var playbackSwitchPending = false
+    internal fun playbackWriter(failed: (Exception) -> Unit): LibraryPlaybackWriter =
+        LibraryPlaybackWriter(playbackScope, captureWriteTicket(),
+            { com.anilili.data.privacy.IncognitoMode.on }, failed,
+            settled = { playbackWriters.remove(it) }).also {
+            if (playbackSwitchPending) it.pauseAdmission()
+            playbackWriters.add(it)
+        }
+
+    internal suspend fun quiescePlaybackForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
+        playbackSwitchPending = true
+        val seen = mutableSetOf<LibraryPlaybackWriter>()
+        try {
+            while (true) {
+                val batch = playbackWriters.filter { it !in seen }
+                if (batch.isEmpty()) break
+                for (writer in batch) { writer.quiesce(); seen.add(writer) }
+            }
+        } catch (error: Throwable) {
+            withContext(kotlinx.coroutines.NonCancellable) { resumePlaybackAfterFailedProfileSwitch() }
+            throw error
+        }
+    }
+
+    internal suspend fun resumePlaybackAfterFailedProfileSwitch() = withContext(Dispatchers.Main.immediate) {
+        playbackSwitchPending = false
+        playbackWriters.forEach { it.resume() }
+    }
     private val aniListSyncMutex = Mutex()
+    private val accountRequestMutexes = AccountService.entries.associateWith { Mutex() }
     private var remoteRefreshJob: Job? = null
     @Volatile private var lastRemoteRefreshAt = 0L
 
@@ -83,9 +118,25 @@ object LibraryStore {
      */
     private var remoteProgress = emptyMap<Int, Int>()
 
-    fun init(context: Context) {
+    fun init(context: Context) = init(context, null)
+
+    internal fun init(context: Context, runtime: LegacyLibraryRuntime?) {
         appContext = context.applicationContext
         prefs = appContext.getSharedPreferences("miruro_library", Context.MODE_PRIVATE)
+        nativeRuntime = runtime
+        runtime?.onTrackerChanged = {
+            lastRemoteRefreshAt = 0L; remoteProgress = emptyMap()
+            CustomListStore.acceptAccountTags(emptyList())
+            TasteStore.clearAccount()
+        }
+        if (runtime != null) {
+            _history.value = emptyList(); _watchlist.value = emptyList()
+            _remoteStatuses.value = emptyMap(); _remoteScores.value = emptyMap()
+            dismissedRemoteHistory = emptyMap(); pendingSavedSync = emptySet(); remoteProgress = emptyMap()
+            CustomListStore.init(prefs, runtime); LocalWatchedStore.init(prefs, runtime)
+            WatchActivityStore.init(prefs, runtime); TasteStore.init(prefs, persistAccountRatings = false)
+            return
+        }
         val rawHistory = prefs.getString(KEY_HISTORY, null)
         val storedHistory = seedLegacyWatchedEpisodes(
             decodeList(rawHistory, HistoryEntry.serializer()),
@@ -117,6 +168,174 @@ object LibraryStore {
         TasteStore.init(prefs)
     }
 
+    internal fun captureWriteTicket(): LibraryWriteTicket? = nativeRuntime?.capture()
+
+    private fun scheduleWatchNext(entries: List<HistoryEntry> = emptyList(), removed: Collection<Int> = emptyList(),
+        clearMissing: Boolean = false, ticket: LibraryWriteTicket? = captureWriteTicket()) {
+        val runtime = nativeRuntime
+        val profile = ticket?.profile ?: com.anilili.data.profiles.Profiles.storageProfileId
+        scope.launch {
+            try {
+                WatchNextManager.reconcile(appContext, profile, entries, removed, clearMissing) {
+                    if (runtime != null) runtime.awaitReady(requireNotNull(ticket))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("TV launcher reconciliation did not finish", error) }
+        }
+    }
+
+    internal suspend fun requireOriginalAccount(ticket: LibraryWriteTicket) {
+        checkNotNull(nativeRuntime).inspect(ticket) { requireAccountScope(requireNotNull(ticket.account)) }
+    }
+
+    internal suspend fun reviewLocalWatchedUpload(): LocalWatchedUploadReview? {
+        val runtime = requireNotNull(nativeRuntime)
+        val ticket = runtime.capture()
+        val tracker = requireNotNull(ticket.tracker) { "Connect a list service first" }
+        val entries = runtime.inspect(ticket) { legacyLibraryState().watched.filter { it.anilistId > 0 } }
+        if (entries.isEmpty()) return null
+        val service = LegacyTrackerTarget(tracker.service, tracker.key).service
+        val destination = accountRequest(ticket) { com.anilili.data.auth.TrackerAccountVerifier.verify(service) }
+        runtime.awaitReady(ticket)
+        return LocalWatchedUploadReview(ticket, entries.take(40), (entries.size - 40).coerceAtLeast(0), destination)
+    }
+
+    internal suspend fun approveLocalWatchedUpload(review: LocalWatchedUploadReview) {
+        review.destination.requireCurrent()
+        val tracker = requireNotNull(review.ticket.tracker)
+        check(review.destination.target == LegacyTrackerTarget(tracker.service, tracker.key))
+        requireNotNull(nativeRuntime).mutate(review.ticket) { account ->
+            review.destination.requireCurrent()
+            approveLocalWatchedUpload(account, review.destination.target, review.entries)
+            recordVerifiedTrackerAccount(account, review.destination.target, review.destination.accountHash)
+        }
+        LocalWatchedStore.retryApprovedUploads()
+    }
+
+    internal suspend fun requireExternalLaunch(ticket: LibraryWriteTicket, animeId: Int) {
+        checkNotNull(nativeRuntime).inspect(ticket) { requirePhysicalProgress(ticket.physical, com.anilili.data.model.legacyAndroidAnimeRef(animeId).target) }
+    }
+
+    internal suspend fun externalLaunchBaseline(ticket: LibraryWriteTicket, animeId: Int, episode: Double): ExternalProgressBaseline =
+        checkNotNull(nativeRuntime).inspect(ticket) {
+            requirePhysicalProgress(ticket.physical, com.anilili.data.model.legacyAndroidAnimeRef(animeId).target)
+            externalReturnSnapshot(animeId, episode).baseline()
+        }
+
+    internal suspend fun inspectExternalReturn(id: Int, episode: Double, receiptId: String, ticket: LibraryWriteTicket): Pair<LegacyExternalSnapshot, Boolean> =
+        checkNotNull(nativeRuntime).inspect(ticket) { externalReturnSnapshot(id, episode) to externalReturnApplied(receiptId) }
+
+    internal suspend fun applyExternalReturn(result: LegacyExternalReturn, ticket: LibraryWriteTicket,
+        reviewed: Boolean = false, expected: LegacyExternalSnapshot? = null): ExternalReturnApply {
+        val runtime = checkNotNull(nativeRuntime)
+        val targets = if (reviewed) emptyList() else progressTargets(ticket)
+        val service = ticket.tracker?.service
+        val applied = runtime.mutate(ticket, onCommitted = { runtime.publishPhysicalProgress(it.second) }) { account ->
+            applyLegacyExternalReturn(account, result, ticket.physical, reviewed, expected, markLocally = reviewed || service == null,
+                dismissal = if (service == null) null else DismissedRemoteRow(result.animeId, remoteProgress[result.animeId]),
+                queueSavedSync = !reviewed && service != null && SettingsStore.syncSavedToAniList.value,
+                targets = targets, threshold = SettingsStore.watchedThresholdPercent.value, preferDub = SettingsStore.preferDub.value) to physicalProgressOrigin()
+        }.first
+        if (applied == ExternalReturnApply.APPLIED) {
+            if (!reviewed) resumePendingProgress(ticket)
+            val row = historyFor(result.animeId)
+            scheduleWatchNext(entries = listOfNotNull(row), removed = if (row == null) listOf(result.animeId) else emptyList(), ticket = ticket)
+        }
+        return applied
+    }
+
+    internal suspend fun forgetExternalReturn(receiptId: String, ticket: LibraryWriteTicket) {
+        checkNotNull(nativeRuntime).mutate(ticket) { account -> forgetExternalReturn(account, receiptId) }
+    }
+
+    internal suspend fun exportBackup(ticket: LibraryWriteTicket): MediaBackup =
+        checkNotNull(nativeRuntime).inspect(ticket) { exportMediaBackup(accountScope()) }
+
+    internal suspend fun previewBackup(media: PreparedMediaBackup, policy: BackupTitlePolicy, ticket: LibraryWriteTicket): PreparedMediaRestore =
+        checkNotNull(nativeRuntime).inspect(ticket) { prepareMediaRestore(accountScope(), media, policy) }
+
+    internal suspend fun restoreBackup(plan: PreparedMediaRestore, ticket: LibraryWriteTicket): Int {
+        val runtime = checkNotNull(nativeRuntime)
+        return runtime.mutate(ticket, onCommitted = { runtime.publishPhysicalProgress(it.second) }) {
+            applyMediaRestore(plan) to physicalProgressOrigin()
+        }.first
+    }
+
+    /** Stable lock order: AniList, MAL, Simkl POST admission, then short native transactions. */
+    internal suspend fun <T> withRestoreDeliveryFence(ticket: LibraryWriteTicket, action: suspend (LibraryWriteTicket) -> T): T {
+        val runtime = checkNotNull(nativeRuntime)
+        runtime.awaitReady(ticket)
+        return accountRequestMutexes.getValue(AccountService.ANILIST).withLock {
+            accountRequestMutexes.getValue(AccountService.MAL).withLock {
+                com.anilili.data.remote.SimklClient.withDeliveryFence {
+                    runtime.awaitReady(ticket)
+                    runtime.changeTracker { }
+                    val fresh = runtime.capture()
+                    check(fresh.account == ticket.account && fresh.tracker == ticket.tracker)
+                    action(fresh)
+                }
+            }
+        }
+    }
+
+    internal suspend fun queueRestoredTrackerChoices(plan: PreparedMediaRestore, tracker: com.anilili.data.auth.TrackerSession) {
+        val runtime = checkNotNull(nativeRuntime)
+        val ticket = runtime.capture()
+        check(ticket.account == plan.account && ticket.tracker == tracker)
+        tracker.requireCurrent()
+        runtime.mutate(ticket) { account ->
+            tracker.requireCurrent()
+            queueRestoredTrackerChoices(account, plan, SettingsStore.syncSavedToAniList.value)
+        }
+        retryPendingSavedSync()
+    }
+
+    internal suspend fun <T> accountRequest(ticket: LibraryWriteTicket? = captureWriteTicket(),
+        targetSession: com.anilili.data.auth.TrackerSession? = null, deliveryGuard: () -> Unit = {}, action: suspend () -> T): T {
+        val runtime = nativeRuntime
+        val captured = ticket ?: runtime?.capture()
+        if (runtime != null) runtime.awaitReady(requireNotNull(captured))
+        val tracker = targetSession ?: if (captured == null) AccountService.captureSession() else captured.tracker
+        tracker?.requireCurrent()
+        suspend fun request(): T {
+            // Admission can change while this request waits for the provider's mutex. A stable
+            // credential identity alone does not authorize an old native-generation callback.
+            if (runtime != null) runtime.awaitReady(requireNotNull(captured))
+            val result = withContext(LibraryRequestContext(captured)) { com.anilili.data.auth.withTrackerSession(tracker, deliveryGuard, action) }
+            if (runtime != null) runtime.awaitReady(requireNotNull(captured))
+            return result
+        }
+        return if (tracker == null) request()
+        else accountRequestMutexes.getValue(tracker.service).withLock { request() }
+    }
+
+    /** Credential publication and native tracker cleanup share one admission barrier. */
+    internal suspend fun <T> changeTracker(requeueDeviceLists: Boolean = true, action: suspend () -> T): T {
+        remoteRefreshJob?.cancel(); remoteRefreshJob = null
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) {
+            val result = action()
+            clearRemoteLibrary()
+            result
+        }
+        val seeded = _history.value.filter { it.fromRemote }.map { it.anilistId }
+        val result = runtime.changeTracker(requeueDeviceLists, action)
+        scheduleWatchNext(removed = seeded, ticket = runtime.capture())
+        return result
+    }
+
+    /** Called by the single runtime only after disk commit; no facade writes independently. */
+    internal fun acceptCommitted(state: LegacyLibraryState) {
+        _history.value = state.history; _watchlist.value = state.watchlist
+        TasteStore.acceptCommitted(state)
+        _remoteStatuses.value = state.remoteStatuses.associate { it.anilistId to it.status }
+        _remoteScores.value = state.remoteScores.associate { it.anilistId to it.score }
+        dismissedRemoteHistory = state.dismissals.associateBy(DismissedRemoteRow::anilistId)
+        pendingSavedSync = state.pendingSavedSync.toSet()
+        CustomListStore.acceptCommitted(state); LocalWatchedStore.acceptCommitted(state)
+        WatchActivityStore.acceptCommitted(state)
+    }
+
     /**
      * Dismissals were a StringSet of bare ids before they carried the account's progress. Reading
      * the old shape leaves [DismissedRemoteRow.progressAtDismissal] null, which the next refresh
@@ -141,7 +360,21 @@ object LibraryStore {
     // ---- history ----
 
     /** Insert/replace the anime's record (keeps one per anime, most-recent first). */
-    fun upsertHistory(entry: HistoryEntry) {
+    suspend fun upsertHistory(entry: HistoryEntry, automatic: Boolean = false, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { upsertHistoryLegacy(entry, automatic) }
+        val origin = ticket ?: runtime.capture()
+        val privateSession = com.anilili.data.privacy.IncognitoMode.on
+        suspend fun write(captured: LibraryWriteTicket) = captured to runtime.mutate(captured) { account ->
+            if (automatic && !entry.fromRemote) requirePhysicalProgress(captured.physical, com.anilili.data.model.legacyAndroidAnimeRef(entry.anilistId).target)
+            upsertLegacyHistory(account, entry, automatic, privateSession)
+        }
+        val (captured, changed) = if (automatic && !entry.fromRemote) runtime.withPhysicalTicket(origin, ::write) else write(origin)
+        if (changed) historyFor(entry.anilistId)?.let { scheduleWatchNext(entries = listOf(it), ticket = captured) }
+    }
+
+    private fun upsertHistoryLegacy(entry: HistoryEntry, automatic: Boolean = false) {
+        if (automatic && com.anilili.data.privacy.IncognitoMode.on) return
         if (entry.anilistId in dismissedRemoteHistory) {
             dismissedRemoteHistory = dismissedRemoteHistory - entry.anilistId
             persistDismissedRemoteHistory()
@@ -157,7 +390,7 @@ object LibraryStore {
         persist(KEY_HISTORY, updated, HistoryEntry.serializer())
         // TV launchers surface in-progress titles in their Continue Watching row; publishing is
         // throttled inside the manager and a no-op off Android TV.
-        scope.launch { WatchNextManager.publish(appContext, stamped) }
+        scheduleWatchNext(entries = listOf(stamped))
     }
 
     /**
@@ -169,11 +402,25 @@ object LibraryStore {
      * clock per episode and still refuses a late callback for one already counted as watched, which
      * is what the old episode check was really guarding against.
      */
-    fun updateProgress(anilistId: Int, episodeNumber: Double, positionMs: Long, durationMs: Long) {
+    suspend fun updateProgress(anilistId: Int, episodeNumber: Double, positionMs: Long, durationMs: Long, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val origin = ticket ?: runtime.capture()
+            val (captured, changed) = runtime.withPhysicalTicket(origin) { current ->
+                current to runtime.checkpoint(anilistId, episodeNumber, positionMs, durationMs, com.anilili.data.privacy.IncognitoMode.on, current)
+            }
+            if (changed) historyFor(anilistId)?.let { scheduleWatchNext(entries = listOf(it), ticket = captured) }
+            return
+        }
+        withContext(Dispatchers.IO) { updateProgressLegacy(anilistId, episodeNumber, positionMs, durationMs) }
+    }
+
+    private fun updateProgressLegacy(anilistId: Int, episodeNumber: Double, positionMs: Long, durationMs: Long) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         val existing = _history.value.firstOrNull { it.anilistId == anilistId } ?: return
         val updated = existing.withEpisodeProgress(episodeNumber, positionMs, durationMs)
         if (updated == existing) return
-        upsertHistory(updated)
+        upsertHistoryLegacy(updated)
     }
 
     /**
@@ -184,18 +431,56 @@ object LibraryStore {
      * A [seriesCompleted] episode also marks the title watched when nobody is signed in, which is
      * what the account's progress sync does for a viewer who is ([LocalWatchedStore.markFinished]).
      * [totalEpisodes] is the series' length, recorded so the account gets the full count later.
+     * Returns whether this change is a new or final completion eligible for tracker delivery.
      */
-    fun markEpisodeWatched(
+    suspend fun markEpisodeWatched(
         anilistId: Int,
         watchedEpisode: Double,
         nextEpisode: Double?,
         nextEpisodeTitle: String?,
         seriesCompleted: Boolean,
         totalEpisodes: Int? = null,
-    ) {
-        val existing = historyFor(anilistId) ?: return
-        // Before the row logic, which ignores an episode the row is not on: the series is finished
-        // whichever episode the row happened to be showing.
+        ticket: LibraryWriteTicket? = null,
+    ): Boolean {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val origin = ticket ?: runtime.capture()
+            val (captured, result) = runtime.withPhysicalTicket(origin) { captured ->
+            val service = AccountService.active
+            val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
+            val privateSession = com.anilili.data.privacy.IncognitoMode.on
+            val targets = progressTargets(captured)
+            val threshold = SettingsStore.watchedThresholdPercent.value
+            val result = runtime.mutate(captured) { account ->
+                requirePhysicalProgress(captured.physical, com.anilili.data.model.legacyAndroidAnimeRef(anilistId).target)
+                completeLegacyEpisode(account, anilistId, watchedEpisode,
+                nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes, privateSession, service == null,
+                if (service == null) null else DismissedRemoteRow(anilistId, remoteProgress[anilistId]), queueSaved,
+                deliveryTargets = targets, deliveryThresholdPercent = threshold) }
+            captured to result
+            }
+            if (result == LegacyCompletionResult.COMPLETED) resumePendingProgress(captured)
+            if (result != LegacyCompletionResult.IGNORED) {
+                val row = historyFor(anilistId)
+                scope.launch {
+                    try {
+                        runtime.awaitReady(captured)
+                        scheduleWatchNext(entries = listOfNotNull(row), removed = if (row == null) listOf(anilistId) else emptyList(), ticket = captured)
+                        if (seriesCompleted) { ReleaseSyncScheduler.runNow(appContext); retryPendingSavedSync() }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (error: Exception) { DiagnosticsLog.throwable("Episode completion follow-up failed", error) }
+                }
+            }
+            return result == LegacyCompletionResult.COMPLETED
+        }
+        return withContext(Dispatchers.IO) { markEpisodeWatchedLegacy(anilistId, watchedEpisode, nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes) }
+    }
+
+    private fun markEpisodeWatchedLegacy(anilistId: Int, watchedEpisode: Double, nextEpisode: Double?, nextEpisodeTitle: String?,
+        seriesCompleted: Boolean, totalEpisodes: Int?): Boolean {
+        if (com.anilili.data.privacy.IncognitoMode.on) return false
+        val existing = historyFor(anilistId) ?: return false
+        if (existing.episodeNumber != watchedEpisode) return false
         if (seriesCompleted) LocalWatchedStore.markFinished(anilistId, existing.title, existing.cover, totalEpisodes)
         val updated = historyAfterEpisodeWatched(
             existing = existing,
@@ -204,7 +489,7 @@ object LibraryStore {
             nextEpisodeTitle = nextEpisodeTitle,
             seriesCompleted = seriesCompleted,
         )
-        if (updated == existing) return
+        if (updated == existing) return false
         // A caught-up row can advance when a next episode becomes available even though this one
         // was already watched. The activity log also checks the old watched set before counting.
         WatchActivityStore.recordEpisode(existing, watchedEpisode)
@@ -213,25 +498,28 @@ object LibraryStore {
                 "Continue Watching completed id=$anilistId episode=${existing.episodeLabel}",
             )
             // Prevent a still-stale remote CURRENT record from immediately recreating the row.
-            removeHistory(anilistId, dismissRemoteSeed = AccountService.active != null)
+            removeHistoryLegacy(anilistId, dismissRemoteSeed = AccountService.active != null)
         } else {
             DiagnosticsLog.event(
                 "Continue Watching advanced id=$anilistId from=${existing.episodeLabel} " +
                     "to=${updated.episodeLabel}",
             )
-            upsertHistory(updated)
+            upsertHistoryLegacy(updated)
         }
+        return seriesCompleted || !existing.isEpisodeWatched(watchedEpisode)
     }
 
     /**
      * Persist progress delivery across navigation, process death, and lost connectivity — to the
      * signed-in list service, and to Simkl when that is connected beside it (or instead of one).
      */
-    fun enqueueProgressSync(anilistId: Int, progress: Int, totalEpisodes: Int?) {
-        if (AccountService.active != null) {
+    fun enqueueProgressSync(anilistId: Int, progress: Int, totalEpisodes: Int?, automatic: Boolean = false) {
+        if (automatic && com.anilili.data.privacy.IncognitoMode.on) return
+        if (nativeRuntime != null) resumePendingProgress()
+        else if (AccountService.active != null) {
             ListProgressSyncWorker.enqueue(appContext, anilistId, progress, totalEpisodes)
         }
-        com.anilili.data.remote.SimklTracker.progress(anilistId, progress)
+        if (nativeRuntime == null) com.anilili.data.remote.SimklTracker.progress(anilistId, progress)
     }
 
     /**
@@ -245,14 +533,33 @@ object LibraryStore {
      * [airedEpisodes] is the season's playable list, and lets the mark move the row the way
      * finishing the episode would — see [historyAfterEpisodeToggled].
      */
-    fun setEpisodeWatched(
+    suspend fun setEpisodeWatched(
         anilistId: Int,
         episodeNumber: Double,
         watched: Boolean,
         title: String? = null,
         cover: String? = null,
         airedEpisodes: List<EpisodeStop> = emptyList(),
+        totalEpisodes: Int? = null,
+        ticket: LibraryWriteTicket? = null,
     ) {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val captured = ticket ?: runtime.capture()
+            val service = AccountService.active
+            val queueSaved = service != null && SettingsStore.syncSavedToAniList.value
+            val preferDub = SettingsStore.preferDub.value
+            val targets = progressTargets(captured, respectPreferences = watched)
+            runtime.mutate(captured) { account -> editLegacyEpisode(account, anilistId, episodeNumber,
+                watched, title, cover, preferDub, airedEpisodes, totalEpisodes, service == null, queueSaved, targets) }
+            if (watched) resumePendingProgress(captured)
+            return
+        }
+        withContext(Dispatchers.IO) { setEpisodeWatchedLegacy(anilistId, episodeNumber, watched, title, cover, airedEpisodes, totalEpisodes) }
+    }
+
+    private fun setEpisodeWatchedLegacy(anilistId: Int, episodeNumber: Double, watched: Boolean, title: String?, cover: String?,
+        airedEpisodes: List<EpisodeStop>, totalEpisodes: Int?) {
         val existing = historyFor(anilistId)
         if (existing == null) {
             if (!watched || title == null) return
@@ -267,7 +574,10 @@ object LibraryStore {
                 category = if (SettingsStore.preferDub.value) "dub" else "sub",
             )
             val created = historyAfterEpisodeToggled(seed, episodeNumber, true, airedEpisodes) ?: return
-            upsertHistory(created)
+            upsertHistoryLegacy(created)
+            if (finishesSeries(maxOf(created.furthestWatchedEpisode() ?: episodeNumber, episodeNumber).toInt(), totalEpisodes)) {
+                LocalWatchedStore.markFinished(anilistId, created.title, created.cover, totalEpisodes)
+            }
             DiagnosticsLog.event(
                 "Episode marked watched id=$anilistId episode=${episodeKey(episodeNumber)} " +
                     "(new row on ${created.episodeLabel})",
@@ -284,7 +594,10 @@ object LibraryStore {
                     ""
                 },
         )
-        upsertHistory(updated)
+        upsertHistoryLegacy(updated)
+        if (watched && finishesSeries(maxOf(updated.furthestWatchedEpisode() ?: episodeNumber, episodeNumber).toInt(), totalEpisodes)) {
+            LocalWatchedStore.markFinished(anilistId, updated.title, updated.cover, totalEpisodes)
+        }
     }
 
     /**
@@ -304,30 +617,221 @@ object LibraryStore {
             !com.anilili.data.remote.isCatalogueNativeMediaId(anilistId) &&
             SettingsStore.autoSyncAniList.value
 
+    internal val usesNativeProgress: Boolean get() = nativeRuntime != null
+
+    private fun progressTargets(ticket: LibraryWriteTicket, respectPreferences: Boolean = true): List<LegacyTrackerTarget> {
+        if (respectPreferences && !SettingsStore.autoSyncAniList.value) return emptyList()
+        return buildList {
+            AccountService.connectedSessions().filter { !respectPreferences || SettingsStore.completionEnabled(it.service) }
+                .forEach { add(LegacyTrackerTarget(it.service, it.key)) }
+            com.anilili.data.auth.SimklAuthManager.session()?.takeIf { it.profile == ticket.profile }?.let {
+                add(LegacyTrackerTarget(LegacyProgressService.SIMKL, it.key))
+            }
+        }
+    }
+
+    /** Also called by startup/foreground recovery: WorkManager only wakes an already durable event. */
+    internal fun resumePendingProgress(ticket: LibraryWriteTicket? = captureWriteTicket()) {
+        resumePendingSimklIntents(ticket)
+        val runtime = nativeRuntime ?: return
+        val captured = ticket ?: runtime.capture()
+        scope.launch {
+            try {
+                SettingsStore.awaitLoaded()
+                if (!SettingsStore.autoSyncAniList.value) return@launch
+                val simkl = com.anilili.data.auth.SimklAuthManager.session()
+                val origin = simkl?.let { com.anilili.data.remote.SimklWorkOrigin.forTicket(captured, it) }
+                val targets = progressTargets(captured)
+                val pending = runtime.inspect(captured) { targets.flatMap { pendingLegacyProgress(it) } }
+                for (delivery in pending) {
+                    if (delivery.target.service == LegacyProgressService.SIMKL) {
+                        if (origin != null && delivery.target.identity == origin.loginKey)
+                            com.anilili.data.remote.SimklSyncWorker.enqueueEvent(appContext, origin, delivery)
+                    } else ListProgressSyncWorker.enqueueEvent(appContext, captured.profile, delivery)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Pending progress scheduling failed", error) }
+        }
+    }
+
+    internal suspend fun queuedProgress(eventId: String, ticket: LibraryWriteTicket,
+        targetSession: com.anilili.data.auth.TrackerSession? = ticket.tracker): LegacyProgressDelivery? {
+        val tracker = targetSession ?: return null
+        return requireNotNull(nativeRuntime).inspect(ticket) {
+            tracker.requireCurrent(); legacyProgressDelivery(eventId, LegacyTrackerTarget(tracker.service, tracker.key))
+        }
+    }
+
+    internal suspend fun retainProgress(delivery: LegacyProgressDelivery, ticket: LibraryWriteTicket,
+        state: LegacyDeliveryState = LegacyDeliveryState.PENDING) {
+        val tracker = kotlinx.coroutines.currentCoroutineContext()[com.anilili.data.auth.TrackerRequestContext]?.session ?: ticket.tracker
+        require(delivery.target.service.listService == tracker?.service && delivery.target.identity == tracker?.key)
+        requireNotNull(nativeRuntime).mutate(ticket) { account ->
+            requireNotNull(tracker).requireCurrent(); retryLegacyProgress(account, delivery, state)
+        }
+    }
+
+    /** Simkl has its own target authority. Primary-list reconnects cannot consume or block its ACK. */
+    internal suspend fun verifyPhysicalOwner(ticket: LibraryWriteTicket) {
+        val runtime = requireNotNull(nativeRuntime)
+        runtime.withPhysicalTicket(ticket) { current -> runtime.inspect(current) { Unit } }
+    }
+
+    internal suspend fun queuedSimklProgress(eventId: String, identity: String, ticket: LibraryWriteTicket): LegacyProgressDelivery? {
+        val runtime = requireNotNull(nativeRuntime)
+        return runtime.withPhysicalTicket(ticket) { current -> runtime.inspect(current) {
+            legacyProgressDelivery(eventId, LegacyTrackerTarget(LegacyProgressService.SIMKL, identity))
+        } }
+    }
+
+    internal suspend fun settleSimklProgress(delivery: LegacyProgressDelivery, ticket: LibraryWriteTicket,
+        retryState: LegacyDeliveryState? = null): Boolean {
+        require(delivery.target.service == LegacyProgressService.SIMKL)
+        val runtime = requireNotNull(nativeRuntime)
+        return runtime.withPhysicalTicket(ticket) { current -> runtime.mutate(current) { account ->
+            if (retryState == null) acknowledgeLegacyProgress(account, delivery)
+            else retryLegacyProgress(account, delivery, retryState)
+        } }
+    }
+
+    /** Persist before a primary-provider side effect; failure leaves a blocked, reviewable choice. */
+    internal suspend fun prepareSimklIntent(animeId: Int, operation: String, value: String): PreparedTrackerIntent? {
+        val runtime = nativeRuntime ?: return null
+        if (animeId <= 0) return null
+        val ticket = kotlinx.coroutines.currentCoroutineContext()[LibraryRequestContext]?.ticket ?: runtime.capture()
+        val trackerContext = kotlinx.coroutines.currentCoroutineContext()[com.anilili.data.auth.TrackerRequestContext]
+        if (trackerContext != null && trackerContext.session != ticket.tracker) throw StaleAccountScopeException()
+        val simkl = com.anilili.data.auth.SimklAuthManager.session()?.takeIf { it.profile == ticket.profile } ?: return null
+        simkl.requireCurrent()
+        val intent = runtime.mutate(ticket) { account -> queueLegacyTrackerIntent(account, animeId,
+            LegacyTrackerTarget(LegacyProgressService.SIMKL, simkl.key), operation, value, prepared = true) }
+        return PreparedTrackerIntent(ticket, intent)
+    }
+
+    internal suspend fun activateSimklIntent(prepared: PreparedTrackerIntent?) {
+        if (prepared == null) return
+        val activated = requireNotNull(nativeRuntime).mutate(prepared.ticket) { account ->
+            if (!changeLegacyTrackerIntent(account, prepared.intent, LegacyIntentState.PENDING)) false
+            else {
+                cancelLegacyProgress(account, prepared.intent.target, prepared.intent.animeId)
+                true
+            }
+        }
+        if (activated) resumePendingSimklIntents(prepared.ticket)
+    }
+
+    internal suspend fun queuedSimklIntent(id: String, identity: String, ticket: LibraryWriteTicket): LegacyTrackerIntent? {
+        val runtime = requireNotNull(nativeRuntime)
+        return runtime.withPhysicalTicket(ticket) { current -> runtime.inspect(current) {
+            legacyTrackerIntent(id, LegacyTrackerTarget(LegacyProgressService.SIMKL, identity))
+        } }
+    }
+
+    internal suspend fun settleSimklIntent(intent: LegacyTrackerIntent, ticket: LibraryWriteTicket,
+        state: LegacyIntentState? = null): Boolean {
+        require(intent.target.service == LegacyProgressService.SIMKL)
+        val runtime = requireNotNull(nativeRuntime)
+        return runtime.withPhysicalTicket(ticket) { current -> runtime.mutate(current) { account ->
+            changeLegacyTrackerIntent(account, intent, state, attempt = state != null)
+        } }
+    }
+
+    internal fun resumePendingSimklIntents(ticket: LibraryWriteTicket? = captureWriteTicket()) {
+        val runtime = nativeRuntime ?: return
+        val captured = ticket ?: runtime.capture()
+        scope.launch {
+            try {
+                SettingsStore.awaitLoaded()
+                val simkl = com.anilili.data.auth.SimklAuthManager.session() ?: return@launch
+                val origin = com.anilili.data.remote.SimklWorkOrigin.forTicket(captured, simkl) ?: return@launch
+                val pending = runtime.inspect(captured) {
+                    pendingLegacyTrackerIntents(LegacyTrackerTarget(LegacyProgressService.SIMKL, simkl.key))
+                }
+                pending.filter { it.operation != "saved" || SettingsStore.syncSavedToAniList.value }.forEach {
+                    com.anilili.data.remote.SimklSyncWorker.enqueueIntent(appContext, origin, it)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Pending tracker choices could not be scheduled", error) }
+        }
+    }
+
+    /** An explicit retry replaces just this wakeup's backoff; the native row remains its owner. */
+    internal suspend fun retryTrackerReviewItem(item: TrackerReviewItem, ticket: LibraryWriteTicket) {
+        when (item) {
+            is TrackerReviewItem.Episode -> if (item.delivery.target.service == LegacyProgressService.SIMKL) {
+                val session = com.anilili.data.auth.SimklAuthManager.session() ?: return
+                if (session.key != item.delivery.target.identity) return
+                val origin = com.anilili.data.remote.SimklWorkOrigin.forTicket(ticket, session) ?: return
+                val delivery = queuedSimklProgress(item.delivery.event.id, session.key, ticket) ?: return
+                com.anilili.data.remote.SimklSyncWorker.enqueueEvent(appContext, origin, delivery, replace = true)
+            } else {
+                val target = item.delivery.target
+                val session = target.service.listService?.let { AccountService.captureSession(it) } ?: return
+                if (session.key != target.identity) return
+                val delivery = queuedProgress(item.delivery.event.id, ticket, session) ?: return
+                ListProgressSyncWorker.enqueueEvent(appContext, ticket.profile, delivery, replace = true)
+            }
+            is TrackerReviewItem.Choice -> {
+                val session = com.anilili.data.auth.SimklAuthManager.session() ?: return
+                if (session.key != item.intent.target.identity) return
+                val origin = com.anilili.data.remote.SimklWorkOrigin.forTicket(ticket, session) ?: return
+                val intent = queuedSimklIntent(item.intent.id, session.key, ticket) ?: return
+                com.anilili.data.remote.SimklSyncWorker.enqueueIntent(appContext, origin, intent, replace = true)
+            }
+            is TrackerReviewItem.Older -> error("Older updates require explicit account review")
+        }
+    }
+
     fun historyFor(anilistId: Int): HistoryEntry? = _history.value.firstOrNull { it.anilistId == anilistId }
 
     /**
      * Remove one Continue Watching row. With [dismissRemoteSeed], account sync cannot immediately
      * recreate it; actually playing the title again clears that dismissal.
      */
-    fun removeHistory(anilistId: Int, dismissRemoteSeed: Boolean = true) {
-        val updated = _history.value.filter { it.anilistId != anilistId }
-        if (updated == _history.value) return
-        _history.value = updated
-        persist(KEY_HISTORY, updated, HistoryEntry.serializer())
-        if (dismissRemoteSeed && AccountService.active != null) {
-            dismiss(listOf(anilistId))
+    suspend fun removeHistory(anilistId: Int, dismissRemoteSeed: Boolean = true, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { removeHistoryLegacy(anilistId, dismissRemoteSeed) }
+        val dismiss = dismissRemoteSeed && AccountService.active != null
+        val removed = runtime.mutate(ticket ?: runtime.capture()) { account ->
+            removeLegacyHistory(account, setOf(anilistId), if (dismiss) mapOf(anilistId to remoteProgress[anilistId]) else emptyMap())
         }
-        scope.launch { WatchNextManager.remove(appContext, anilistId) }
+        scheduleWatchNext(removed = removed, ticket = ticket ?: runtime.capture())
     }
 
-    fun clearHistory() {
-        if (AccountService.active != null) {
-            dismiss(_history.value.map(HistoryEntry::anilistId))
+    private fun removeHistoryLegacy(anilistId: Int, dismissRemoteSeed: Boolean) {
+        val updated = _history.value.filter { it.anilistId != anilistId }
+        if (updated == _history.value) return
+        val dismissals = if (dismissRemoteSeed && AccountService.active != null) dismissedRemoteHistory +
+            (anilistId to DismissedRemoteRow(anilistId, remoteProgress[anilistId])) else dismissedRemoteHistory
+        commitHistoryAndDismissals(updated, dismissals)
+        scheduleWatchNext(removed = listOf(anilistId))
+    }
+
+    suspend fun clearHistory(ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val dismiss = AccountService.active != null
+            runtime.mutate(ticket ?: runtime.capture()) { account ->
+                val ids = legacyLibraryState().history.map { it.anilistId }.toSet()
+                removeLegacyHistory(account, ids, if (dismiss) ids.associateWith { remoteProgress[it] } else emptyMap())
+            }
+        } else withContext(Dispatchers.IO) {
+            val dismissals = if (AccountService.active != null) dismissedRemoteHistory + _history.value.associate { row ->
+                row.anilistId to DismissedRemoteRow(row.anilistId, remoteProgress[row.anilistId])
+            } else dismissedRemoteHistory
+            commitHistoryAndDismissals(emptyList(), dismissals)
         }
-        _history.value = emptyList()
-        prefs.edit().remove(KEY_HISTORY).apply()
-        scope.launch { WatchNextManager.removeAll(appContext) }
+        scheduleWatchNext(clearMissing = true, ticket = ticket ?: captureWriteTicket())
+    }
+
+    private fun commitHistoryAndDismissals(history: List<HistoryEntry>, dismissals: Map<Int, DismissedRemoteRow>) {
+        check(nativeRuntime == null) { "Native history belongs to the shared library transaction" }
+        val committed = prefs.edit()
+            .putString(KEY_HISTORY, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(HistoryEntry.serializer()), history))
+            .putString(KEY_DISMISSED_REMOTE_HISTORY, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(DismissedRemoteRow.serializer()), dismissals.values.toList()))
+            .commit()
+        if (!committed) throw java.io.IOException("History could not be saved")
+        dismissedRemoteHistory = dismissals; _history.value = history
     }
 
     /**
@@ -347,13 +851,18 @@ object LibraryStore {
      * document arrives here already decoded. Guessing without it marks episodes watched that the
      * other device knew were not.
      */
-    fun restoreHistory(entries: List<HistoryEntry>): Int {
+    suspend fun restoreHistory(entries: List<HistoryEntry>, ticket: LibraryWriteTicket? = null): Int {
+        val runtime = nativeRuntime
+        if (runtime != null) return runtime.mutate(ticket ?: runtime.capture()) { account -> restoreLegacyHistory(account, entries) }
+        return withContext(Dispatchers.IO) { restoreHistoryLegacy(entries) }
+    }
+
+    private fun restoreHistoryLegacy(entries: List<HistoryEntry>): Int {
         if (entries.isEmpty()) return 0
         val before = _history.value
         val merged = mergedHistory(local = before, seeded = entries, max = MAX_HISTORY)
         if (merged == before) return 0
-        _history.value = merged
-        persist(KEY_HISTORY, merged, HistoryEntry.serializer())
+        commitHistoryAndDismissals(merged, dismissedRemoteHistory)
         val previous = before.associateBy(HistoryEntry::anilistId)
         return merged.count { it != previous[it.anilistId] }
     }
@@ -362,7 +871,31 @@ object LibraryStore {
 
     fun isInWatchlist(anilistId: Int): Boolean = _watchlist.value.any { it.anilistId == anilistId }
 
-    fun toggleWatchlist(entry: WatchlistEntry) {
+    suspend fun toggleWatchlist(entry: WatchlistEntry, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime == null) return withContext(Dispatchers.IO) { toggleWatchlistLegacy(entry) }
+        val captured = ticket ?: runtime.capture()
+        val sync = SettingsStore.syncSavedToAniList.value
+        val simkl = if (sync) progressTargets(captured, respectPreferences = false).firstOrNull { it.service == LegacyProgressService.SIMKL } else null
+        runtime.mutate(captured) { account ->
+            val saved = legacyLibraryState().watchlist.none { it.anilistId == entry.anilistId }
+            changeLegacySaves(account, if (saved) listOf(entry) else emptyList(), if (saved) emptySet() else setOf(entry.anilistId), sync)
+            if (simkl != null && entry.anilistId > 0) queueLegacyTrackerIntent(account, entry.anilistId, simkl, "saved", saved.toString())
+            saved
+        }
+        scope.launch {
+            try {
+                runtime.awaitReady(captured)
+                ReleaseSyncScheduler.runNow(appContext)
+                resumePendingSimklIntents(captured)
+                retryPendingSavedSync()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Saved title follow-up failed", error) }
+        }
+    }
+
+    internal fun toggleWatchlistLegacy(entry: WatchlistEntry) {
+        check(nativeRuntime == null) { "Native saves belong to the shared library transaction" }
         val updated = if (isInWatchlist(entry.anilistId)) {
             _watchlist.value.filter { it.anilistId != entry.anilistId }
         } else {
@@ -413,8 +946,21 @@ object LibraryStore {
 
     /** Push the whole device watchlist to whichever list service is signed in. */
     fun syncSavedToRemote() {
+        resumePendingSimklIntents()
         val service = AccountService.active ?: return
         if (!SettingsStore.syncSavedToAniList.value) return
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val ticket = runtime.capture()
+            scope.launch {
+                try {
+                    runtime.mutate(ticket) { account -> queueLegacySavedDelivery(account, legacyLibraryState().watchlist.map { it.anilistId }) }
+                    retryPendingSavedSync()
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { DiagnosticsLog.throwable("Saved title delivery could not be queued", error) }
+            }
+            return
+        }
         val savedIds = _watchlist.value.map { it.anilistId }
         scope.launch {
             aniListSyncMutex.withLock {
@@ -449,6 +995,11 @@ object LibraryStore {
         CustomListStore.pushPending()
         val service = AccountService.active ?: return
         if (!SettingsStore.syncSavedToAniList.value) return
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            retryNativeSavedSync(runtime, runtime.capture(), service)
+            return
+        }
         val batch = pendingSavedSync.take(MAX_SAVED_SYNC_RETRIES_PER_RUN)
         if (batch.isEmpty()) return
         scope.launch {
@@ -481,7 +1032,36 @@ object LibraryStore {
         }
     }
 
+    private fun retryNativeSavedSync(runtime: LegacyLibraryRuntime, ticket: LibraryWriteTicket, service: AccountService) {
+        scope.launch {
+            try {
+                aniListSyncMutex.withLock {
+                    val snapshot = runtime.snapshot(ticket)
+                    var delivered = 0
+                    for (id in snapshot.pendingSavedSync.take(MAX_SAVED_SYNC_RETRIES_PER_RUN)) {
+                        try { accountRequest(ticket) {
+                            val current = runtime.snapshot(ticket)
+                            if (id in current.pendingSavedSync) {
+                                val saved = current.watchlist.any { it.anilistId == id }
+                                pushSavedState(service, id, saved)
+                                runtime.mutate(ticket) { account -> settleLegacySaves(account, mapOf(id to saved)) }
+                                delivered++
+                            }
+                        } }
+                        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (error: Exception) { DiagnosticsLog.throwable("${service.label} saved sync failed id=$id", error) }
+                    }
+                    if (delivered > 0) {
+                        refreshRemoteLibrary(force = true)
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Saved title retry failed", error) }
+        }
+    }
+
     private fun markSavedSyncPending(anilistIds: Collection<Int>) {
+        check(nativeRuntime == null) { "Native delivery belongs to the shared library transaction" }
         val updated = pendingSavedSync + anilistIds
         if (updated == pendingSavedSync) return
         pendingSavedSync = updated
@@ -489,6 +1069,7 @@ object LibraryStore {
     }
 
     private fun markSavedSyncSettled(anilistIds: Set<Int>) {
+        check(nativeRuntime == null) { "Native delivery belongs to the shared library transaction" }
         val updated = pendingSavedSync - anilistIds
         if (updated == pendingSavedSync) return
         pendingSavedSync = updated
@@ -504,7 +1085,23 @@ object LibraryStore {
      * addedAt; the whole batch syncs to the signed-in list service in one push rather than per
      * title. Returns how many entries were actually new.
      */
-    fun importWatchlist(entries: List<WatchlistEntry>): Int {
+    suspend fun importWatchlist(entries: List<WatchlistEntry>, ticket: LibraryWriteTicket? = null): Int {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val sync = SettingsStore.syncSavedToAniList.value
+            val captured = ticket ?: runtime.capture()
+            val added = runtime.mutate(captured) { account -> changeLegacySaves(account, entries, emptySet(), sync).size }
+            if (added > 0) scope.launch {
+                try { runtime.awaitReady(captured); ReleaseSyncScheduler.runNow(appContext); retryPendingSavedSync() }
+                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { DiagnosticsLog.throwable("Imported saves follow-up failed", error) }
+            }
+            return added
+        }
+        return withContext(Dispatchers.IO) { importWatchlistLegacy(entries) }
+    }
+
+    private fun importWatchlistLegacy(entries: List<WatchlistEntry>): Int {
         val current = _watchlist.value
         val existing = current.mapTo(mutableSetOf()) { it.anilistId }
         val now = System.currentTimeMillis()
@@ -526,7 +1123,7 @@ object LibraryStore {
      * the ones the account has since lost. [knownRemoteIds] and [previousRemoteIds] are what let
      * [mergeWatchlistEntries] tell a removal apart from a save that has simply never been pushed.
      */
-    fun hydrateWatchlistFromAniList(
+    private fun hydrateWatchlistFromAniList(
         entries: List<WatchlistEntry>,
         knownRemoteIds: Set<Int> = emptySet(),
         previousRemoteIds: Set<Int> = emptySet(),
@@ -552,11 +1149,68 @@ object LibraryStore {
      * watchlist, this includes every list state so Detail can distinguish Watching, Completed,
      * Paused, and Dropped from a title that truly is not tracked.
      */
-    fun hydrateRemoteLibrary(
+    suspend fun hydrateRemoteLibrary(
         allEntries: List<MediaListEntry>,
         aniListCustomListNames: List<String>? = null,
         service: AccountService? = AccountService.active,
+        ticket: LibraryWriteTicket? = null,
     ) {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val captured = ticket ?: runtime.capture()
+            val entries = allEntries.filterNot { it.hiddenFromStatusLists }
+            val lists = service?.let { CustomListStore.projectAccountLists(it, allEntries, aniListCustomListNames) }
+            val syncSaves = SettingsStore.syncSavedToAniList.value
+            val preferDub = SettingsStore.preferDub.value
+            val statuses = remoteListStatuses(entries)
+            val scores = remoteListScores(entries)
+            val result = runtime.mutate(captured, onCommitted = { history: RemoteHistoryMerge ->
+                remoteProgress = history.remoteProgress
+                lastRemoteRefreshAt = System.currentTimeMillis()
+                lists?.let { CustomListStore.acceptAccountTags(it.tags) }
+                TasteStore.recordAccount(entries)
+            }) { account ->
+                val before = legacyLibraryState()
+                val history = reconcileLegacyRemoteHistory(account, entries, preferDub)
+                replaceLegacyRemoteCache(account, statuses.map { RemoteListStatus(it.key, it.value) }, scores.map { RemoteListScore(it.key, it.value) })
+                lists?.let { hydrateLegacyLists(account, it.names, it.members) }
+                if (service != null) {
+                    val remote = entries.mapNotNull { entry -> entry.media?.let { media ->
+                        entry.status?.let { media.id to (it.uppercase() to entry.updatedAt * 1_000L) }
+                    } }.toMap()
+                    captured.tracker?.let { tracker ->
+                        val target = LegacyTrackerTarget(tracker.service, tracker.key)
+                        val approved = approvedLocalWatched(target)
+                        val settled = plannedWatchedDelivery(approved, remote).settled
+                        settleApprovedLocalWatched(account, target, approved.filter { it.anilistId in settled })
+                    }
+                }
+                if (syncSaves) hydrateLegacySaves(account, planningSaves(entries), statuses.keys, before.remoteStatuses.map { it.anilistId }.toSet())
+                history
+            }
+            scope.launch {
+                try {
+                    runtime.awaitReady(captured)
+                    CustomListStore.pushAfterHydration()
+                    scheduleWatchNext(removed = result.finishedElsewhere, ticket = captured)
+                    service?.let { LocalWatchedStore.deliverToAccount(it, entries, captured) }
+                    if (syncSaves) ReleaseSyncScheduler.runNow(appContext)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { DiagnosticsLog.throwable("Account snapshot follow-up failed", error) }
+            }
+            return
+        }
+        withContext(Dispatchers.IO) { hydrateRemoteLibraryLegacy(allEntries, aniListCustomListNames, service) }
+    }
+
+    private fun planningSaves(entries: List<MediaListEntry>): List<WatchlistEntry> = entries.mapNotNull { entry ->
+        if (entry.status != "PLANNING") return@mapNotNull null
+        val media = entry.media ?: return@mapNotNull null
+        WatchlistEntry(media.id, media.title.preferred, media.coverImage.best, media.format, media.averageScore)
+    }
+
+    private fun hydrateRemoteLibraryLegacy(allEntries: List<MediaListEntry>, aniListCustomListNames: List<String>?, service: AccountService?) {
+        check(nativeRuntime == null) { "Native hydration belongs to the shared library transaction" }
         service?.let { CustomListStore.hydrateFromAccount(it, allEntries, aniListCustomListNames) }
         // An entry filed in custom lists only is not on any status list — the viewer put it in a list,
         // they did not plan it — so the watchlist, Continue Watching and the status snapshot never
@@ -586,17 +1240,7 @@ object LibraryStore {
 
         if (SettingsStore.syncSavedToAniList.value) {
             hydrateWatchlistFromAniList(
-                entries.mapNotNull { entry ->
-                    if (entry.status != "PLANNING") return@mapNotNull null
-                    val media = entry.media ?: return@mapNotNull null
-                    WatchlistEntry(
-                        anilistId = media.id,
-                        title = media.title.preferred,
-                        cover = media.coverImage.best,
-                        format = media.format,
-                        averageScore = media.averageScore,
-                    )
-                },
+                planningSaves(entries),
                 knownRemoteIds = statuses.keys,
                 previousRemoteIds = previousRemoteIds,
             )
@@ -627,36 +1271,20 @@ object LibraryStore {
      * ([isFinishedSeriesLeftover]): nothing is left to continue, and no rewatch looks like that.
      */
     private fun seedHistoryFromRemote(entries: List<MediaListEntry>, movedOffWatching: Set<Int> = emptySet()) {
-        val preferDub = SettingsStore.preferDub.value
-        val completedLength = entries
-            .filter { it.status == "COMPLETED" }
-            .mapNotNull { entry -> entry.media?.let { it.id to it.episodes } }
-            .toMap()
-        val (finishedElsewhere, stored) = _history.value
-            .filterNot { it.fromRemote }
-            .partition { row ->
-                row.anilistId in movedOffWatching ||
-                    (row.anilistId in completedLength &&
-                        isFinishedSeriesLeftover(row, "COMPLETED", completedLength[row.anilistId]))
-            }
-        if (finishedElsewhere.isNotEmpty()) {
+        val result = reconcileRemoteHistory(_history.value, dismissedRemoteHistory.values, entries, SettingsStore.preferDub.value, movedOffWatching)
+        if (result.finishedElsewhere.isNotEmpty()) {
             DiagnosticsLog.event(
                 "Continue Watching finished or moved off Watching on the account " +
-                    "ids=${finishedElsewhere.joinToString(",") { it.anilistId.toString() }}",
+                    "ids=${result.finishedElsewhere.joinToString(",")}",
             )
             // Not dismissed: a dismissal is for a row the viewer removed, and stamping one here
             // would keep a rewatch begun on the account from ever coming back.
-            finishedElsewhere.forEach { row -> scope.launch { WatchNextManager.remove(appContext, row.anilistId) } }
+            scheduleWatchNext(removed = result.finishedElsewhere)
         }
-        val watching = entries
-            .filter { it.status == "CURRENT" || it.status == "REPEATING" }
-            .mapNotNull { entry -> entry.media?.let { it.id to entry } }
-            .toMap()
-        remoteProgress = watching.mapValues { (_, entry) -> entry.progress }
+        remoteProgress = result.remoteProgress
         // A row the viewer removed here stays removed until another device moves the account past
         // the point it was removed at; then the dismissal is stale and the row comes back.
-        val retained = retainedDismissals(dismissedRemoteHistory.values, remoteProgress)
-            .associateBy(DismissedRemoteRow::anilistId)
+        val retained = result.dismissals.associateBy(DismissedRemoteRow::anilistId)
         if (retained != dismissedRemoteHistory) {
             val lapsed = dismissedRemoteHistory.keys - retained.keys
             if (lapsed.isNotEmpty()) {
@@ -667,54 +1295,11 @@ object LibraryStore {
         }
         // A row this device wrote still has to hear about episodes finished on another one. Only
         // its episode count moves; the provider, category and title it chose here are its own.
-        val local = stored.map { row ->
-            val remote = watching[row.anilistId] ?: return@map row
-            historyAfterRemoteProgress(
-                local = row,
-                remoteProgress = remote.progress,
-                remoteUpdatedAt = remote.updatedAt * 1_000L,
-                totalEpisodes = remote.media?.episodes,
-                airedEpisodes = remote.media?.airedEpisodes,
-            )?.also {
-                DiagnosticsLog.event(
-                    "Continue Watching reconciled id=${row.anilistId} from=${row.episodeLabel} " +
-                        "to=${it.episodeLabel} remoteProgress=${remote.progress}",
-                )
-            } ?: row
+        result.reconciled.forEach { (row, updated) ->
+            DiagnosticsLog.event("Continue Watching reconciled id=${row.anilistId} from=${row.episodeLabel} " +
+                "to=${updated.episodeLabel} remoteProgress=${remoteProgress[row.anilistId]}")
         }
-        val localIds = local.mapTo(mutableSetOf()) { it.anilistId }
-        val seeded = entries.mapNotNull { entry ->
-            if (entry.status != "CURRENT" && entry.status != "REPEATING") return@mapNotNull null
-            val media = entry.media ?: return@mapNotNull null
-            if (media.id in dismissedRemoteHistory) return@mapNotNull null
-            if (media.id in localIds) return@mapNotNull null
-            // Caught up on an airing series, the row rests on the latest aired episode. It used to
-            // be skipped until the next one aired, so a show followed week by week somewhere else
-            // was missing from Continue Watching for most of its run.
-            val episode = remoteRowEpisode(entry.progress, media.episodes, media.airedEpisodes)
-                ?: return@mapNotNull null
-            HistoryEntry(
-                anilistId = media.id,
-                title = media.title.preferred,
-                cover = media.coverImage.best,
-                episodeNumber = episode.toDouble(),
-                provider = AUTO_PROVIDER,
-                category = if (preferDub) "dub" else "sub",
-                // Continue Watching is ordered by updatedAt, so a seeded row left at 0 sank below
-                // every locally played title and, past MAX_HISTORY, fell off the list entirely —
-                // a fresh install signed into an existing account looked like it had synced
-                // nothing. The list service's own timestamp is exactly the "last watched" this
-                // ordering wants; it is in seconds.
-                updatedAt = entry.updatedAt * 1_000L,
-                fromRemote = true,
-                // AniList and MAL only store a count, not which episodes were played, so the
-                // count is the best statement available: everything up to it counts as watched.
-                watchedEpisodes = generateSequence(1.0) { it + 1.0 }
-                    .takeWhile { it <= entry.progress }
-                    .toSet(),
-            )
-        }
-        val updated = mergedHistory(local, seeded, MAX_HISTORY)
+        val updated = result.history
         if (updated == _history.value) return
         _history.value = updated
         // No WatchNextManager publish for seeded rows: the launcher's Continue Watching channel
@@ -734,7 +1319,16 @@ object LibraryStore {
      * left alone. Not dismissed: a rewatch begun on another device should still be able to bring it
      * back.
      */
-    fun finishedOnAccount(anilistId: Int, progress: Int) {
+    suspend fun finishedOnAccount(anilistId: Int, progress: Int, ticket: LibraryWriteTicket? = null) {
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val removed = runtime.mutate(ticket ?: runtime.capture()) { account ->
+                val row = legacyLibraryState().history.firstOrNull { it.anilistId == anilistId }
+                if (row == null || row.episodeNumber > progress) emptySet() else removeLegacyHistory(account, setOf(anilistId))
+            }
+            scheduleWatchNext(removed = removed, ticket = ticket ?: runtime.capture())
+            return
+        }
         val row = historyFor(anilistId) ?: return
         if (row.episodeNumber > progress) return
         DiagnosticsLog.event(
@@ -743,13 +1337,59 @@ object LibraryStore {
         removeHistory(anilistId, dismissRemoteSeed = false)
     }
 
+    /** Publish confirmed provider progress and final Continue cleanup in the same commit. */
+    internal suspend fun confirmRemoteProgress(anilistId: Int, status: String?, progress: Int, ticket: LibraryWriteTicket? = null,
+        delivery: LegacyProgressDelivery? = null) {
+        require(anilistId > 0 && progress >= 0)
+        val runtime = nativeRuntime
+        if (runtime == null) {
+            status?.let { updateRemoteStatus(anilistId, it) }
+            if (status == "COMPLETED") finishedOnAccount(anilistId, progress)
+            return
+        }
+        val captured = ticket ?: runtime.capture()
+        val destination = kotlinx.coroutines.currentCoroutineContext()[com.anilili.data.auth.TrackerRequestContext]?.session ?: captured.tracker
+        val removed = runtime.mutate(captured) { account ->
+            if (delivery != null) {
+                require(delivery.event.animeId == anilistId && delivery.target.service.listService == destination?.service &&
+                    delivery.target.identity == destination?.key)
+                requireNotNull(destination).requireCurrent()
+                check(acknowledgeLegacyProgress(account, delivery)) { "Progress acknowledgment is no longer current" }
+            }
+            if (destination != captured.tracker) return@mutate emptySet<Int>()
+            val state = legacyLibraryState()
+            status?.let { replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
+                RemoteListStatus(anilistId, it), state.remoteScores) }
+            val row = state.history.firstOrNull { it.anilistId == anilistId }
+            val ownsContinue = delivery?.event?.let { event ->
+                event.origin == LegacyProgressOrigin.LOCAL && row != null && row.episodeNumber == event.progress.toDouble() && row.updatedAt <= event.createdAt
+            } ?: true
+            if (status == "COMPLETED" && row != null && row.episodeNumber <= progress && ownsContinue)
+                removeLegacyHistory(account, setOf(anilistId)) else emptySet()
+        }
+        if (removed.isNotEmpty()) scheduleWatchNext(removed = removed, ticket = captured)
+    }
+
     /** Record a score the account has just confirmed, so every screen shows it before the next read. */
-    fun updateRemoteScore(anilistId: Int, score: Int) {
+    suspend fun updateRemoteScore(anilistId: Int, score: Int, ticket: LibraryWriteTicket? = null) {
+        require(score in 0..10)
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            runtime.mutate(ticket ?: runtime.capture()) { account ->
+                val state = legacyLibraryState()
+                replaceLegacyRemoteCache(account, state.remoteStatuses, state.remoteScores.filterNot { it.anilistId == anilistId } +
+                    if (score == 0) emptyList() else listOf(RemoteListScore(anilistId, score.toDouble())))
+            }
+            return
+        }
+        withContext(Dispatchers.IO) { updateRemoteScoreLegacy(anilistId, score) }
+    }
+
+    private fun updateRemoteScoreLegacy(anilistId: Int, score: Int) {
         val updated = _remoteScores.value.toMutableMap().apply {
             if (score > 0) put(anilistId, score.toDouble()) else remove(anilistId)
         }
-        _remoteScores.value = updated
-        persistScores(updated)
+        commitRemoteCache(_remoteStatuses.value, updated)
     }
 
     private fun persistScores(scores: Map<Int, Double>) {
@@ -760,18 +1400,84 @@ object LibraryStore {
         )
     }
 
-    /** Update the snapshot synchronously after playback changes an AniList/MAL list state. */
-    fun updateRemoteStatus(anilistId: Int, status: String?) {
+    /** Await the committed snapshot after playback changes an AniList/MAL list state. */
+    suspend fun updateRemoteStatus(anilistId: Int, status: String?, ticket: LibraryWriteTicket? = null) {
         val normalized = status?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            runtime.mutate(ticket ?: runtime.capture()) { account ->
+                val state = legacyLibraryState()
+                replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
+                    if (normalized == null) emptyList() else listOf(RemoteListStatus(anilistId, normalized)), state.remoteScores)
+            }
+            return
+        }
+        withContext(Dispatchers.IO) { updateRemoteStatusLegacy(anilistId, normalized) }
+    }
+
+    private fun updateRemoteStatusLegacy(anilistId: Int, normalized: String?) {
         val updated = _remoteStatuses.value.toMutableMap().apply {
             if (normalized == null) remove(anilistId) else put(anilistId, normalized)
         }
-        _remoteStatuses.value = updated
-        persist(
-            KEY_REMOTE_STATUSES,
-            updated.map { (id, value) -> RemoteListStatus(id, value) },
-            RemoteListStatus.serializer(),
-        )
+        commitRemoteCache(updated, _remoteScores.value)
+    }
+
+    private fun commitRemoteCache(statuses: Map<Int, String>, scores: Map<Int, Double>) {
+        check(nativeRuntime == null) { "Native cache belongs to the shared library transaction" }
+        if (!prefs.edit()
+            .putString(KEY_REMOTE_STATUSES, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(RemoteListStatus.serializer()), statuses.map { RemoteListStatus(it.key, it.value) }))
+            .putString(KEY_REMOTE_SCORES, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(RemoteListScore.serializer()), scores.map { RemoteListScore(it.key, it.value) }))
+            .commit()) throw java.io.IOException("Account snapshot could not be saved")
+        _remoteStatuses.value = statuses; _remoteScores.value = scores
+    }
+
+    /** One confirmed account edit updates its cache, Planning save and Continue row together. */
+    internal suspend fun confirmRemoteListChange(anilistId: Int, status: String?, ticket: LibraryWriteTicket? = null,
+        planningEntry: WatchlistEntry? = null) {
+        require(anilistId != 0)
+        require(planningEntry == null || planningEntry.anilistId == anilistId)
+        val normalized = status?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        require(normalized == null || anilistId > 0)
+        val keepsHistory = normalized == "CURRENT" || normalized == "REPEATING"
+        val keepsSave = normalized == "PLANNING"
+        val runtime = nativeRuntime
+        if (runtime == null) {
+            updateRemoteStatus(anilistId, normalized)
+            if (normalized == null) updateRemoteScore(anilistId, 0)
+            if (!keepsHistory) removeHistory(anilistId, true)
+            if (!keepsSave) _watchlist.value.firstOrNull { it.anilistId == anilistId }?.let { toggleWatchlist(it) }
+            else if (!isInWatchlist(anilistId) && planningEntry != null) toggleWatchlist(planningEntry)
+            return
+        }
+        val captured = ticket ?: runtime.capture()
+        val dismiss = AccountService.active != null
+        val supersededTargets = progressTargets(captured, respectPreferences = false).filter {
+            it.service == LegacyProgressService.SIMKL || it.service.listService == captured.tracker?.service
+        }
+        val cleanup = runtime.mutate(captured) { account ->
+            supersededTargets.forEach { cancelLegacyProgress(account, it, anilistId) }
+            val state = legacyLibraryState()
+            replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
+                if (normalized == null) emptyList() else listOf(RemoteListStatus(anilistId, normalized)),
+                if (normalized == null) state.remoteScores.filterNot { it.anilistId == anilistId } else state.remoteScores)
+            val removedHistory = if (keepsHistory) emptySet() else removeLegacyHistory(account, setOf(anilistId),
+                if (dismiss) mapOf(anilistId to remoteProgress[anilistId]) else emptyMap())
+            val savedChanged = if (!keepsSave) changeLegacySaves(account, emptyList(), setOf(anilistId), false).isNotEmpty()
+                else planningEntry != null && changeLegacySaves(account, listOf(planningEntry), emptySet(), false).isNotEmpty()
+            if (anilistId > 0) settleLegacySaves(account, mapOf(anilistId to keepsSave))
+            if (normalized == null) forgetLegacyListTitle(account, anilistId, AccountService.active == AccountService.MAL)
+            removedHistory to savedChanged
+        }
+        scope.launch {
+            try {
+                runtime.awaitReady(captured)
+                scheduleWatchNext(removed = cleanup.first, ticket = captured)
+                if (cleanup.second) {
+                    ReleaseSyncScheduler.runNow(appContext)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("Confirmed list change follow-up failed", error) }
+        }
     }
 
     /** Refresh on cold start/foreground, while bounding AniList's shared API rate limit. */
@@ -779,36 +1485,47 @@ object LibraryStore {
     fun refreshRemoteLibrary(force: Boolean = false) {
         val service = AccountService.active
         if (service == null) {
-            if (_remoteStatuses.value.isNotEmpty()) clearRemoteLibrary()
+            if (_remoteStatuses.value.isNotEmpty()) {
+                val ticket = captureWriteTicket()
+                scope.launch {
+                    try { clearRemoteLibrary(ticket) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (error: Exception) { DiagnosticsLog.throwable("Signed-out library cleanup failed", error) }
+                }
+            }
             return
         }
         val now = System.currentTimeMillis()
         if (remoteRefreshJob?.isActive == true) return
         if (!force && now - lastRemoteRefreshAt < REMOTE_REFRESH_INTERVAL_MS) return
         lastRemoteRefreshAt = now
+        val ticket = captureWriteTicket()
         remoteRefreshJob = scope.launch {
             runCatching {
                 aniListSyncMutex.withLock {
                     var customListNames: List<String>? = null
-                    val entries = when (service) {
-                        AccountService.ANILIST -> {
-                            val viewerId = AuthManager.viewerId() ?: AppGraph.repository.viewer()?.id
-                                ?: error("Couldn't load your AniList account")
-                            val collection = AppGraph.repository.userAnimeList(viewerId)
-                                ?: error("Couldn't load your AniList library")
-                            customListNames = collection.customListNames
-                            collection.lists
-                                .flatMap { it.entries }
-                                .distinctBy { it.id }
+                    accountRequest(ticket) {
+                        val entries = when (service) {
+                            AccountService.ANILIST -> {
+                                val viewerId = AuthManager.viewerId() ?: AppGraph.repository.viewer()?.id
+                                    ?: error("Couldn't load your AniList account")
+                                val collection = AppGraph.repository.userAnimeList(viewerId)
+                                    ?: error("Couldn't load your AniList library")
+                                customListNames = collection.customListNames
+                                collection.lists
+                                    .flatMap { it.entries }
+                                    .distinctBy { it.id }
+                            }
+                            AccountService.MAL -> AppGraph.repository.malAnimeList()
                         }
-                        AccountService.MAL -> AppGraph.repository.malAnimeList()
+                        hydrateRemoteLibrary(entries, customListNames, service, ticket)
                     }
-                    hydrateRemoteLibrary(entries, customListNames, service)
                     com.anilili.diagnostics.DiagnosticsLog.event(
                         "${service.label} library refreshed statuses=${_remoteStatuses.value.size}",
                     )
                 }
             }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 lastRemoteRefreshAt = 0L
                 com.anilili.diagnostics.DiagnosticsLog.throwable(
                     "${service.label} library refresh failed",
@@ -828,9 +1545,29 @@ object LibraryStore {
      * does not looks exactly like a save the viewer deleted elsewhere, and the device dropped it.
      * Clearing first leaves that set empty, so the first refresh on a new account can only add.
      */
-    fun clearRemoteLibrary() {
+    suspend fun clearRemoteLibrary(ticket: LibraryWriteTicket? = null) {
         remoteRefreshJob?.cancel()
         remoteRefreshJob = null
+        val runtime = nativeRuntime
+        if (runtime != null) {
+            val captured = ticket ?: runtime.capture()
+            val seeded = runtime.mutate(captured, onCommitted = { _: List<Int> ->
+                lastRemoteRefreshAt = 0L; remoteProgress = emptyMap()
+                CustomListStore.acceptAccountTags(emptyList())
+                TasteStore.clearAccount()
+            }) { account ->
+                val seeded = legacyLibraryState().history.filter { it.fromRemote }.map { it.anilistId }
+                clearLegacyTrackerState(account)
+                seeded
+            }
+            scheduleWatchNext(removed = seeded, ticket = captured)
+            return
+        }
+        withContext(Dispatchers.IO) { clearRemoteLibraryLegacy() }
+    }
+
+    private fun clearRemoteLibraryLegacy() {
+        check(nativeRuntime == null) { "Native tracker cleanup belongs to the shared library transaction" }
         lastRemoteRefreshAt = 0L
         _remoteStatuses.value = emptyMap()
         _remoteScores.value = emptyMap()
@@ -858,6 +1595,7 @@ object LibraryStore {
     // ---- persistence ----
 
     private fun <T> persist(key: String, list: List<T>, serializer: kotlinx.serialization.KSerializer<T>) {
+        check(nativeRuntime == null) { "Native library belongs to the shared library transaction" }
         val encoded = json.encodeToString(kotlinx.serialization.builtins.ListSerializer(serializer), list)
         prefs.edit().putString(key, encoded).apply()
     }

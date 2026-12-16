@@ -1,5 +1,7 @@
 package com.anilili.ui.watch
 
+import com.anilili.playback.PlaybackService
+
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,8 +18,6 @@ import com.anilili.data.discord.DiscordPresence
 import com.anilili.data.discord.DiscordWatching
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.settings.DEFAULT_PREFERRED_PROVIDER
-import com.anilili.data.settings.WATCHED_THRESHOLD_MAX_PERCENT
-import com.anilili.data.settings.WATCHED_THRESHOLD_MIN_PERCENT
 import com.anilili.data.model.Category
 import com.anilili.data.model.EpisodeItem
 import com.anilili.data.model.EpisodesResult
@@ -245,15 +245,15 @@ data class NextSeasonRequest(
  * The season to move on to after [info] ends, from its [seasons] chain.
  *
  * Only a finished season moves on — one still airing has its next episode still to come — and only
- * to a season that has started airing, since one that has not has no episode one to open. A film
- * is left alone: the fallback chain lists it among the seasons it aired between, and the TV season
- * that aired after it is not what "next" means for someone who has just watched a film.
+ * to a continuation that has started airing. Unknown metadata stops automatic advancement.
  */
 internal fun nextSeasonAfter(info: Media, seasons: List<Media>): Media? {
-    if (info.status != "FINISHED" || info.format == "MOVIE") return null
+    if (info.status != "FINISHED") return null
     val index = seasons.indexOfFirst { it.id == info.id }
     if (index < 0) return null
-    return seasons.getOrNull(index + 1)?.takeIf { it.status in AIRED_STATUSES }
+    return seasons.getOrNull(index + 1)?.takeIf {
+        it.status in AIRED_STATUSES && it.format in setOf("TV", "TV_SHORT", "ONA", "OVA", "SPECIAL", "MOVIE")
+    }
 }
 
 private val AIRED_STATUSES = setOf("FINISHED", "RELEASING", "HIATUS")
@@ -362,6 +362,11 @@ class WatchViewModel : ViewModel() {
 
     private val _state = MutableStateFlow<UiState<WatchData>>(UiState.Loading)
     val state = _state.asStateFlow()
+    private val historyWriter = LibraryStore.playbackWriter { error ->
+        DiagnosticsLog.throwable("Playback history save failed", error)
+        val data = (_state.value as? UiState.Success)?.data
+        if (data != null) _state.value = UiState.Success(data.copy(notice = "Playback progress could not be saved. Check storage, then retry."))
+    }.also { it.beforeQuiesce = ::commitPlaybackPosition }
 
     /** Live status line for the initial loading screen ("main source is down, trying others…"). */
     private val _loadingStatus = MutableStateFlow<String?>(null)
@@ -412,6 +417,7 @@ class WatchViewModel : ViewModel() {
     private var totalEpisodes: Int? = null
     private var seriesStatus: String? = null
     private val locallyWatchedEpisodes = mutableSetOf<Int>()
+    private val eligibleRemoteProgressEpisodes = mutableSetOf<Int>()
     private val scheduledRemoteProgressEpisodes = mutableSetOf<Int>()
 
     /** Episodes already speculatively resolved, so a preheat runs at most once each. */
@@ -584,6 +590,7 @@ class WatchViewModel : ViewModel() {
         popularity = null
         description = null
         locallyWatchedEpisodes.clear()
+        eligibleRemoteProgressEpisodes.clear()
         scheduledRemoteProgressEpisodes.clear()
         failedSources.clear()
         stalledSources.clear()
@@ -1794,25 +1801,37 @@ class WatchViewModel : ViewModel() {
 
     private fun recordHistory(number: Double, provider: String) {
         val ep = spine.firstOrNull { it.number == number }
-        val existing = LibraryStore.historyFor(anilistId)
+        val title = seriesTitle; val cover = artworkUrl; val category = sourceVariant.route
+        val anime = anilistId
+        val saved = historyWriter.submit { ticket ->
+        val existing = LibraryStore.historyFor(anime)
         val resume = existing?.resumeFor(number)
-        LibraryStore.upsertHistory(
-            HistoryEntry(
-                anilistId = anilistId,
-                title = seriesTitle,
-                cover = artworkUrl,
+        LibraryStore.upsertHistory(automatic = true,
+            entry = HistoryEntry(
+                anilistId = anime,
+                title = title,
+                cover = cover,
                 episodeNumber = number,
                 episodeTitle = ep?.title,
                 provider = provider,
-                category = sourceVariant.route,
+                category = category,
                 positionMs = resume?.positionMs ?: 0L,
                 durationMs = resume?.durationMs ?: 0L,
                 // This rebuilds the row from scratch on every resolve, so anything the row
                 // accumulates has to be carried across explicitly or it is silently dropped.
                 watchedEpisodes = existing?.watchedEpisodes.orEmpty(),
                 resumePoints = existing?.resumePoints.orEmpty(),
+                inferredWatchedBefore = existing?.inferredWatchedBefore,
+                unwatchedEpisodes = existing?.unwatchedEpisodes.orEmpty(),
             ),
+            ticket = ticket,
         )
+        }
+        saved.invokeOnCompletion { error ->
+            val current = (_state.value as? UiState.Success)?.data
+            if (error != null && current?.anilistId == anime && current.current.number == number &&
+                current.provider == provider && deferredHistory == null) deferredHistory = number to provider
+        }
     }
 
     private var lastProgressSave = 0L
@@ -1867,7 +1886,7 @@ class WatchViewModel : ViewModel() {
         val now = System.currentTimeMillis()
         if (now - lastProgressSave < 8_000) return
         lastProgressSave = now
-        LibraryStore.updateProgress(anilistId, data.current.number, positionMs, durationMs)
+        historyWriter.submit { ticket -> LibraryStore.updateProgress(data.anilistId, data.current.number, positionMs, durationMs, ticket) }
     }
 
     /**
@@ -1901,6 +1920,7 @@ class WatchViewModel : ViewModel() {
      * out of the app keeps its status — which is the honest answer, since it is still playing.
      */
     override fun onCleared() {
+        historyWriter.closeAfterCallbacks()
         super.onCleared()
         DiscordPresence.stop()
     }
@@ -2035,14 +2055,25 @@ class WatchViewModel : ViewModel() {
      */
     fun commitPlaybackPosition() {
         val data = (_state.value as? UiState.Success)?.data ?: return
+        data.chosenStream?.url?.let(PlaybackService::positionForStream)?.let { (position, duration) ->
+            lastKnownNumber = data.current.number
+            lastKnownPositionMs = position
+            lastKnownDurationMs = duration
+        }
         val number = lastKnownNumber ?: return
         if (number != data.current.number || lastKnownPositionMs <= 0) return
         lastProgressSave = System.currentTimeMillis()
-        LibraryStore.updateProgress(anilistId, number, lastKnownPositionMs, lastKnownDurationMs)
+        val position = lastKnownPositionMs; val duration = lastKnownDurationMs
+        historyWriter.submit { ticket ->
+            LibraryStore.updateProgress(data.anilistId, number, position, duration, ticket)
+            val current = (_state.value as? UiState.Success)?.data
+            if (current?.anilistId == data.anilistId && current.current.number == number) {
+                _state.value = UiState.Success(current.copy(startPositionMs = position))
+            }
+        }
         DiagnosticsLog.event(
             "Watch commit position episode=${fmt(number)} positionMs=$lastKnownPositionMs",
         )
-        _state.value = UiState.Success(data.copy(startPositionMs = lastKnownPositionMs))
     }
 
     /**
@@ -2055,12 +2086,14 @@ class WatchViewModel : ViewModel() {
      * count only moves again on the *next* episode.
      */
     private fun maybeSyncRemoteProgress(episodeNumber: Double, positionMs: Long, durationMs: Long) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         if (!LibraryStore.canSyncProgress(anilistId)) return
         if (!shouldSyncAniListProgress(episodeNumber, positionMs, durationMs)) return
         val episode = episodeNumber.toInt()
+        if (episode !in eligibleRemoteProgressEpisodes) return
         if (!scheduledRemoteProgressEpisodes.add(episode)) return
         runCatching {
-            LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes)
+            LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes, automatic = true)
         }.onFailure { error ->
             scheduledRemoteProgressEpisodes.remove(episode)
             DiagnosticsLog.throwable(
@@ -2084,6 +2117,7 @@ class WatchViewModel : ViewModel() {
             totalEpisodes = totalEpisodes?.takeIf { it > 0 },
             nextEpisode = next?.number,
             nextEpisodeTitle = next?.distinctTitle,
+            origin = com.anilili.playback.externalPlaybackOrigin(historyWriter.originTicket),
         )
     }
 
@@ -2092,6 +2126,7 @@ class WatchViewModel : ViewModel() {
      * AniList/MAL syncing is enabled or currently reachable.
      */
     private fun maybeAdvanceContinueWatching(data: WatchData, positionMs: Long, durationMs: Long) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         val watchedNumber = data.current.number
         if (!shouldSyncAniListProgress(watchedNumber, positionMs, durationMs)) return
         val episode = watchedNumber.toInt()
@@ -2099,14 +2134,29 @@ class WatchViewModel : ViewModel() {
         // Continue Watching offers what Next would open, so with filler skipped it skips it too.
         val next = data.nextIndex(SettingsStore.autoSkipFiller.value)?.let(data.episodes::getOrNull)
         val seriesCompleted = totalEpisodes?.takeIf { it > 0 }?.let { episode >= it } == true
-        LibraryStore.markEpisodeWatched(
-            anilistId = anilistId,
+        val anime = anilistId; val total = totalEpisodes
+        val pending = historyWriter.submit { ticket ->
+        val eligible = LibraryStore.markEpisodeWatched(
+            anilistId = anime,
             watchedEpisode = watchedNumber,
             nextEpisode = next?.number,
             nextEpisodeTitle = next?.distinctTitle,
             seriesCompleted = seriesCompleted,
-            totalEpisodes = totalEpisodes,
+            totalEpisodes = total,
+            ticket = ticket,
         )
+        if (eligible) {
+            if (anime == anilistId) {
+                eligibleRemoteProgressEpisodes.add(episode)
+                maybeSyncRemoteProgress(watchedNumber, positionMs, durationMs)
+            } else if (LibraryStore.canSyncProgress(anime)) {
+                LibraryStore.enqueueProgressSync(anime, episode, total, automatic = true)
+            }
+        } else if (anime == anilistId && LibraryStore.historyFor(anime)?.isEpisodeWatched(watchedNumber) != true) {
+            locallyWatchedEpisodes.remove(episode)
+        }
+        }
+        pending.invokeOnCompletion { if (it != null && anime == anilistId) locallyWatchedEpisodes.remove(episode) }
     }
 
     /**
@@ -2272,7 +2322,7 @@ class WatchViewModel : ViewModel() {
      */
     private fun launchNextSeasonLookup(info: Media) {
         nextSeasonJob?.cancel()
-        if (info.status != "FINISHED" || info.format == "MOVIE") return
+        if (info.status != "FINISHED") return
         nextSeasonJob = viewModelScope.launch {
             val series = runCatching { repo.animeSeries(info) }
                 .onFailure {
@@ -2502,11 +2552,13 @@ class WatchViewModel : ViewModel() {
                     "episode=${data.current.displayNumber} positionMs=$positionMs",
             )
             // The resolve resumes from the library's position, which is saved on a throttle.
-            if (positionMs > 0) {
-                LibraryStore.updateProgress(anilistId, data.current.number, positionMs, lastKnownDurationMs)
+            val saved = if (positionMs > 0) {
                 lastProgressSave = System.currentTimeMillis()
-            }
+                val duration = lastKnownDurationMs
+                historyWriter.submit { ticket -> LibraryStore.updateProgress(data.anilistId, data.current.number, positionMs, duration, ticket) }
+            } else null
             launchResolve(data.current.number) {
+                saved?.await()
                 _state.value = UiState.Success(
                     data.copy(
                         isResolving = true,
@@ -2912,14 +2964,8 @@ internal fun shouldSyncAniListProgress(
     durationMs: Long,
     thresholdPercent: Int = SettingsStore.watchedThresholdPercent.value,
 ): Boolean {
-    if (episodeNumber < 1 || episodeNumber % 1.0 != 0.0) return false
-    if (durationMs < MIN_ANILIST_SYNC_DURATION_MS || positionMs <= 0) return false
-    val fraction = thresholdPercent
-        .coerceIn(WATCHED_THRESHOLD_MIN_PERCENT, WATCHED_THRESHOLD_MAX_PERCENT) / 100.0
-    return positionMs.toDouble() / durationMs >= fraction
+    return com.anilili.data.storage.eligibleLegacyEpisodeProgress(episodeNumber, positionMs, durationMs, thresholdPercent)
 }
-
-private const val MIN_ANILIST_SYNC_DURATION_MS = 60_000L
 
 /**
  * How far into an episode the next one is resolved ahead of time.

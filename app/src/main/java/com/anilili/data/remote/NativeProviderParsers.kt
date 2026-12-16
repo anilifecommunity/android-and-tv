@@ -76,7 +76,7 @@ internal object NativeProviderParsers {
     private val whitespaceRun = Regex("\\s+")
     private val decimalEntity = Regex("&#(\\d+);")
     private val hexEntity = Regex("&#x([0-9a-f]+);", RegexOption.IGNORE_CASE)
-    private val nonAlphanumeric = Regex("[^a-z0-9]")
+    private val nonAlphanumeric = Regex("[^\\p{L}\\p{N}]+")
     private val hlsUrl = Regex(
         "(?:https?:)?(?:\\\\/|/)[^\"'\\s<>]+?\\.m3u8[^\"'\\s<>]*",
         RegexOption.IGNORE_CASE,
@@ -146,7 +146,24 @@ internal object NativeProviderParsers {
         return decoded.replace("\\/", "/")
     }
 
-    fun normalize(value: String): String = value.lowercase().replace(nonAlphanumeric, "")
+    // Adapted from the pinned predecessor MediaItem normalizer; provenance is in PREDECESSOR.json.
+    fun normalize(value: String): String = buildString(value.length) {
+        for (letter in value.lowercase()) when (letter) {
+            '&', '＆', '﹠' -> append("and")
+            'á', 'à', 'â', 'ä', 'ã', 'å', 'ā' -> append('a')
+            'é', 'è', 'ê', 'ë', 'ē' -> append('e')
+            'í', 'ì', 'î', 'ï', 'ī' -> append('i')
+            'ó', 'ò', 'ô', 'ö', 'õ', 'ø', 'ō' -> append('o')
+            'ú', 'ù', 'û', 'ü', 'ū' -> append('u')
+            'ñ' -> append('n')
+            'ç' -> append('c')
+            'ý', 'ÿ' -> append('y')
+            'ß' -> append("ss")
+            'æ' -> append("ae")
+            'œ' -> append("oe")
+            else -> append(letter)
+        }
+    }.replace(nonAlphanumeric, "")
 
     fun titleScore(query: String, candidate: String): Double =
         normalizedTitleScore(normalize(query), normalize(candidate))

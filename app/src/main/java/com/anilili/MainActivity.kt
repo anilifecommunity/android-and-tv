@@ -60,7 +60,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,7 +71,9 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Casino
@@ -94,6 +99,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.SideEffect
@@ -112,6 +118,10 @@ import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -141,6 +151,7 @@ import androidx.navigation.navArgument
 import com.anilili.data.ProviderBenchmark
 import com.anilili.data.announce.AnnouncementManager
 import com.anilili.data.auth.AuthManager
+import com.anilili.data.AppGraph
 import com.anilili.data.auth.MalAuthManager
 import com.anilili.data.device.isLeanbackLaunch
 import com.anilili.data.library.AUTO_PROVIDER
@@ -156,6 +167,7 @@ import com.anilili.data.remote.canHostPipeEngine
 import com.anilili.data.settings.MenuLanguage
 import com.anilili.data.settings.AppLayoutMode
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.settings.ContentMode
 import com.anilili.data.update.UpdateManager
 import com.anilili.diagnostics.CrashReportDialog
 import com.anilili.diagnostics.CrashReporter
@@ -187,11 +199,13 @@ import com.anilili.ui.adaptive.TvRefreshRequest
 import com.anilili.ui.adaptive.UnscaledUi
 import com.anilili.ui.adaptive.dpadClickable
 import com.anilili.ui.adaptive.focusFill
+import com.anilili.ui.adaptive.focusHighlight
 import com.anilili.ui.adaptive.rememberAppDeviceProfile
 import com.anilili.ui.adaptive.rememberFocusFill
 import com.anilili.ui.adaptive.rememberTvFocusTarget
 import com.anilili.ui.adaptive.rememberTvRefreshRequest
 import com.anilili.ui.adaptive.tvFocusHandoff
+import com.anilili.ui.adaptive.tvFocusTarget
 import com.anilili.ui.announce.AnnouncementHost
 import com.anilili.ui.components.DefaultNavEnter
 import com.anilili.ui.components.DefaultNavExit
@@ -209,6 +223,8 @@ import com.anilili.ui.components.launchIntroExitStartMillis
 import com.anilili.ui.components.launchIntroResource
 import com.anilili.ui.components.FloatingNavBarExpandedHeight
 import com.anilili.ui.components.FloatingNavBarMargin
+import com.anilili.ui.components.FloatingNavDisc
+import com.anilili.ui.components.FloatingNavDiscSize
 import com.anilili.ui.components.FloatingNavItem
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -231,11 +247,19 @@ import com.anilili.errors.AnililiError
 import com.anilili.errors.report
 import com.anilili.ui.nav.AnililiLink
 import com.anilili.ui.nav.Routes
+import com.anilili.ui.nav.intentDataForDiagnostics
+import com.anilili.ui.nav.localVideoUri
+import com.anilili.ui.nav.routeForDiagnostics
 import com.anilili.ui.notifications.NotificationsScreen
 import com.anilili.ui.profile.ProfileScreen
 import com.anilili.ui.schedule.ScheduleScreen
 import com.anilili.ui.search.SearchScreen
 import com.anilili.ui.settings.SettingsScreen
+import com.anilili.ui.sources.SourcesScreen
+import com.anilili.ui.sources.SourceContentHome
+import com.anilili.ui.sources.ContentModeAction
+import com.anilili.ui.sources.ContentModeMenu
+import com.anilili.ui.sources.label
 import com.anilili.ui.settings.UpdatePromptHost
 import com.anilili.ui.theme.MiruroTheme
 import com.anilili.ui.watch.DownloadedEpisodeScreen
@@ -251,8 +275,15 @@ import com.anilili.ui.components.glassEnabled
 class MainActivity : FragmentActivity() {
     private var inPictureInPicture by mutableStateOf(false)
     private var pendingRoute by mutableStateOf<String?>(null)
+    private var pendingRouteProfile by mutableStateOf<String?>(null)
     private var pendingLink by mutableStateOf<AnililiLink?>(null)
+    private var pendingLocalVideo by mutableStateOf<String?>(null)
     private var pictureInPictureReady = false
+    private var checkProfilePickerOnReady = false
+    private var startupIntentActionsPending = true
+    private var pendingAuthRedirect: String? = null
+    private var authRedirectJob: kotlinx.coroutines.Job? = null
+    private var readyLifecycleJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val launchStartedAt = SystemClock.elapsedRealtime()
@@ -271,8 +302,8 @@ class MainActivity : FragmentActivity() {
         DiagnosticsLog.snapshot(this, "MainActivity.afterSuper")
         DiagnosticsLog.event(
             "MainActivity intent action=${intent.action ?: "none"} " +
-                "data=${intent.dataString ?: "none"} categories=${intent.categories?.joinToString() ?: "none"} " +
-                "routeExtra=${intent.getStringExtra(Routes.EXTRA_ROUTE) ?: "none"}",
+                "data=${intentDataForDiagnostics(intent)} categories=${intent.categories?.joinToString() ?: "none"} " +
+                "routeExtra=${routeForDiagnostics(intent.getStringExtra(Routes.EXTRA_ROUTE))}",
         )
         // A launch from a television home screen is the one signal that reaches boxes running a
         // leanback launcher over a stock handheld image, where the ui mode says NORMAL forever.
@@ -284,8 +315,10 @@ class MainActivity : FragmentActivity() {
             false,
         )
         pendingRoute = intent.getStringExtra(Routes.EXTRA_ROUTE)
+        pendingRouteProfile = intent.getStringExtra(Routes.EXTRA_PROFILE)
         // Only a fresh activity: a recreated one was already taken where the link pointed.
         if (savedInstanceState == null) readLink(intent)
+        else pendingLocalVideo = localVideoUri(this, savedInstanceState.getString("pendingLocalVideo"), "video/*")
         // A fresh activity always opens on the splash, even in a process an earlier one left behind.
         if (savedInstanceState == null) com.anilili.ui.profiles.ProfilesUi.resetLaunchIntro()
         // "Who's watching?" on every launch, once there is more than one profile to choose from —
@@ -293,15 +326,8 @@ class MainActivity : FragmentActivity() {
         // Not after a switch (the viewer has just chosen, PIN and all), not when the activity is only
         // being recreated, and not for a launch aimed at an episode (the launcher's Continue
         // Watching card belongs to the profile that is already active).
-        if (savedInstanceState == null && !profileSwitchLaunch && pendingRoute == null &&
-            (com.anilili.data.profiles.Profiles.profiles.value.size > 1 ||
-                com.anilili.data.profiles.Profiles.active?.locked == true)
-        ) {
-            com.anilili.ui.profiles.ProfilesUi.showPicker(atLaunch = true)
-        }
-        DiagnosticsLog.event("MainActivity pendingRoute=${pendingRoute ?: "none"}")
-        openAnnouncement(intent)
-        applyBenchmarkPin(intent)
+        checkProfilePickerOnReady = savedInstanceState == null && !profileSwitchLaunch && pendingRoute == null
+        DiagnosticsLog.event("MainActivity pendingRoute=${routeForDiagnostics(pendingRoute)}")
         handleAuthRedirect(intent)
         DiagnosticsLog.event("MainActivity.setContent start")
         setContent {
@@ -323,7 +349,15 @@ class MainActivity : FragmentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background,
                     ) {
-                        var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+                      com.anilili.ui.startup.ApplicationStartupGate(this@MainActivity, onReady = {
+                          deliverStartupIntentActions()
+                          processPendingAuthRedirect()
+                          com.anilili.playback.ExternalPlaybackReturns.resumePending()
+                          refreshWhenReady()
+                      }) {
+                        var showLaunchSplash by rememberSaveable {
+                            mutableStateOf(SystemClock.elapsedRealtime() - launchStartedAt < LaunchIntroMaximumTotalMillis)
+                        }
                         val launchSplashState = remember { MutableTransitionState(showLaunchSplash) }
                         launchSplashState.targetState = showLaunchSplash
                         LaunchedEffect(appReadyAfterMillis) {
@@ -344,13 +378,31 @@ class MainActivity : FragmentActivity() {
                             if (launchSplashGone) com.anilili.ui.profiles.ProfilesUi.markLaunchIntroDone()
                         }
                         Box(Modifier.fillMaxSize()) {
+                            val ownedRoute = Routes.routeForProfile(pendingRoute, pendingRouteProfile,
+                                com.anilili.data.profiles.Profiles.storageProfileId)
+                            LaunchedEffect(pendingRoute, pendingRouteProfile) {
+                                if (pendingRoute != null && ownedRoute == null) {
+                                    android.widget.Toast.makeText(this@MainActivity,
+                                        "This alert belongs to another profile. Switch profiles to open it.", android.widget.Toast.LENGTH_LONG).show()
+                                    intent.removeExtra(Routes.EXTRA_ROUTE); intent.removeExtra(Routes.EXTRA_PROFILE)
+                                    pendingRoute = null; pendingRouteProfile = null
+                                }
+                            }
                             MiruroRoot(
                                 inPictureInPicture = inPictureInPicture,
                                 onPictureInPictureReadyChanged = ::setPictureInPictureReady,
-                                pendingRoute = pendingRoute,
-                                onRouteConsumed = { pendingRoute = null },
+                                pendingRoute = ownedRoute,
+                                onRouteConsumed = {
+                                    if (pendingRoute?.startsWith("local-video/") == true) intent.removeExtra(Routes.EXTRA_ROUTE)
+                                    if (pendingRouteProfile != null) {
+                                        intent.removeExtra(Routes.EXTRA_ROUTE); intent.removeExtra(Routes.EXTRA_PROFILE)
+                                    }
+                                    pendingRoute = null; pendingRouteProfile = null
+                                },
                                 pendingLink = pendingLink,
                                 onLinkConsumed = { pendingLink = null },
+                                pendingLocalVideo = pendingLocalVideo,
+                                onLocalVideoConsumed = { pendingLocalVideo = null },
                             )
                             AllAnimeCaptchaHost()
                             CloudflareChallengeHost()
@@ -418,7 +470,11 @@ class MainActivity : FragmentActivity() {
                                     false -> AppLaunchSplash(onFinished = { showLaunchSplash = false })
                                 }
                             }
+                            if (launchSplashGone && !inPictureInPicture) com.anilili.ui.components.IncognitoIndicator(
+                                Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(8.dp),
+                            )
                         }
+                      }
                     }
                 } }
             }
@@ -452,11 +508,23 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         DiagnosticsLog.event("MainActivity.onStart")
-        PlaybackService.allowMediaButtonResume()
-        LibraryStore.refreshRemoteLibrary()
-        // A save the account never received — made offline, or during a service outage — is
-        // re-offered here. No-ops unless something is actually outstanding.
-        LibraryStore.retryPendingSavedSync()
+        refreshWhenReady()
+    }
+
+    private fun refreshWhenReady() {
+        if (readyLifecycleJob?.isActive == true) return
+        readyLifecycleJob = lifecycleScope.launch {
+            try {
+                AppGraph.awaitApplicationReady(this@MainActivity)
+                if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return@launch
+                PlaybackService.allowMediaButtonResume()
+                LibraryStore.refreshRemoteLibrary()
+                LibraryStore.retryPendingSavedSync()
+                LibraryStore.resumePendingProgress()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { /* The startup failure surface owns retry/recovery. */ }
+            finally { readyLifecycleJob = null }
+        }
     }
 
     override fun onResume() {
@@ -479,22 +547,28 @@ class MainActivity : FragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("pendingLocalVideo", pendingLocalVideo)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingRoute = intent.getStringExtra(Routes.EXTRA_ROUTE)
+        pendingRouteProfile = intent.getStringExtra(Routes.EXTRA_PROFILE)
         readLink(intent)
-        applyBenchmarkPin(intent)
+        startupIntentActionsPending = true
         // singleTop: a viewer who returns to a running app from the leanback home screen arrives
         // here rather than in onCreate, and on a box that fits no other signal this is the launch
         // that would otherwise be the only one to prove the device is a television.
         if (isLeanbackLaunch(intent.categories)) SettingsStore.recordLeanbackLaunch()
-        openAnnouncement(intent)
         DiagnosticsLog.event(
-            "MainActivity.onNewIntent pendingRoute=${pendingRoute ?: "none"} " +
-                "action=${intent.action ?: "none"} data=${intent.dataString ?: "none"}",
+            "MainActivity.onNewIntent pendingRoute=${routeForDiagnostics(pendingRoute)} " +
+                "action=${intent.action ?: "none"} data=${intentDataForDiagnostics(intent)}",
         )
         handleAuthRedirect(intent)
+        if (AppGraph.applicationStartupState.value is com.anilili.data.library.LibraryStartupState.Ready) deliverStartupIntentActions()
     }
 
     /**
@@ -503,6 +577,14 @@ class MainActivity : FragmentActivity() {
      * left alone: the sign-in redirects arrive here as data too.
      */
     private fun readLink(intent: Intent?) {
+        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            localVideoUri(this, intent)?.let { uri ->
+                pendingRoute = null
+                pendingLink = null
+                pendingLocalVideo = uri
+                return
+            }
+        }
         val text = intent?.dataString ?: return
         if (!intent.data?.scheme.equals(AnililiLink.SCHEME, ignoreCase = true)) return
         // Reopening the app from Recents replays the intent that first started its task. That
@@ -515,6 +597,7 @@ class MainActivity : FragmentActivity() {
                     ?: reading.link.toUrl()
                 DiagnosticsLog.event("Link received $logged")
                 pendingLink = reading.link
+                pendingLocalVideo = null
             }
             is AnililiLink.Reading.Refused -> {
                 val failure = AnililiError.LINK_UNKNOWN.report(detail = reading.why)
@@ -537,6 +620,20 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    private fun deliverStartupIntentActions() {
+        if (!startupIntentActionsPending) return
+        startupIntentActionsPending = false
+        if (checkProfilePickerOnReady) {
+            checkProfilePickerOnReady = false
+            if (pendingRoute == null && (com.anilili.data.profiles.Profiles.profiles.value.size > 1 ||
+                    com.anilili.data.profiles.Profiles.active?.locked == true)) {
+                com.anilili.ui.profiles.ProfilesUi.showPicker(atLaunch = true)
+            }
+        }
+        openAnnouncement(intent)
+        applyBenchmarkPin(intent)
+    }
+
     /**
      * Debug-only: pin one provider for the next resolve so a benchmark measures the server it
      * names. [ProviderBenchmark.pinnedProviderOrNull] is gated on BuildConfig.DEBUG, so a release
@@ -551,7 +648,12 @@ class MainActivity : FragmentActivity() {
         if (BuildConfig.DEBUG) {
             intent?.getStringExtra(EXTRA_PREVIEW_CHANGELOG)?.let { notes ->
                 val text = if (notes.startsWith("file:")) {
-                    runCatching { java.io.File(filesDir, notes.removePrefix("file:")).readText() }.getOrDefault("")
+                    runCatching {
+                        val root = filesDir.canonicalFile
+                        val source = java.io.File(root, notes.removePrefix("file:")).canonicalFile
+                        require(source.parentFile == root && source.isFile && source.length() <= 262_144)
+                        source.readText()
+                    }.getOrDefault("")
                 } else {
                     notes.replace("\\n", "\n")
                 }
@@ -577,16 +679,41 @@ class MainActivity : FragmentActivity() {
         val url = intent?.dataString ?: return
         if (!AuthManager.isRedirect(url)) return
         DiagnosticsLog.event("Auth redirect received")
-        AuthManager.extractToken(url)?.let { token ->
-            AuthManager.setToken(token)
-            // Same switch as ProfileViewModel.onLoggedIn: one active service, and the outgoing
-            // account's snapshot dropped before the incoming one's first refresh can inherit it.
-            MalAuthManager.logout()
-            LibraryStore.clearRemoteLibrary()
-            LibraryStore.syncSavedToRemote()
-            LibraryStore.refreshRemoteLibrary(force = true)
-            pendingRoute = Routes.MORE
-            DiagnosticsLog.event("Auth redirect accepted")
+        pendingAuthRedirect = url
+        processPendingAuthRedirect()
+    }
+
+    private fun processPendingAuthRedirect() {
+        if (authRedirectJob?.isActive == true) return
+        val url = pendingAuthRedirect ?: return
+        authRedirectJob = lifecycleScope.launch {
+            try {
+                AppGraph.awaitApplicationReady(this@MainActivity)
+                if (pendingAuthRedirect != url) return@launch
+                val token = AuthManager.extractToken(url)
+                if (token == null) {
+                    pendingAuthRedirect = null
+                    if (intent.dataString == url) intent.data = null
+                    android.widget.Toast.makeText(this@MainActivity, "That sign-in expired or belongs to another profile. Start sign-in again.", android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                com.anilili.data.auth.AccountAdoption.adoptAniList(token)
+                LibraryStore.refreshRemoteLibrary(force = true)
+                pendingRoute = Routes.MORE
+                if (pendingAuthRedirect == url) pendingAuthRedirect = null
+                if (intent.dataString == url) intent.data = null
+                DiagnosticsLog.event("Auth redirect accepted")
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                if (!AppGraph.hasStartupFailed()) {
+                    DiagnosticsLog.throwable("Auth redirect local save failed", error)
+                    android.widget.Toast.makeText(this@MainActivity, "Sign-in could not finish saving. Check storage, then retry.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                authRedirectJob = null
+                if (pendingAuthRedirect != null && pendingAuthRedirect != url &&
+                    AppGraph.applicationStartupState.value is com.anilili.data.library.LibraryStartupState.Ready) processPendingAuthRedirect()
+            }
         }
     }
 
@@ -710,39 +837,32 @@ internal enum class Tab(
     // it is watchlist statuses and progress, not a collection of things owned.
     MORE(Routes.MORE, "My List", "Mi lista", Icons.Default.CollectionsBookmark),
     DOWNLOADS(Routes.DOWNLOADS, "Downloads", "Descargas", Icons.Default.Download),
+    SOURCES(Routes.SOURCES, "Sources", "Fuentes", Icons.Default.Extension),
     SETTINGS(Routes.SETTINGS, "Settings", "Ajustes", Icons.Default.Settings),
     ;
 
     fun label(language: MenuLanguage): String = if (language.usesSpanish()) spanishLabel else englishLabel
 }
 
-/** Search is launched from Home's top action on phones; TV keeps it in the navigation rail. */
-/**
- * The destinations in the capsule, in the order they sit in it.
- *
- * Search sits second, beside Home, which is where the reference this bar is modelled on puts it.
- * It was last for a while for a reason that had since expired: Search used to be a disc of its own
- * off the right-hand end of the bar, and when it joined the capsule it kept the far edge so the
- * thumb would still find it where it had always been. That habit belonged to people who had used
- * the disc, and browsing pairs with searching far more often than it pairs with Settings, which is
- * what Search was sitting next to.
- *
- * Schedule is not here: it belongs to Home, whose top bar is where it sits. Five destinations is
- * what the icon-only bar holds with comfortable touch targets on narrow phones.
- */
-internal val phoneTabs = listOf(Tab.HOME, Tab.SEARCH, Tab.DOWNLOADS, Tab.MORE, Tab.SETTINGS)
-internal val cinemaTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.SCHEDULE, Tab.SETTINGS)
-internal val cinemaPhoneTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.DOWNLOADS, Tab.SETTINGS)
+/** Search, downloads and schedule stay reachable through Home; Sources sits before Profile. */
+internal val phoneTabs = listOf(Tab.HOME, Tab.MORE, Tab.SOURCES, Tab.SETTINGS)
+internal val cinemaTabs = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.SCHEDULE, Tab.SOURCES, Tab.SETTINGS)
+internal val cinemaPhoneTabs = phoneTabs
 
-internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean): String = when {
+internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean, contentMode: ContentMode = ContentMode.ANIME): String = when {
+    this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
+    this == Tab.SEARCH && contentMode != ContentMode.ANIME -> if (language.usesSpanish()) "Buscar en fuentes" else "Search sources"
+    this == Tab.SCHEDULE && contentMode != ContentMode.ANIME -> if (language.usesSpanish()) "Calendario de anime" else "Anime schedule"
     !cinema -> label(language)
     this == Tab.SEARCH -> if (language.usesSpanish()) "Explorar" else "Browse"
-    this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
     else -> label(language)
 }
 
 private fun Tab.navigationIcon(cinema: Boolean): ImageVector =
-    if (cinema && this == Tab.SETTINGS) Icons.Default.Person else icon
+    if (this == Tab.SETTINGS) Icons.Default.Person else icon
+
+internal fun usesSourceSearch(mode: ContentMode, studioId: Int?, genre: String?, query: String?): Boolean =
+    mode != ContentMode.ANIME && (studioId == null || studioId <= 0) && genre == null && query == null
 
 /**
  * Room the floating phone navigation capsule occupies above the system navigation inset — the
@@ -765,6 +885,8 @@ private fun MiruroRoot(
     onRouteConsumed: () -> Unit,
     pendingLink: AnililiLink?,
     onLinkConsumed: () -> Unit,
+    pendingLocalVideo: String?,
+    onLocalVideoConsumed: () -> Unit,
 ) {
     val deviceProfile = rememberAppDeviceProfile()
     val nav = rememberNavController()
@@ -777,6 +899,34 @@ private fun MiruroRoot(
     val showPhoneNavigation = showBottomBar || currentRoute == Routes.DETAIL
     val menuLanguage by SettingsStore.menuLanguage.collectAsState()
     val appLayoutMode by SettingsStore.appLayoutMode.collectAsState()
+    val contentSelection by SettingsStore.contentSelection.collectAsState()
+    var showContentMenu by rememberSaveable { mutableStateOf(false) }
+    var restoreContentFocus by remember { mutableIntStateOf(0) }
+    val contentMenuFocus = rememberTvFocusTarget()
+    val inputMode = LocalInputModeManager.current
+    val contentLabel = if (menuLanguage.usesSpanish()) "Contenido: ${contentSelection.mode.label(menuLanguage)}" else "Content mode: ${contentSelection.mode.label(menuLanguage)}"
+    val contentState = if (showContentMenu) {
+        if (menuLanguage.usesSpanish()) "Abierto" else "Expanded"
+    } else if (menuLanguage.usesSpanish()) "Cerrado" else "Collapsed"
+    val contentControlModifier = Modifier.tvFocusTarget(contentMenuFocus).semantics { stateDescription = contentState }
+    val contentControl: @Composable () -> Unit = {
+        ContentModeAction(contentLabel, { showContentMenu = true }, contentControlModifier)
+    }
+    val dismissContentMenu = {
+        showContentMenu = false
+        if (deviceProfile.isTv || inputMode.inputMode == InputMode.Keyboard) restoreContentFocus++
+    }
+    LaunchedEffect(restoreContentFocus) {
+        if (restoreContentFocus == 0) return@LaunchedEffect
+        repeat(TV_FOCUS_ATTEMPTS) {
+            withFrameNanos { }
+            if (contentMenuFocus.isAttached) {
+                runCatching { contentMenuFocus.requester.requestFocus() }
+                if (contentMenuFocus.holdsFocus) return@LaunchedEffect
+            }
+        }
+        DiagnosticsLog.event("Content menu focus return unavailable")
+    }
     val cinema = appLayoutMode == AppLayoutMode.CINEMA
     val navigationTabs = if (cinema) cinemaPhoneTabs else phoneTabs
     val railTabs = if (cinema) cinemaTabs else Tab.entries
@@ -868,7 +1018,7 @@ private fun MiruroRoot(
 
     LaunchedEffect(pendingRoute) {
         pendingRoute?.takeIf { it.isNotBlank() }?.let { route ->
-            DiagnosticsLog.event("Consuming pending route=$route")
+            DiagnosticsLog.event("Consuming pending route=${routeForDiagnostics(route)}")
             // Tabs must go through navigateTab: a plain navigate pushes the tab on top of the
             // start destination, and the next Home tap then restores that entry as Home's state.
             if (route in Routes.tabRoutes) nav.navigateTab(route) else nav.navigate(route) { launchSingleTop = true }
@@ -889,6 +1039,14 @@ private fun MiruroRoot(
         DiagnosticsLog.event("Opening link route=$route")
         nav.navigate(route) { launchSingleTop = true }
         onLinkConsumed()
+    }
+
+    LaunchedEffect(pendingLocalVideo) {
+        val uri = pendingLocalVideo ?: return@LaunchedEffect
+        com.anilili.ui.profiles.ProfilesUi.overlay.first { it == null }
+        SettingsStore.awaitLoaded()
+        nav.navigate(Routes.localVideo(uri))
+        onLocalVideoConsumed()
     }
 
     val context = LocalContext.current
@@ -1019,9 +1177,11 @@ private fun MiruroRoot(
                                 menuLanguage = menuLanguage,
                                 tabs = railTabs,
                                 cinema = cinema,
+                                contentMode = contentSelection.mode,
                                 onNavigate = nav::navigateTab,
                                 searchRailFocusRequester = tvSearchRailFocusRequester,
                                 searchFieldFocusTarget = tvSearchFieldFocusTarget,
+                                contentMenu = contentControl,
                                 modifier = Modifier.fillMaxHeight(),
                             )
                         }
@@ -1065,12 +1225,14 @@ private fun MiruroRoot(
                             searchNavFocusRequester = tvSearchRailFocusRequester,
                             searchFieldFocusTarget = tvSearchFieldFocusTarget,
                             homeContentFocusTarget = tvHomePrimaryFocusTarget,
+                            contentMenu = contentControl,
+                            contentMode = contentSelection.mode,
                             // Whatever is on display, not whatever tab is lit: on an anime page
                             // the bar still lights "Home", because that is the tab the page
                             // belongs to, and a hold there has to reload the page in front of the
                             // viewer rather than the list behind it.
                             onRefreshCurrent = when (currentRoute) {
-                                Routes.HOME -> tvHomeRefresh::request
+                                Routes.HOME -> if (contentSelection.mode == ContentMode.ANIME) tvHomeRefresh::request else null
                                 Routes.DETAIL -> tvDetailRefresh::request
                                 else -> null
                             },
@@ -1096,11 +1258,11 @@ private fun MiruroRoot(
                 // that one with a drawn books-on-a-shelf vector, which was the right picture for a
                 // destination called "Library" and the wrong one for a list: a shelf says "things
                 // you own", and a bookmark says "things you marked", which is what the page is.
-                val navItems = remember(menuLanguage, cinema) {
+                val navItems = remember(menuLanguage, cinema, contentSelection.mode) {
                     navigationTabs.map { tab ->
                         FloatingNavItem(
                             route = tab.route,
-                            label = tab.navigationLabel(menuLanguage, cinema),
+                            label = tab.navigationLabel(menuLanguage, cinema, contentSelection.mode),
                             icon = tab.navigationIcon(cinema),
                         )
                     }
@@ -1111,15 +1273,22 @@ private fun MiruroRoot(
                     onSelect = nav::navigateTab,
                     bottomInset = navBarInset,
                     backdrop = navBackdrop,
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(end = FloatingNavDiscSize + 8.dp),
                 )
+                FloatingNavDisc(contentLabel, { showContentMenu = true }, backdrop = navBackdrop,
+                    modifier = contentControlModifier.align(Alignment.BottomEnd)
+                        .padding(end = 12.dp, bottom = navBarInset + FloatingNavBarMargin)
+                        .focusHighlight(shape = CircleShape)) {
+                    Icon(Icons.Default.Menu, contentDescription = null)
+                }
             }
+            if (showContentMenu) ContentModeMenu(dismissContentMenu, { nav.navigateTab(Routes.HOME) })
             // Home's dice, over the capsule's right-hand end (or the corner, beside a rail). Home
             // only: it is a way into the catalogue, and Home is where browsing starts. It stays put
             // while the feed scrolls, either way: it used to step aside with the top bar on a
             // downward scroll, which hid it exactly while someone was browsing for something to
             // watch — and the capsule it sits on never hides, so it read as a button that vanished.
-            if (currentRoute == Routes.HOME && !deviceProfile.isTv && !chromeTakeover.active) {
+            if (currentRoute == Routes.HOME && contentSelection.mode == ContentMode.ANIME && !deviceProfile.isTv && !chromeTakeover.active) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1277,6 +1446,8 @@ private fun AppTvTopNavigation(
     searchNavFocusRequester: FocusRequester,
     searchFieldFocusTarget: TvFocusTarget,
     homeContentFocusTarget: TvFocusTarget,
+    contentMenu: @Composable () -> Unit,
+    contentMode: ContentMode,
     /** Raised by a hold on the lit tab; null on the screens that have no reload to offer. */
     onRefreshCurrent: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -1387,6 +1558,7 @@ private fun AppTvTopNavigation(
             },
             tabs = {
                 Row(
+                    modifier = Modifier.padding(end = 8.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1395,7 +1567,7 @@ private fun AppTvTopNavigation(
                             (currentRoute == Routes.DETAIL && tab == Tab.HOME)
                         TvTopNavigationItem(
                             tab = tab,
-                            label = tab.label(menuLanguage),
+                            label = tab.navigationLabel(menuLanguage, cinema = false, contentMode = contentMode),
                             selected = isSelected,
                             onClick = { onNavigate(tab.route) },
                             focusRequester = focusRequesters.getValue(tab),
@@ -1412,6 +1584,7 @@ private fun AppTvTopNavigation(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    contentMenu()
                     // First of the actions, nearest the tabs: it is a way into the catalogue, which
                     // is what the tabs are, rather than a setting or an inbox.
                     val randomFocus = rememberFocusFill()
@@ -1500,8 +1673,7 @@ private fun AppTvTopNavigation(
 }
 
 /**
- * Fits the header's five pieces into the width the panel actually has, dropping the ones it cannot
- * seat rather than letting any two of them share a pixel.
+ * Fits the header into the width the panel actually has, keeping essential controls reachable.
  *
  * The bar used to be a Box with three independently aligned rows, which keeps them apart only for
  * as long as they happen to be narrow enough. Interface scale breaks that from the other end: every
@@ -1509,9 +1681,8 @@ private fun AppTvTopNavigation(
  * measures 960dp at Medium but about 835dp at Large, and the centred tabs slid straight under the
  * wordmark, Home first. Spanish labels are longer again and reach it sooner.
  *
- * So the pieces are measured in the order they earn their place: the destinations, then the
- * notifications and settings buttons that live nowhere else on television, then the wordmark, and
- * last the clock. Whatever no longer fits is composed but not placed. The tabs stay
+ * Essential actions keep their space, while destinations scroll when labels grow. The wordmark
+ * and clock use the remaining room. The tabs stay
  * exactly centred while there is room on both sides for that, and slide off centre instead of
  * colliding when there is not.
  */
@@ -1538,13 +1709,11 @@ private fun TvTopNavigationLayout(
         val time = 3
 
         val placeables = arrayOfNulls<Placeable>(measurables.size)
-        // Measured at their natural size: nothing in the header wants to be squeezed, and a
-        // half-drawn tab label reads worse than one that stepped aside. The tab strip is never
-        // dropped whatever it measures — a header without its destinations would leave the remote
-        // with nowhere to go.
-        placeables[tabStrip] = measurables[tabStrip].measure(Constraints())
-        var remaining = constraints.maxWidth - placeables[tabStrip]!!.width
-        for (index in intArrayOf(actionButtons, brandMark, time)) {
+        placeables[actionButtons] = measurables[actionButtons].measure(Constraints(maxWidth = constraints.maxWidth))
+        val tabSpace = (constraints.maxWidth - placeables[actionButtons]!!.width).coerceAtLeast(0)
+        placeables[tabStrip] = measurables[tabStrip].measure(Constraints(maxWidth = tabSpace))
+        var remaining = tabSpace - placeables[tabStrip]!!.width
+        for (index in intArrayOf(brandMark, time)) {
             val placeable = measurables[index].measure(Constraints())
             if (placeable.width > remaining) continue
             remaining -= placeable.width
@@ -1698,9 +1867,11 @@ private fun AppNavigationRail(
     menuLanguage: MenuLanguage,
     tabs: List<Tab>,
     cinema: Boolean,
+    contentMode: ContentMode,
     onNavigate: (String) -> Unit,
     searchRailFocusRequester: FocusRequester,
     searchFieldFocusTarget: TvFocusTarget,
+    contentMenu: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val device = LocalAppDeviceProfile.current
@@ -1746,10 +1917,11 @@ private fun AppNavigationRail(
             } else {
                 Spacer(Modifier.height(20.dp))
             }
+            contentMenu()
         },
     ) {
         tabs.forEach { tab ->
-            val label = tab.navigationLabel(menuLanguage, cinema)
+            val label = tab.navigationLabel(menuLanguage, cinema, contentMode)
             val railFocus = rememberFocusFill()
             NavigationRailItem(
                 colors = if (railFocus.focused) NavigationRailItemDefaults.colors(
@@ -1840,6 +2012,18 @@ private fun resumeRoute(
 }
 
 @Composable
+private fun ContentModeDestination(profile: String?, content: @Composable (com.anilili.data.settings.ContentSelection) -> Unit) {
+    val settingsReady by produceState(false, profile) { SettingsStore.awaitLoaded(); value = true }
+    if (!settingsReady) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Loading content settings…") }
+        return
+    }
+    val selection by SettingsStore.contentSelection.collectAsState()
+    val states = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    states.SaveableStateProvider("${profile ?: "default"}:${selection.mode.storedValue}") { content(selection) }
+}
+
+@Composable
 private fun AppNavHost(
     nav: androidx.navigation.NavHostController,
     inPictureInPicture: Boolean,
@@ -1852,6 +2036,7 @@ private fun AppNavHost(
     tabSwipe: TabSwipeState? = null,
     modifier: Modifier = Modifier,
 ) {
+    val contentProfile by com.anilili.data.profiles.Profiles.activeId.collectAsState()
     val context = LocalContext.current
     NavHost(
         navController = nav,
@@ -1864,25 +2049,34 @@ private fun AppNavHost(
     ) {
             composable(Routes.HOME) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route HOME content entered") }
-                HomeScreen(
-                    onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
-                    onWatchNow = { id ->
-                        val saved = com.anilili.data.library.LibraryStore.historyFor(id)
-                        if (saved != null) nav.navigate(resumeRoute(context, id, saved.provider, saved.category, saved.episodeLabel))
-                        else nav.navigate(resumeRoute(context, id, "auto", if (com.anilili.data.settings.SettingsStore.preferDub.value) "dub" else "sub", "1"))
-                    },
-                    onResume = { e -> nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel)) },
-                    onOpenDetails = { e -> nav.navigate(Routes.detail(e.anilistId)) },
-                    onSearchClick = { nav.navigateTab(Routes.SEARCH) },
-                    onScheduleClick = { nav.navigateTab(Routes.SCHEDULE) },
-                    onGenreClick = { genre ->
-                        if (genre == null) nav.navigateTab(Routes.SEARCH)
-                        else nav.navigate(Routes.genreSearch(genre)) { launchSingleTop = true }
-                    },
-                    onNotificationsClick = { nav.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true } },
-                    tvPrimaryFocusTarget = tvHomePrimaryFocusTarget,
-                    tvRefreshRequest = tvHomeRefresh,
-                )
+                ContentModeDestination(contentProfile) { contentSelection ->
+                    if (contentSelection.mode != ContentMode.ANIME) TvTopNavigationInset {
+                        SourceContentHome(contentSelection,
+                            onSources = { nav.navigateTab(Routes.SOURCES) },
+                            onSearch = { nav.navigateTab(Routes.SEARCH) },
+                            onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                            primaryFocus = tvHomePrimaryFocusTarget)
+                    } else HomeScreen(
+                        onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
+                        onWatchNow = { id ->
+                            val saved = com.anilili.data.library.LibraryStore.historyFor(id)
+                            if (saved != null) nav.navigate(resumeRoute(context, id, saved.provider, saved.category, saved.episodeLabel))
+                            else nav.navigate(resumeRoute(context, id, "auto", if (com.anilili.data.settings.SettingsStore.preferDub.value) "dub" else "sub", "1"))
+                        },
+                        onResume = { e -> nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel)) },
+                        onOpenDetails = { e -> nav.navigate(Routes.detail(e.anilistId)) },
+                        onSearchClick = { nav.navigateTab(Routes.SEARCH) },
+                        onScheduleClick = { nav.navigateTab(Routes.SCHEDULE) },
+                        onGenreClick = { genre ->
+                            if (genre == null) nav.navigateTab(Routes.SEARCH)
+                            else nav.navigate(Routes.genreSearch(genre)) { launchSingleTop = true }
+                        },
+                        onNotificationsClick = { nav.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true } },
+                        onDownloadsClick = { nav.navigateTab(Routes.DOWNLOADS) },
+                        tvPrimaryFocusTarget = tvHomePrimaryFocusTarget,
+                        tvRefreshRequest = tvHomeRefresh,
+                    )
+                }
             }
             composable(Routes.NOTIFICATIONS) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route NOTIFICATIONS content entered") }
@@ -1917,14 +2111,22 @@ private fun AppNavHost(
             ) { entry ->
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route SEARCH content entered") }
                 TvTopNavigationInset {
-                    SearchScreen(
-                        onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
-                        tvFieldFocusTarget = tvSearchFieldFocusTarget,
-                        initialStudioId = entry.arguments?.getInt(Routes.Arg.STUDIO_ID)?.takeIf { it > 0 },
-                        initialStudioName = entry.arguments?.getString(Routes.Arg.STUDIO_NAME),
-                        initialGenre = entry.arguments?.getString(Routes.Arg.GENRE),
-                        initialQuery = entry.arguments?.getString(Routes.Arg.QUERY),
-                    )
+                    ContentModeDestination(contentProfile) { selection ->
+                        if (usesSourceSearch(selection.mode, entry.arguments?.getInt(Routes.Arg.STUDIO_ID),
+                            entry.arguments?.getString(Routes.Arg.GENRE), entry.arguments?.getString(Routes.Arg.QUERY))) {
+                            SourceContentHome(selection,
+                                onSources = { nav.navigateTab(Routes.SOURCES) },
+                                onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                                primaryFocus = tvSearchFieldFocusTarget, search = true)
+                        } else SearchScreen(
+                            onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
+                            tvFieldFocusTarget = tvSearchFieldFocusTarget,
+                            initialStudioId = entry.arguments?.getInt(Routes.Arg.STUDIO_ID)?.takeIf { it > 0 },
+                            initialStudioName = entry.arguments?.getString(Routes.Arg.STUDIO_NAME),
+                            initialGenre = entry.arguments?.getString(Routes.Arg.GENRE),
+                            initialQuery = entry.arguments?.getString(Routes.Arg.QUERY),
+                        )
+                    }
                 }
             }
             composable(Routes.SCHEDULE) {
@@ -1936,16 +2138,23 @@ private fun AppNavHost(
             composable(Routes.MORE) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route MORE content entered") }
                 TvTopNavigationInset {
-                    ProfileScreen(
-                        onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
-                        onResume = { e ->
-                            nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel))
-                        },
-                        onOpenDetails = { e -> nav.navigate(Routes.detail(e.anilistId)) },
-                        onPlayDownload = { downloadId ->
-                            nav.navigate(Routes.download(downloadId))
-                        },
-                    )
+                    ContentModeDestination(contentProfile) { selection ->
+                        if (selection.mode != ContentMode.ANIME) com.anilili.ui.sources.SourceLibraryDialog(
+                            onDismiss = { nav.navigateTab(Routes.HOME) },
+                            onVideoReady = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                            contentSelection = selection, embedded = true,
+                        ) else ProfileScreen(
+                            onSourceVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                            onAnimeClick = { id -> nav.navigate(Routes.detail(id)) },
+                            onResume = { e ->
+                                nav.navigate(resumeRoute(context, e.anilistId, e.provider, e.category, e.episodeLabel))
+                            },
+                            onOpenDetails = { e -> nav.navigate(Routes.detail(e.anilistId)) },
+                            onPlayDownload = { downloadId ->
+                                nav.navigate(Routes.download(downloadId))
+                            },
+                        )
+                    }
                 }
             }
             composable(Routes.DOWNLOADS) {
@@ -1958,7 +2167,19 @@ private fun AppNavHost(
             }
             composable(Routes.SETTINGS) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route SETTINGS content entered") }
-                TvTopNavigationInset { SettingsScreen() }
+                TvTopNavigationInset { SettingsScreen(onSourcesClick = { nav.navigateTab(Routes.SOURCES) }) }
+            }
+            composable(Routes.SOURCES) {
+                TvTopNavigationInset { SourcesScreen(onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } }) }
+            }
+            composable(Routes.SOURCE_VIDEO) {
+                UnscaledUi {
+                    com.anilili.ui.sources.SourceVideoRoute(
+                        onBack = { if (!nav.popBackStack()) nav.navigateTab(Routes.SOURCES) },
+                        inPictureInPicture = inPictureInPicture,
+                        onPictureInPictureReadyChanged = onPictureInPictureReadyChanged,
+                    )
+                }
             }
 
             composable(
@@ -1976,6 +2197,18 @@ private fun AppNavHost(
                         downloadId = downloadId,
                         onBack = { nav.popBackStack() },
                     )
+                }
+            }
+
+            composable(
+                route = Routes.LOCAL_VIDEO,
+                arguments = listOf(navArgument(Routes.Arg.LOCAL_URI) { type = NavType.StringType }),
+            ) { entry ->
+                val uri = entry.arguments?.getString(Routes.Arg.LOCAL_URI) ?: return@composable
+                UnscaledUi {
+                    androidx.compose.runtime.key(uri) {
+                        com.anilili.ui.watch.LocalVideoScreen(uri = uri, onBack = { nav.popBackStack() })
+                    }
                 }
             }
 

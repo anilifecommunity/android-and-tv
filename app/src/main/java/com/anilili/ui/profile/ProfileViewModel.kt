@@ -95,20 +95,24 @@ class ProfileViewModel : ViewModel() {
             return
         }
         val previous = (_profile.value as? UiState.Success)?.data
+        val libraryTicket = LibraryStore.captureWriteTicket()
         loadJob = viewModelScope.launch {
             if (refresh && _profile.value is UiState.Success) _isRefreshing.value = true else _profile.value = UiState.Loading
             try {
                 var customListNames: List<String>? = null
-                val (viewer, allEntries) = when (service) {
-                    AccountService.ANILIST -> {
-                        val viewer = repo.viewer() ?: error("Couldn't load your AniList profile")
-                        val collection = repo.userAnimeList(viewer.id)
-                        customListNames = collection?.customListNames
-                        viewer to collection.allEntries()
+                val (viewer, allEntries) = LibraryStore.accountRequest(libraryTicket) {
+                    val result = when (service) {
+                        AccountService.ANILIST -> {
+                            val viewer = repo.viewer() ?: error("Couldn't load your AniList profile")
+                            val collection = repo.userAnimeList(viewer.id)
+                            customListNames = collection?.customListNames
+                            viewer to collection.allEntries()
+                        }
+                        AccountService.MAL -> repo.malViewer() to repo.malAnimeList()
                     }
-                    AccountService.MAL -> repo.malViewer() to repo.malAnimeList()
+                    LibraryStore.hydrateRemoteLibrary(result.second, customListNames, service, libraryTicket)
+                    result
                 }
-                LibraryStore.hydrateRemoteLibrary(allEntries, customListNames, service)
                 // Entries kept in custom lists only belong to no status section.
                 val entries = allEntries.filterNot { it.hiddenFromStatusLists }
                 val watching = entries.filter { it.status == "CURRENT" }
@@ -150,8 +154,15 @@ class ProfileViewModel : ViewModel() {
     fun refresh() = loadIfLoggedIn(refresh = true)
 
     fun onLoggedIn(token: String) {
-        AccountAdoption.adoptAniList(token)
-        loadIfLoggedIn()
+        _profile.value = UiState.Loading
+        viewModelScope.launch {
+            try { AccountAdoption.adoptAniList(token); loadIfLoggedIn() }
+            catch (error: Exception) {
+                error.rethrowIfCancellation()
+                _profile.value = UiState.Error(error.toFailure(AnililiError.ACCOUNT_LOGIN_ABANDONED,
+                    attributes = mapOf("service" to AccountService.ANILIST.name, "stage" to "local_commit")))
+            }
+        }
     }
 
     /** MAL redirect hands back a code; trade it for tokens before loading the profile. */
@@ -163,7 +174,6 @@ class ProfileViewModel : ViewModel() {
                 loadIfLoggedIn()
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
-                MalAuthManager.logout()
                 _profile.value = UiState.Error(
                     e.toFailure(
                         AnililiError.ACCOUNT_LOGIN_ABANDONED,
@@ -175,13 +185,19 @@ class ProfileViewModel : ViewModel() {
     }
 
     fun logout() {
+        val service = AccountService.active ?: return
         loadJob?.cancel()
         loadJob = null
         _isRefreshing.value = false
-        AuthManager.logout()
-        MalAuthManager.logout()
-        LibraryStore.clearRemoteLibrary()
-        _profile.value = null
+        viewModelScope.launch {
+            try { AccountAdoption.logout(service); loadIfLoggedIn() }
+            catch (error: Exception) {
+                error.rethrowIfCancellation()
+                DiagnosticsLog.throwable("Signed-out library cleanup failed", error)
+                _profile.value = UiState.Error(error.toFailure(AnililiError.ACCOUNT_LOGIN_ABANDONED,
+                    attributes = mapOf("stage" to "logout_local_commit")))
+            }
+        }
     }
 
     /**
@@ -193,6 +209,7 @@ class ProfileViewModel : ViewModel() {
         bytes: ByteArray,
         onProgress: (MalImportProgress) -> Unit = {},
     ): MalImportSummary = withContext(Dispatchers.IO) {
+        val libraryTicket = LibraryStore.captureWriteTicket()
         val startedAt = System.nanoTime()
         var stage = MalImportStage.PARSING
         DiagnosticsLog.event(
@@ -285,7 +302,7 @@ class ProfileViewModel : ViewModel() {
             reportMalImportProgress(onProgress, MalImportProgress(stage))
             // Nothing is written until every AniList batch succeeds. Cancellation or a timeout
             // therefore leaves the existing watchlist unchanged instead of half-imported.
-            val added = LibraryStore.importWatchlist(entries)
+            val added = LibraryStore.importWatchlist(entries, libraryTicket)
             val summary = MalImportSummary(
                 totalEntries = parsed.size,
                 added = added,

@@ -26,6 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -155,12 +157,13 @@ fun FloatingNavigationBar(
         // RenderEffect arrived in Android 12; below it Haze only lays a flat scrim, which is worse
         // than the painted glass, so older phones keep that.
         val blurred = backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        val inner = maxWidth - BarPadding * 2
+        val inner = (maxWidth - BarPadding * 2).coerceAtLeast(0.dp)
         // Idle icons keep a thumb-sized target; whatever they leave is the ceiling on the pill, so
         // a long label ("Calendario") ellipsizes on a narrow phone instead of pushing icons off.
-        val itemWidth = if (items.isEmpty()) ItemSize
-        else minOf(ItemSize, inner / (items.size + 1))
-        val pillMax = inner - itemWidth * (items.size - 1).coerceAtLeast(0)
+        val widths = floatingNavWidths(inner, items.size)
+        val itemWidth = widths.idle
+        val pillMax = widths.selected
+        val scroll = rememberScrollState()
         Row(
             // Full width, so the bar's edges stay put while the pill changes length per label;
             // the spare room is shared between the icons instead.
@@ -181,7 +184,8 @@ fun FloatingNavigationBar(
                 )
                 .border(1.dp, barRim(), BarShape)
                 .padding(horizontal = BarPadding)
-                .selectableGroup(),
+                .selectableGroup()
+                .then(if (widths.scroll) Modifier.horizontalScroll(scroll) else Modifier),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -196,6 +200,13 @@ fun FloatingNavigationBar(
             }
         }
     }
+}
+
+internal data class FloatingNavWidths(val idle: Dp, val selected: Dp, val scroll: Boolean)
+
+internal fun floatingNavWidths(inner: Dp, count: Int): FloatingNavWidths {
+    require(inner >= 0.dp && count >= 0)
+    return FloatingNavWidths(ItemSize, maxOf(ItemSize, inner - ItemSize * (count - 1).coerceAtLeast(0)), inner < ItemSize * count)
 }
 
 /**

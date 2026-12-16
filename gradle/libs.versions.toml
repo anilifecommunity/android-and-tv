@@ -1,6 +1,6 @@
 [versions]
-agp = "8.10.1"
-kotlin = "2.1.21"
+agp = "8.13.2"
+kotlin = "2.3.20"
 coreKtx = "1.15.0"
 lifecycle = "2.8.7"
 activityCompose = "1.9.3"
@@ -9,10 +9,29 @@ navigation = "2.8.5"
 # 1.9+ raises minSdk to 23. Keep the last API-22-compatible line for Fire OS 5.
 media3 = "1.8.1"
 playServicesCronet = "18.0.1"
+# Later OCR wrappers raise the application floor; translation17.0.3 also fixes16KiB native alignment.
+mlkitOcr = "19.0.0"
+mlkitOcrScript = "16.0.0"
+mlkitTranslate = "17.0.3"
 fragment = "1.8.5"
-okhttp = "4.12.0"
+# Match NiceHttp's client, including DNS, logging and the compatibility MockWebServer facade.
+okhttp = "5.3.2"
 okio = "3.9.1"
-serialization = "1.7.3"
+serialization = "1.11.0"
+cloudstreamAnnotation = "1.10.0"
+cloudstreamJackson = "2.13.1"
+cloudstreamJacksonCore = "2.18.12"
+cloudstreamJsoup = "1.23.2"
+cloudstreamAtomicfu = "0.33.0"
+cloudstreamCoroutines = "1.11.0"
+cloudstreamDatetime = "0.8.0"
+cloudstreamKsoup = "0.2.6"
+cloudstreamKtor = "3.5.0"
+cloudstreamNicehttp = "0.4.18"
+cloudstreamRhino = "1.8.1"
+cloudstreamTmdb = "2.13.0"
+cloudstreamCryptography = "0.6.0"
+cloudstreamNewpipe = "v0.26.3"
 coil = "2.7.0"
 # Built against Compose 1.7.6, which is ours; 1.3+ track newer Compose (1.6+ needs 1.8).
 haze = "1.2.2"
@@ -39,6 +58,28 @@ qrcodegen = "1.8.0"
 cyclonedx = "3.5.1"
 
 [libraries]
+cloudstream-annotation = { module = "androidx.annotation:annotation", version.ref = "cloudstreamAnnotation" }
+cloudstream-jackson = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "cloudstreamJackson" }
+cloudstream-jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "cloudstreamJacksonCore" }
+cloudstream-jackson-core = { module = "com.fasterxml.jackson.core:jackson-core", version.ref = "cloudstreamJacksonCore" }
+cloudstream-jackson-annotations = { module = "com.fasterxml.jackson.core:jackson-annotations", version.ref = "cloudstreamJacksonCore" }
+cloudstream-jsoup = { module = "org.jsoup:jsoup", version.ref = "cloudstreamJsoup" }
+cloudstream-atomicfu = { module = "org.jetbrains.kotlinx:atomicfu", version.ref = "cloudstreamAtomicfu" }
+cloudstream-coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "cloudstreamCoroutines" }
+cloudstream-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "cloudstreamCoroutines" }
+cloudstream-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "cloudstreamCoroutines" }
+cloudstream-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "cloudstreamDatetime" }
+cloudstream-ksoup = { module = "com.fleeksoft.ksoup:ksoup", version.ref = "cloudstreamKsoup" }
+cloudstream-ktor = { module = "io.ktor:ktor-http", version.ref = "cloudstreamKtor" }
+cloudstream-nicehttp = { module = "com.github.Blatzar:NiceHttp", version.ref = "cloudstreamNicehttp" }
+cloudstream-rhino = { module = "org.mozilla:rhino", version.ref = "cloudstreamRhino" }
+cloudstream-tmdb = { module = "com.uwetrottmann.tmdb2:tmdb-java", version.ref = "cloudstreamTmdb" }
+cloudstream-cryptography = { module = "dev.whyoleg.cryptography:cryptography-core", version.ref = "cloudstreamCryptography" }
+cloudstream-cryptography-provider = { module = "dev.whyoleg.cryptography:cryptography-provider-optimal", version.ref = "cloudstreamCryptography" }
+cloudstream-newpipe = { module = "com.github.teamnewpipe:NewPipeExtractor", version.ref = "cloudstreamNewpipe" }
+cloudstream-fuzzywuzzy = { module = "me.xdrop:fuzzywuzzy", version = "1.4.0" }
+kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
+kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 qrcodegen = { group = "io.nayuki", name = "qrcodegen", version.ref = "qrcodegen" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
@@ -66,6 +107,12 @@ androidx-media3-database = { group = "androidx.media3", name = "media3-database"
 androidx-media3-cast = { group = "androidx.media3", name = "media3-cast", version.ref = "media3" }
 androidx-media3-transformer = { group = "androidx.media3", name = "media3-transformer", version.ref = "media3" }
 play-services-cronet = { group = "com.google.android.gms", name = "play-services-cronet", version.ref = "playServicesCronet" }
+mlkit-ocr-latin = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition", version.ref = "mlkitOcr" }
+mlkit-ocr-chinese = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-chinese", version.ref = "mlkitOcrScript" }
+mlkit-ocr-devanagari = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-devanagari", version.ref = "mlkitOcrScript" }
+mlkit-ocr-japanese = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-japanese", version.ref = "mlkitOcrScript" }
+mlkit-ocr-korean = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition-korean", version.ref = "mlkitOcrScript" }
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 androidx-fragment-ktx = { group = "androidx.fragment", name = "fragment-ktx", version.ref = "fragment" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
@@ -87,6 +134,9 @@ androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchm
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileInstaller" }
 
 [plugins]
+android-lint = { id = "com.android.lint", version.ref = "agp" }
+android-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-test = { id = "com.android.test", version.ref = "agp" }
 androidx-baselineprofile = { id = "androidx.baselineprofile", version.ref = "benchmark" }

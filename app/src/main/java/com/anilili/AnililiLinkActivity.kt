@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Bundle
 import com.anilili.data.auth.SimklAuthManager
 import com.anilili.diagnostics.DiagnosticsLog
+import com.anilili.ui.nav.localVideoForwardIntent
+import com.anilili.ui.nav.localVideoUri
 
 /**
  * Receives `anilili://` links and hands them to [MainActivity], which reads and opens them.
@@ -23,6 +25,11 @@ import com.anilili.diagnostics.DiagnosticsLog
 class AnililiLinkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        localVideoUri(this, intent)?.let { uri ->
+            startActivity(localVideoForwardIntent(this, intent, uri))
+            finish()
+            return
+        }
         intent?.data?.let { link ->
             val simkl = SimklAuthManager.isRedirect(link.toString())
             if (simkl) {

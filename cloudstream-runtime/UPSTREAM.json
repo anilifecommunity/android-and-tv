@@ -1,0 +1,1500 @@
+{
+  "format": "anilife.runtime-import.v1",
+  "upstream": "https://github.com/recloudstream/cloudstream",
+  "tag": "v4.8.0",
+  "revision": "3796406e636356f556c16e04e1da4e37d6a19038",
+  "licenseEvidence": "upstream/LICENSE and preserved per-file notices; detailed attribution audit remains required",
+  "files": [
+    {
+      "source": "LICENSE",
+      "destination": "upstream/LICENSE",
+      "gitBlob": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    {
+      "source": "README.md",
+      "destination": "upstream/README.md",
+      "gitBlob": "c2492c5d821858c894c47a594172a289e85fbbe6",
+      "sha256": "8afa96ef99a61bc790746f3f2f397261f7e28e0139b73042c26e098fde149eb4",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "283e87f3ac9446a4e436cea5ae4e5e47497c76ae8eabf96f655d6264d35fe5aa"
+    },
+    {
+      "source": "build.gradle.kts",
+      "destination": "upstream/build.gradle.kts",
+      "gitBlob": "f58fb584fc84207b269fcccd3e75fd9700d8b3ee",
+      "sha256": "56b3856426f4f63a764879769cc1fc312cd35e26382e51683894e8016ceff61b",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "56b3856426f4f63a764879769cc1fc312cd35e26382e51683894e8016ceff61b"
+    },
+    {
+      "source": "gradle/libs.versions.toml",
+      "destination": "upstream/gradle/libs.versions.toml",
+      "gitBlob": "f20c1983283bfbefb795f3fa36245f8cbcfff2fa",
+      "sha256": "9f01ec676b8494d7a77297289f7b2a5165b698c0a3b6de7eb6de1ee18e55be1a",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "9f01ec676b8494d7a77297289f7b2a5165b698c0a3b6de7eb6de1ee18e55be1a"
+    },
+    {
+      "source": "library/.gitignore",
+      "destination": "upstream/library/.gitignore",
+      "gitBlob": "42afabfd2abebf31384ca7797186a27a4b7dbee8",
+      "sha256": "5c3174b74edc6f2b9e0743594b8bd3c7f31e4f4405758cc9872b3fe1de1d28b4",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "5c3174b74edc6f2b9e0743594b8bd3c7f31e4f4405758cc9872b3fe1de1d28b4"
+    },
+    {
+      "source": "library/build.gradle.kts",
+      "destination": "upstream/library/build.gradle.kts",
+      "gitBlob": "9b769d1e5c5e2d8693203421128c3c4d9e01a11e",
+      "sha256": "1ee8b555ec864a9dbe9789ad2044aca253d4da7e34d6e073dd65f7107d536688",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "1ee8b555ec864a9dbe9789ad2044aca253d4da7e34d6e073dd65f7107d536688"
+    },
+    {
+      "source": "library/lint.xml",
+      "destination": "upstream/library/lint.xml",
+      "gitBlob": "6f4e202227b40d1827e71104f2aadbde4378b2bb",
+      "sha256": "0cb497a266d865cb4ff8ac1e4cb3a5ddece54d58b314940f5a946d462cbeff0f",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "0cb497a266d865cb4ff8ac1e4cb3a5ddece54d58b314940f5a946d462cbeff0f"
+    },
+    {
+      "source": "library/src/androidMain/AndroidManifest.xml",
+      "destination": "upstream/library/src/androidMain/AndroidManifest.xml",
+      "gitBlob": "568741e54f2a17f32a61c7479492dee651c09c1a",
+      "sha256": "7c2bf986773298efe1557909b60aaff378a2e64b4ad504cf9a52c71819a28168",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "7c2bf986773298efe1557909b60aaff378a2e64b4ad504cf9a52c71819a28168"
+    },
+    {
+      "source": "library/src/androidMain/kotlin/com/lagradost/api/ContextHelper.android.kt",
+      "destination": "upstream/library/src/androidMain/kotlin/com/lagradost/api/ContextHelper.android.kt",
+      "gitBlob": "5e5897deb2d2a7bb764357b05be7090f303c6c35",
+      "sha256": "58a0787254bc30832389d5afbc05cee17692f961465476d578f366164f082640",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "58a0787254bc30832389d5afbc05cee17692f961465476d578f366164f082640"
+    },
+    {
+      "source": "library/src/androidMain/kotlin/com/lagradost/api/Log.kt",
+      "destination": "upstream/library/src/androidMain/kotlin/com/lagradost/api/Log.kt",
+      "gitBlob": "12524411a4374200bdf064c9a92f0cf8fd35fa50",
+      "sha256": "3fc3f01d1b764a5784a23705608f48a2c0a7a9b801b4361088f3d67a6afbb406",
+      "mode": "adapted",
+      "adaptations": [
+        "Delegate SDK diagnostics to a default-silent host-controlled sink; preserve the public Log methods."
+      ],
+      "currentSha256": "1f1f36f18e3435bbfb9000da239e34ee45b15d6b426537a2f4f4cd819749b8dc"
+    },
+    {
+      "source": "library/src/androidMain/kotlin/com/lagradost/cloudstream3/network/WebViewResolver.android.kt",
+      "destination": "upstream/library/src/androidMain/kotlin/com/lagradost/cloudstream3/network/WebViewResolver.android.kt",
+      "gitBlob": "2f9c9b628cd596d1ce0a2d74bbc412bb156836e8",
+      "sha256": "4fec1bd15e149b99b8d80e224a91c5c8cf545b21e1d1d679a33889a902dd41f8",
+      "mode": "adapted",
+      "adaptations": [
+        "Use the API17 default user-agent API without a temporary WebView.",
+        "Await creation and non-cancellable main-thread destruction on success, cancellation, timeout and error; bind interceptor work to its owner job.",
+        "Cancel TLS errors and finish API22 main-frame network errors promptly.",
+        "Use thread-safe completion state and return a stable captured-request snapshot."
+      ],
+      "currentSha256": "4365a6b3247663916d71c3cf41261dd1e1019d096e277b4e8884fd1cd6f888fc"
+    },
+    {
+      "source": "library/src/androidMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.android.kt",
+      "destination": "upstream/library/src/androidMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.android.kt",
+      "gitBlob": "22bd3b20bd99ecafd3e3a63605485987dea37b7d",
+      "sha256": "81377cf50826a602c49f296fece4363909f9b531523b5961ac1d2ee63d6cda35",
+      "mode": "adapted",
+      "adaptations": [
+        "Use public API1 Looper.myLooper comparison instead of API23 isCurrentThread; preserve dispatch and callback ABI."
+      ],
+      "currentSha256": "664d10b938501acb95515c7331cc7fabf4f65c2b8aafd08b685e5d0a443aa73b"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/api/ContextHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/api/ContextHelper.kt",
+      "gitBlob": "fb54e3ca9447c930aa21b92ddb144a74654e231a",
+      "sha256": "662850bf7d1bdbf05d9be568ffb9e203cbb18d5635bf58ab1a54094aa865ca0c",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "662850bf7d1bdbf05d9be568ffb9e203cbb18d5635bf58ab1a54094aa865ca0c"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/api/Log.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/api/Log.kt",
+      "gitBlob": "4b8e6329d31abd7c030da5cb369d03e6361b85f5",
+      "sha256": "543ca4dd06c63dc921da850ec1e4658bc59c80da6443350881846ddcd0059e4d",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "543ca4dd06c63dc921da850ec1e4658bc59c80da6443350881846ddcd0059e4d"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/MainAPI.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/MainAPI.kt",
+      "gitBlob": "99421a800f6da279dfa2ccec7818ee9f41c13b87",
+      "sha256": "4e9934a45b20a35a0afb28b20863e3f5919534dd5d5829d134ee0f5ce94db0f8",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: preserve device timezone for episode times without a UTC offset; retain explicit-offset behavior and public ABI."
+      ],
+      "currentSha256": "6f464ec85f358ed6d61083a0ad535da7144f88bd59fab6e4fd78d5df452bebd5"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/MainActivity.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/MainActivity.kt",
+      "gitBlob": "127b075daae38136d090d3bafa6ff548cecaa8b0",
+      "sha256": "e801fd9598494cbec7fd5fb3446ce90f07abf864eb2b2f3f946c634f0351f399",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "e801fd9598494cbec7fd5fb3446ce90f07abf864eb2b2f3f946c634f0351f399"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/ParCollections.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/ParCollections.kt",
+      "gitBlob": "9e6cb99e5befcfae6caf671b869da5748224f660",
+      "sha256": "ad5d149e3ba1bdb7c46218ee6de85c470d9cc05af5a0ac974b8f2119e2089c94",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "ad5d149e3ba1bdb7c46218ee6de85c470d9cc05af5a0ac974b8f2119e2089c94"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Acefile.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Acefile.kt",
+      "gitBlob": "a86c5f01a832a708907cf2c380d651aa324c1728",
+      "sha256": "c4e2753af66c32e3a89114c638fdb1280afd5aec7beb239287b006891b846c65",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c4e2753af66c32e3a89114c638fdb1280afd5aec7beb239287b006891b846c65"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Blogger.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Blogger.kt",
+      "gitBlob": "a9f4a3eb99a4d4b86107c1559ecc7eeb974ccaaf",
+      "sha256": "f54d7464d1ea5c2a9d9265996708baf074f4e7a8b17c999b8579f9120dd6915c",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f54d7464d1ea5c2a9d9265996708baf074f4e7a8b17c999b8579f9120dd6915c"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/ByseSX.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/ByseSX.kt",
+      "gitBlob": "248b94a7350e2105011e658e490c25f464e87dce",
+      "sha256": "d41adcf02d01c0cfea55da52dba505518581178187356dc7f4bb399429afc715",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "d41adcf02d01c0cfea55da52dba505518581178187356dc7f4bb399429afc715"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Cda.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Cda.kt",
+      "gitBlob": "5c9f58efca987238b2729f5f41ae56afbe2989a0",
+      "sha256": "0052c8e164b3f13a926a76b01bd438144b595379c5a18b2fdee8e57fa6e3cab5",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "0052c8e164b3f13a926a76b01bd438144b595379c5a18b2fdee8e57fa6e3cab5"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/CineMMRedirect.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/CineMMRedirect.kt",
+      "gitBlob": "a85aff8d48a2d261f8f8a2ae922da66944a64660",
+      "sha256": "561bba72ca79307463db3805a8d68694f4554df4aef9c7c932dbcf6d91fbb08b",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "561bba72ca79307463db3805a8d68694f4554df4aef9c7c932dbcf6d91fbb08b"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/CloudMailRuExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/CloudMailRuExtractor.kt",
+      "gitBlob": "7f6d980493c41b5505811c53effe4352ad809721",
+      "sha256": "dc7ff4311a3f73a398ddafe0a7e20922da20fd846b240ca8049e2a358c742044",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "dc7ff4311a3f73a398ddafe0a7e20922da20fd846b240ca8049e2a358c742044"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/ContentXExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/ContentXExtractor.kt",
+      "gitBlob": "dba2e926787626a2e77af03434a7321af0594957",
+      "sha256": "ac0be43691681a144ea41576497b87d468f10b9408e6819fe744068cedff88d2",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "ac0be43691681a144ea41576497b87d468f10b9408e6819fe744068cedff88d2"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Dailymotion.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Dailymotion.kt",
+      "gitBlob": "2b2a820fe949a5afbae3e7519af1469b815d10ab",
+      "sha256": "c0af65f030da26436c228c996e330278c40092c374e491c77e1deeb4dacf712a",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c0af65f030da26436c228c996e330278c40092c374e491c77e1deeb4dacf712a"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/DoodExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/DoodExtractor.kt",
+      "gitBlob": "099406f16267bb1dbe82914100ec9fafa404be5d",
+      "sha256": "1c7233a50a4ca695a13da290ad73d49fc31fa17cd4bf5eed0c89ad3e94aa4442",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "1c7233a50a4ca695a13da290ad73d49fc31fa17cd4bf5eed0c89ad3e94aa4442"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Embedgram.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Embedgram.kt",
+      "gitBlob": "474f4edfaf2b7709d9df01efe5026a9b7ad40136",
+      "sha256": "5855a011ad347d50ce5ef0b39714a4a9ebdd6fcbc716b2ce1cfe0c42172cf95b",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "5855a011ad347d50ce5ef0b39714a4a9ebdd6fcbc716b2ce1cfe0c42172cf95b"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/EmturbovidExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/EmturbovidExtractor.kt",
+      "gitBlob": "f4a5cdb2b1837b77b41a999d74d2438c0b2ebcbd",
+      "sha256": "b2e9eace1353561541859022f5bc95b71a4d87190ab0b1db6762258bdee8a7d5",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "b2e9eace1353561541859022f5bc95b71a4d87190ab0b1db6762258bdee8a7d5"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Evolaod.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Evolaod.kt",
+      "gitBlob": "8fc71e55b78ca120fe718dc23502909ea5dc8264",
+      "sha256": "7c24669aa7012d837b0a3866bd12a056863e744f1bd51330f2feb347126dad0d",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "7c24669aa7012d837b0a3866bd12a056863e744f1bd51330f2feb347126dad0d"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Fastream.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Fastream.kt",
+      "gitBlob": "94ddaf61e0e90070740ebdc4627ef39934dba17b",
+      "sha256": "43390ab0ea24449b8cfd9f4d1ccbd4b6478189af1ad24686e51e7984b588c736",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "43390ab0ea24449b8cfd9f4d1ccbd4b6478189af1ad24686e51e7984b588c736"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Filegram.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Filegram.kt",
+      "gitBlob": "7756f729087492582ce4e346746fd66982a7a267",
+      "sha256": "0d2b30ffbfe85b85b2c74eab7702465a557b9acb7cf2a1edb2935d5fa7037bfc",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "0d2b30ffbfe85b85b2c74eab7702465a557b9acb7cf2a1edb2935d5fa7037bfc"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Filemoon.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Filemoon.kt",
+      "gitBlob": "ad4def1defcf7beb8bbd3272567702fb35f2a70d",
+      "sha256": "c7b96391add0416445a30e84dccac81c372328ca0b58bd032285f6059b9a3504",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c7b96391add0416445a30e84dccac81c372328ca0b58bd032285f6059b9a3504"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Filesim.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Filesim.kt",
+      "gitBlob": "51e127e3feff8e0dd02611685da4610fd9ffa57b",
+      "sha256": "881e063fdbf962436ef0d02705d1ebfe7fb8c98ce1ad0abcf1e6fcdb638e11f2",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "881e063fdbf962436ef0d02705d1ebfe7fb8c98ce1ad0abcf1e6fcdb638e11f2"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Firestream.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Firestream.kt",
+      "gitBlob": "c8ef5d0ac310bdec66cbafcdb696ce6fd216ef91",
+      "sha256": "7e842da620f54f75087793697cffad0ca92ad10c546b224241821fe35447f638",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "7e842da620f54f75087793697cffad0ca92ad10c546b224241821fe35447f638"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Flyfile.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Flyfile.kt",
+      "gitBlob": "eb6d474a544ca359d08cfc7b8c41af1ee7348ff4",
+      "sha256": "702aa98b9f1e36e7354ce82a86afa92808059bbc683130bf200f47b77e408dcc",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "702aa98b9f1e36e7354ce82a86afa92808059bbc683130bf200f47b77e408dcc"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GDMirrorbot.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GDMirrorbot.kt",
+      "gitBlob": "ba297067e733bc184dd8ffa5b0f237d83768c853",
+      "sha256": "ced7b8bcad3d62076e12f5b8062673b7d32263846cfaa7f70a0647d57c9b45fb",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "17b995618cd72c52432bb822aaa5602800f46ec1e1b438985c33a9b769cb06eb"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GUpload.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GUpload.kt",
+      "gitBlob": "1203b2167a867dc278ee403b883be6c1cec5883c",
+      "sha256": "4e19ca279064f6f69a4d2d1691c9a40a8454f1f75b2a3bcabdeb57f08536e792",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "4e19ca279064f6f69a4d2d1691c9a40a8454f1f75b2a3bcabdeb57f08536e792"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GamoVideo.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GamoVideo.kt",
+      "gitBlob": "85212e6bb5bcd031b8dbedb6aab9e118504425c3",
+      "sha256": "c3abed96fcfdae54a49eae7640deef63ee4494b5dabb982b0ccbcafc26003228",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c3abed96fcfdae54a49eae7640deef63ee4494b5dabb982b0ccbcafc26003228"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Gdriveplayer.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Gdriveplayer.kt",
+      "gitBlob": "f484d766c5d3254caa2d1bbb30198439b5785144",
+      "sha256": "af98b535367910e60d8eabae0d2d8a7ec0cab5b387278185c24c9a9d76a86f2b",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "af98b535367910e60d8eabae0d2d8a7ec0cab5b387278185c24c9a9d76a86f2b"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GenericM3U8.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GenericM3U8.kt",
+      "gitBlob": "65cf1be4f5b3c42978fb51f82a1cc690f8881b15",
+      "sha256": "617150efff3a31abfeac0550040673b8b8d25e5f003f1a495fa8ef035a6a284e",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "617150efff3a31abfeac0550040673b8b8d25e5f003f1a495fa8ef035a6a284e"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Gofile.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Gofile.kt",
+      "gitBlob": "2b42e42c77e7db822310d0f1975641bec22a8cf2",
+      "sha256": "579cc172ed3a8bf64cae0fe368caef914c12c4639f2cc06d789e1df95c904f8d",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "579cc172ed3a8bf64cae0fe368caef914c12c4639f2cc06d789e1df95c904f8d"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GoodstreamExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/GoodstreamExtractor.kt",
+      "gitBlob": "37adad018d633dd0dff6b7863986ca8a7932bc6f",
+      "sha256": "b48fcc23be8c80f369fc4b990d8a5ee54dbacf0833efaceab40c3d231b6cd02b",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "b48fcc23be8c80f369fc4b990d8a5ee54dbacf0833efaceab40c3d231b6cd02b"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HDMomPlayerExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HDMomPlayerExtractor.kt",
+      "gitBlob": "1ccd3e4d5107578444f2b0cc5830fc9af0eeb4ed",
+      "sha256": "442cc29660f60d3e2f8838afc10ea9d0e9284ba35ae0e6c548ca5f39071d7d70",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "442cc29660f60d3e2f8838afc10ea9d0e9284ba35ae0e6c548ca5f39071d7d70"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HDPlayerSystemExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HDPlayerSystemExtractor.kt",
+      "gitBlob": "9cff2049facb84f4f0203c3cec1612530b6c8fd5",
+      "sha256": "2f5078e9f3bfb067eadc2c680174210c729253e7b6cf06153fabcdc4a576f408",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "2f5078e9f3bfb067eadc2c680174210c729253e7b6cf06153fabcdc4a576f408"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HDStreamAbleExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HDStreamAbleExtractor.kt",
+      "gitBlob": "214cd2d4ba87ff4a6577893daa627832a3865633",
+      "sha256": "0321d4cb1443ee11091c5a6c59830dc72fb66fb7a9cc7b0752f05b77c1f33cbc",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "0321d4cb1443ee11091c5a6c59830dc72fb66fb7a9cc7b0752f05b77c1f33cbc"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HotlingerExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HotlingerExtractor.kt",
+      "gitBlob": "11f8ccafb96301ee6363ee8d79be728d19affafb",
+      "sha256": "e169ffae53f315e0111e118ee606f9b2801d480bcb46ba5e8f4e6d91a4871e46",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "e169ffae53f315e0111e118ee606f9b2801d480bcb46ba5e8f4e6d91a4871e46"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HubCloud.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/HubCloud.kt",
+      "gitBlob": "a974df15c4676eb2c41f0aad778567a4ec3b100e",
+      "sha256": "3c748fbbb46475818cd0da6a7c3363d8c88359eb8b7c64e883557d3ce0c19e9c",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "5f0896c46c61d77f12e1b1683c51a46ae796b3a5fbb48038971eb96572fafdaa"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Hxfile.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Hxfile.kt",
+      "gitBlob": "8f8a0c0cec2663a12b1e808b70df1f875d798c21",
+      "sha256": "c371e53165f2ffbc782e85106d56bae3472067564c21523df79b33908760f501",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c371e53165f2ffbc782e85106d56bae3472067564c21523df79b33908760f501"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/InternetArchive.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/InternetArchive.kt",
+      "gitBlob": "1ac6c789cbb5a6ea17cc1054b0cce66cada1ba52",
+      "sha256": "f98d60808ad0afc7d76ca47e98b8adc3773e6bfc15d3ffa978a90168983a9506",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f98d60808ad0afc7d76ca47e98b8adc3773e6bfc15d3ffa978a90168983a9506"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/JWPlayer.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/JWPlayer.kt",
+      "gitBlob": "324640355c40b7dec8dd832c397e5ab458952c1b",
+      "sha256": "278438565ef1ba4070665af3c77896372e3d4394d2e2157d46bdc19256176fec",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "278438565ef1ba4070665af3c77896372e3d4394d2e2157d46bdc19256176fec"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Jeniusplay.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Jeniusplay.kt",
+      "gitBlob": "896228b511066d54e1e75d137313709a390f197a",
+      "sha256": "0e4e3d565debb1060a82399feb7e8375a3c1b2ba7eff0029f6b62fe6776b48b9",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "0e4e3d565debb1060a82399feb7e8375a3c1b2ba7eff0029f6b62fe6776b48b9"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Krakenfiles.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Krakenfiles.kt",
+      "gitBlob": "b605a39c6b460c10c17b661c11001379a17205bf",
+      "sha256": "a15c8cd1798c52723e8b687427831576954a3922bc84ba03341afdad60136bc9",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "a15c8cd1798c52723e8b687427831576954a3922bc84ba03341afdad60136bc9"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Linkbox.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Linkbox.kt",
+      "gitBlob": "bfa94326aae80fee34f09f44ea877cf76e5f73b6",
+      "sha256": "e6c270deb0bdaf2f813f465d0a3f61a65ba6935c80c03ac3b71f4309c51dfa5d",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "e6c270deb0bdaf2f813f465d0a3f61a65ba6935c80c03ac3b71f4309c51dfa5d"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/LuluStream.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/LuluStream.kt",
+      "gitBlob": "dec679594105297c2c73f0a02efb02dcf15eb0dc",
+      "sha256": "9bfac5824a5af14d78017ab094482ad40242c883ecfaaa7e66667cf1c0a4df17",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "9bfac5824a5af14d78017ab094482ad40242c883ecfaaa7e66667cf1c0a4df17"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/M3u8Manifest.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/M3u8Manifest.kt",
+      "gitBlob": "545dc3094911b08c953220ebfd09929cee6bb975",
+      "sha256": "c2c7fde799922abd2d61c18a6f746db987b341a29e3905c5f5348518aa310f61",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c2c7fde799922abd2d61c18a6f746db987b341a29e3905c5f5348518aa310f61"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/MailRuExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/MailRuExtractor.kt",
+      "gitBlob": "f1fd1288caf5658b0934f9dc0c67acc555cc82c6",
+      "sha256": "bde87be4c384815183fc85172fd5f7d980f03a279c9efa15914e949be99efa64",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "bde87be4c384815183fc85172fd5f7d980f03a279c9efa15914e949be99efa64"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Maxstream.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Maxstream.kt",
+      "gitBlob": "51b0827d207d98b00c30c6ed819f8117cb481f5a",
+      "sha256": "8b3c2bf131e8264d378d703745f948be7c6e283059c4fec7fee6bec71abd84db",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "8b3c2bf131e8264d378d703745f948be7c6e283059c4fec7fee6bec71abd84db"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Mediafire.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Mediafire.kt",
+      "gitBlob": "57eb3bd091e85b31cf3a609fd5de2dc98c3f24d6",
+      "sha256": "4d9fbb39577d5add879f95de2efbf1e6393353424beb1766f45710f439fc24df",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "4d9fbb39577d5add879f95de2efbf1e6393353424beb1766f45710f439fc24df"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/MixDrop.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/MixDrop.kt",
+      "gitBlob": "75ac299d8583f208da919aea511e3a607d4de4ed",
+      "sha256": "18ae9bd9818d98434ff2aae41210ad88178f75fbcd6b2a2f3f57e903fd35292f",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "18ae9bd9818d98434ff2aae41210ad88178f75fbcd6b2a2f3f57e903fd35292f"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Moviehab.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Moviehab.kt",
+      "gitBlob": "b7e65e65b94cbb78ff42d420521c6110981dd1f5",
+      "sha256": "1c669f0040a2047bdb0a62233aed431569ec1aced72d93dc1ab9766a99706930",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "1c669f0040a2047bdb0a62233aed431569ec1aced72d93dc1ab9766a99706930"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Mp4Upload.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Mp4Upload.kt",
+      "gitBlob": "fcf03bf9a7a6d268e40a0d9b87c1c36491b74085",
+      "sha256": "a1fc24f7d830bb7124d0f1e4dc60c9ef460bcfa6e2f679f8948f89dd5dfbb394",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "a1fc24f7d830bb7124d0f1e4dc60c9ef460bcfa6e2f679f8948f89dd5dfbb394"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Mvidoo.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Mvidoo.kt",
+      "gitBlob": "84b8187237d5911f7ef2976fb6e754e146bfe0ca",
+      "sha256": "c955e9805557df5138940ff4ebbdd8121232757e31d66cf98e4026ea9ed30c54",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c955e9805557df5138940ff4ebbdd8121232757e31d66cf98e4026ea9ed30c54"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/OdnoklassnikiExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/OdnoklassnikiExtractor.kt",
+      "gitBlob": "69c3b775978332191c7a5048544ce4e261ee004d",
+      "sha256": "82033a61b3573338ebe9dcde139e142e289ff2b37bb0663837437c87e7f76386",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "82033a61b3573338ebe9dcde139e142e289ff2b37bb0663837437c87e7f76386"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/OkRuExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/OkRuExtractor.kt",
+      "gitBlob": "d9803fa3ef879c2dee111a5c68149f3763e2aa43",
+      "sha256": "c40edeade631717600ae88e050655305d6a0a238704e3c8a4fcca81908c0d2f5",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c40edeade631717600ae88e050655305d6a0a238704e3c8a4fcca81908c0d2f5"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/PeaceMakerstExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/PeaceMakerstExtractor.kt",
+      "gitBlob": "f96387d75c1848830431725c666d74312fc1112b",
+      "sha256": "f3d10db4801700c5f93d1005f8db0ab3ef78c64d811db11befedd9d5cea172a0",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f3d10db4801700c5f93d1005f8db0ab3ef78c64d811db11befedd9d5cea172a0"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/PixelDrainExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/PixelDrainExtractor.kt",
+      "gitBlob": "d97e1ca064cdbb78015b66ba8085da0027373fd0",
+      "sha256": "5ea222112fd7344801ebf8d781610a2e49de67f5655b3503d323a5f4d427e24d",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "5ea222112fd7344801ebf8d781610a2e49de67f5655b3503d323a5f4d427e24d"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/PlayLtXyz.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/PlayLtXyz.kt",
+      "gitBlob": "c59022abbb79f69419107a6e2367fcac473ecde5",
+      "sha256": "da2bc82c44076892262d266a05eedd73f9ed846d0b40524c23bde512f055f5f3",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "da2bc82c44076892262d266a05eedd73f9ed846d0b40524c23bde512f055f5f3"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/PlayerVoxzer.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/PlayerVoxzer.kt",
+      "gitBlob": "950dbfef6c9a58406fc47c94a65e833f055ae77b",
+      "sha256": "f5b5a6d18acb830c11b85952d6bf5a00784b66edd369d2c872ffba0467ba9081",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f5b5a6d18acb830c11b85952d6bf5a00784b66edd369d2c872ffba0467ba9081"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Rabbitstream.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Rabbitstream.kt",
+      "gitBlob": "fe96244300d8965ec5feb4e9ab86d835f58fb558",
+      "sha256": "0f5a590be371dc0aca2751c078ef86bbec2911ba00947568f0b9e3ba9d28b73f",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "0f5a590be371dc0aca2751c078ef86bbec2911ba00947568f0b9e3ba9d28b73f"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/RapidVidExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/RapidVidExtractor.kt",
+      "gitBlob": "822a5eed78dae3660640e095042bfeeec606e5e7",
+      "sha256": "85c9ffb13f8aaf2796773dafbbb4187997cb4e6ac702efad667e72b515bd9567",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "85c9ffb13f8aaf2796773dafbbb4187997cb4e6ac702efad667e72b515bd9567"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/SBPlay.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/SBPlay.kt",
+      "gitBlob": "402d910318ccd36d8301faf32172d0b9626c457a",
+      "sha256": "c6aafb97ff0c3d41d0c53b0556d6bc848b74d745959e7bc7d09cd4fdd72fd5de",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c6aafb97ff0c3d41d0c53b0556d6bc848b74d745959e7bc7d09cd4fdd72fd5de"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/SecvideoOnline.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/SecvideoOnline.kt",
+      "gitBlob": "6b807417b7e820cd9233d65b7c68ecfe704a7a97",
+      "sha256": "a3b715d61673acce71e38bb1cadb7e271726f1f2c0fd3c748c5271514db0a273",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "a3b715d61673acce71e38bb1cadb7e271726f1f2c0fd3c748c5271514db0a273"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Sendvid.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Sendvid.kt",
+      "gitBlob": "514b802d451e4dc96775810f47376d9543460b3c",
+      "sha256": "b963b905e84869d1b44ed447e0f92613663043d75331bf9aec7017f2127566c3",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "b963b905e84869d1b44ed447e0f92613663043d75331bf9aec7017f2127566c3"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/SibNetExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/SibNetExtractor.kt",
+      "gitBlob": "4c28549e5762b11ebe2bd5df1988bd3ebc37e856",
+      "sha256": "f5341fabc1868facaab80f745d68b07f2055099c960536061efc0c438e79ae88",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f5341fabc1868facaab80f745d68b07f2055099c960536061efc0c438e79ae88"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/SobreatsesuypExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/SobreatsesuypExtractor.kt",
+      "gitBlob": "be95940e0c14050c0cd29ff98d09e49fe6eeab5d",
+      "sha256": "72d7b8a2e332a615beb55eea3a9ac61c672e737113d25c4e2a89975e35c354a3",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "72d7b8a2e332a615beb55eea3a9ac61c672e737113d25c4e2a89975e35c354a3"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamEmbed.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamEmbed.kt",
+      "gitBlob": "c89f4d226cb02cd3fd388c004aed1add7041e784",
+      "sha256": "744687897703b7941bc6ef31f04861fcff2c9272be0326bcf086e9792f1e75f3",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "744687897703b7941bc6ef31f04861fcff2c9272be0326bcf086e9792f1e75f3"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamSB.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamSB.kt",
+      "gitBlob": "67cf1f8da9c47b1b914dc6541a6a12be78b6a6ef",
+      "sha256": "24f69aa3a787fbf5be4e240f422bb809e3f321b375bb3c030a040e30704c209e",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "24f69aa3a787fbf5be4e240f422bb809e3f321b375bb3c030a040e30704c209e"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamSilk.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamSilk.kt",
+      "gitBlob": "f5ac6e6c6b0183284af71c35f9b46136cd2b1fd6",
+      "sha256": "fb7362c3c7bc09a1fc1f4de556f0c156b95a60f1734f5ede8c313b582dd9c809",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "fb7362c3c7bc09a1fc1f4de556f0c156b95a60f1734f5ede8c313b582dd9c809"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamTape.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamTape.kt",
+      "gitBlob": "9796748637298c3d392eff8e793950b09204c0f3",
+      "sha256": "a98d90f4ae4705d9521a70da9765b952d696cfa67ea66e860fe8a460bff8b3f2",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "a98d90f4ae4705d9521a70da9765b952d696cfa67ea66e860fe8a460bff8b3f2"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamWishExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamWishExtractor.kt",
+      "gitBlob": "58aa25c8cd1cab64a9ca23640930591fc4450b45",
+      "sha256": "d549d7f650c3c86c4a6a2ba34603d7c0ee25f2dc4ea47175d3973644ec7de3b5",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "d6631f84d6c243766e22ff8cc767520ba986dfd086f0e200de41fcb3d2375ed5"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Streamcash.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Streamcash.kt",
+      "gitBlob": "2775c3062984b06c6cd93935460973330824d748",
+      "sha256": "202f63558d0b6585b5c7006062dac00278c69df0cd916f6af8e66946ef6e9941",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "202f63558d0b6585b5c7006062dac00278c69df0cd916f6af8e66946ef6e9941"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Streamhub.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Streamhub.kt",
+      "gitBlob": "2cb9a5e5dc1f7b216fc0158be796ca5e1fb7e955",
+      "sha256": "9a658dd783da0f545fb70276d5b180c16aa1044e98d24c08d9c83c9a8e446101",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "9a658dd783da0f545fb70276d5b180c16aa1044e98d24c08d9c83c9a8e446101"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Streamlare.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Streamlare.kt",
+      "gitBlob": "da2dd62bef5904bf5bce5fd242e625ad82a11294",
+      "sha256": "9d5ddbef5cda75e21685d756b4e59a3a8c1e2b6662ff39cfdff3c82f33180c7e",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "9d5ddbef5cda75e21685d756b4e59a3a8c1e2b6662ff39cfdff3c82f33180c7e"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamoUpload.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/StreamoUpload.kt",
+      "gitBlob": "b7f618e95532c4f1e9d1123bb26328bcc38cdb28",
+      "sha256": "d42d9efaf8289da453d2927a35e014a463640b91094f7d722084f1b61e543026",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "d42d9efaf8289da453d2927a35e014a463640b91094f7d722084f1b61e543026"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Streamplay.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Streamplay.kt",
+      "gitBlob": "9886300aa185017f11a5a76f307d8bef949f49c0",
+      "sha256": "99b995f78867d541aaa025cda44e07b744cb2ea2fc625badfbc8c13ebdd46685",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "99b995f78867d541aaa025cda44e07b744cb2ea2fc625badfbc8c13ebdd46685"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Supervideo.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Supervideo.kt",
+      "gitBlob": "5e47dd2decfc3b447bd369860fbad298b3965e2a",
+      "sha256": "8c7fb679aba2f1b7610ff143536a9cb98032110b9d08d86c4e0db57539237b42",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "8c7fb679aba2f1b7610ff143536a9cb98032110b9d08d86c4e0db57539237b42"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/TRsTXExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/TRsTXExtractor.kt",
+      "gitBlob": "1348f74d5019aa5b88a556b83ab57e9811023d5b",
+      "sha256": "47903fffdd282ff726232b222394223bd5f645e2345e95732460ee7b481c3ee0",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "47903fffdd282ff726232b222394223bd5f645e2345e95732460ee7b481c3ee0"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Tantifilm.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Tantifilm.kt",
+      "gitBlob": "4e330d1a77a8f413b0c999a1bf37b28ddd26c7fb",
+      "sha256": "1173b95e6656daf4685404efa41499e91b30181b0d175a3870643ed33b621461",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "1173b95e6656daf4685404efa41499e91b30181b0d175a3870643ed33b621461"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/TauVideoExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/TauVideoExtractor.kt",
+      "gitBlob": "1c9cce2a83458623cfee3cfd0fbfd0cbe644f9de",
+      "sha256": "e3f64a90ad8a342626e99a6f73314b240148e602fe346082710ab977270ae8a9",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "e3f64a90ad8a342626e99a6f73314b240148e602fe346082710ab977270ae8a9"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Up4Stream.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Up4Stream.kt",
+      "gitBlob": "b72213e66ea8adb26868ba0ef1ba8da04041560a",
+      "sha256": "a66cc1b08b4d56b4eda144234a70a91be10a647705a94d155eae9e6c09a398f2",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "a66cc1b08b4d56b4eda144234a70a91be10a647705a94d155eae9e6c09a398f2"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/UpstreamExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/UpstreamExtractor.kt",
+      "gitBlob": "09e47d037dd89613f5c584b3b3fb62838e411825",
+      "sha256": "bce2d3c975a25b12ef5e5d9c60ff5eeb5093c8be5aa4f13e92ad6fe3943dc884",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "bce2d3c975a25b12ef5e5d9c60ff5eeb5093c8be5aa4f13e92ad6fe3943dc884"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Uqload.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Uqload.kt",
+      "gitBlob": "803973ef46c1cc8514239cbb177f889720f51250",
+      "sha256": "87ec30ab9ece5be6e3e9abd67d3358a815541a79938389a1ddc1305a02eb0c21",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "87ec30ab9ece5be6e3e9abd67d3358a815541a79938389a1ddc1305a02eb0c21"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Userload.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Userload.kt",
+      "gitBlob": "ed2c20f313068a127023323982a9d0d21a0c6344",
+      "sha256": "1b4c58096769f446dcc3f6f492034a1088b177687b27b8a76d22765962128ea8",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "1b4c58096769f446dcc3f6f492034a1088b177687b27b8a76d22765962128ea8"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Userscloud.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Userscloud.kt",
+      "gitBlob": "b7cd03c9ec32b7d2becd301060d39aafdf9be6ab",
+      "sha256": "edbb26384f057f994490c2480cc5c48166c9aeae2a5602b1cbfcac7d506f7640",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "edbb26384f057f994490c2480cc5c48166c9aeae2a5602b1cbfcac7d506f7640"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Uservideo.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Uservideo.kt",
+      "gitBlob": "307825998b13e6ca17675ed883c7d980ca278cd7",
+      "sha256": "3aacc63ed5c7e00d2fdbd038fb3c9960b74590f01223e43115ab6180ecafa7c4",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "3aacc63ed5c7e00d2fdbd038fb3c9960b74590f01223e43115ab6180ecafa7c4"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vicloud.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vicloud.kt",
+      "gitBlob": "6b82ee454e8f5bf808f69cbeb8472426c9730eec",
+      "sha256": "4a9ac8eedfe56c3e2da98775a461292b1db464fc697b897ce1eadbe1a61e59c8",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "4a9ac8eedfe56c3e2da98775a461292b1db464fc697b897ce1eadbe1a61e59c8"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VidHidePro.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VidHidePro.kt",
+      "gitBlob": "849b2b6d96bc84645c4d6137efec3ca19eae6806",
+      "sha256": "e0f1197862f87127af6d35823125a50b58d0c2155fef13a20334e21b9d802716",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "b4136d09b43692b583c13cf697dcfd00103037d823fc0e30d0263b06cb0c7a16"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VidMoxyExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VidMoxyExtractor.kt",
+      "gitBlob": "a23f6b683a3ca425bcefe1f45f5fc66025b72aa1",
+      "sha256": "7f6a1090fab5294b79109cb40482842d975a56cff80c2157b9da8dac8562a2e2",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "7f6a1090fab5294b79109cb40482842d975a56cff80c2157b9da8dac8562a2e2"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VidStack.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VidStack.kt",
+      "gitBlob": "5861499412d23cc70a7b1ca80dea82f752de9fec",
+      "sha256": "876e400d897e69f26f64a8720df1518a4ad95a6805d4241c03f1054b576f10ac",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "876e400d897e69f26f64a8720df1518a4ad95a6805d4241c03f1054b576f10ac"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidara.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidara.kt",
+      "gitBlob": "d74a1ccd61b716f67d8e489bc9c1d8a2e118c37c",
+      "sha256": "b7b583c88bad6ee27999b9ed784245d22b2b383dfb47317c888051e6b1cc0da5",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "b7b583c88bad6ee27999b9ed784245d22b2b383dfb47317c888051e6b1cc0da5"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Videa.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Videa.kt",
+      "gitBlob": "59d7a7f2e35ebf0142f08768dc6e0e7e43f6abc6",
+      "sha256": "b9e753b3263d957da707906297f18c0e8e3bd49c4e988acedbf2b5014e055501",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "b9e753b3263d957da707906297f18c0e8e3bd49c4e988acedbf2b5014e055501"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VideoSeyredExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VideoSeyredExtractor.kt",
+      "gitBlob": "bc94ae0cc2ac514062551f871a32625bda90a236",
+      "sha256": "34efff3e7a32d27e9d255f7be5dc19e41cb13c69c01df191699f5283cfdf9dc2",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "34efff3e7a32d27e9d255f7be5dc19e41cb13c69c01df191699f5283cfdf9dc2"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VidhideExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VidhideExtractor.kt",
+      "gitBlob": "8c48f44675d729b65c21113d0bce29296a38c55e",
+      "sha256": "99321e1b5ecf649753ed9d6433e5b37cd1d5e10a2874a1b5c5a23f14df24cad6",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "99321e1b5ecf649753ed9d6433e5b37cd1d5e10a2874a1b5c5a23f14df24cad6"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidmoly.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidmoly.kt",
+      "gitBlob": "11927c507521182dc281be5da8bcb82e8a508fbd",
+      "sha256": "104436e94f30d1c73b5bda8c64e4ee9402125a71e833d97700957e6328d382a9",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "d06d9370fc258c9c04da09fdb832033eb17cac788f92a2cfd5aeaa3a874e4c7c"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vido.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vido.kt",
+      "gitBlob": "9b303815ef402cd0f4da7509f671a8a18dba77c3",
+      "sha256": "9c786ceb6eb61ca058642925c8c3d6d41c4694fca670ac1ee937985beadf13df",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "9c786ceb6eb61ca058642925c8c3d6d41c4694fca670ac1ee937985beadf13df"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidoza.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidoza.kt",
+      "gitBlob": "df663f97f6c7209c26a87842e1cd830c68f93e37",
+      "sha256": "5f38099aff71a4ba5473c2cb5cfe994c649d42ec83ddabad2d98c1c726c10e04",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "5f38099aff71a4ba5473c2cb5cfe994c649d42ec83ddabad2d98c1c726c10e04"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vids.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vids.kt",
+      "gitBlob": "1312570d3ff30accfaffb982e7577fdf0ba57cab",
+      "sha256": "f01e7ab3b16baf8d699ccd4f91ed1603b2318f503cef253931a328106fb3f318",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f01e7ab3b16baf8d699ccd4f91ed1603b2318f503cef253931a328106fb3f318"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidsonic.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vidsonic.kt",
+      "gitBlob": "49560d456898841734ed60b50af536f0a7f275fe",
+      "sha256": "f27372f8a3b52e525780ecd0979d27ce8b5d324f9877bd5332c0db318536672f",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f27372f8a3b52e525780ecd0979d27ce8b5d324f9877bd5332c0db318536672f"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vinovo.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vinovo.kt",
+      "gitBlob": "e905543a83ab9f6c2aed82f4a2ac4b49f3ab4175",
+      "sha256": "33de8155f8ee0ef0baf8058d1c87b1f60299c638bde6c7389489348a2e6b0793",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "33de8155f8ee0ef0baf8058d1c87b1f60299c638bde6c7389489348a2e6b0793"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VkExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/VkExtractor.kt",
+      "gitBlob": "8e454087436b99c6669f52f5e76cdd8faf02385c",
+      "sha256": "8063dc6112e8fc028c30c32fe3bed7fc133d0a2eff47971cc3eb4d47efd0a911",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "8063dc6112e8fc028c30c32fe3bed7fc133d0a2eff47971cc3eb4d47efd0a911"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Voe.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Voe.kt",
+      "gitBlob": "67eb49c9a5549d98111c43c29d17b22f9f323d37",
+      "sha256": "7d3df628a75f29a58e0eeb5b35f09ddfef5be0e027133d546584a4628033000e",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "7d3df628a75f29a58e0eeb5b35f09ddfef5be0e027133d546584a4628033000e"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vtbe.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Vtbe.kt",
+      "gitBlob": "2fdd7082a343b390a922d834512f49bfca140022",
+      "sha256": "19f8ba3da40b90314dd1ba1ae87d6e58a4151a9e28f37afd45e4d2ea32c148ed",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "19f8ba3da40b90314dd1ba1ae87d6e58a4151a9e28f37afd45e4d2ea32c148ed"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/WatchSB.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/WatchSB.kt",
+      "gitBlob": "20f0a2b5e4d663e6a11335b3759b0d8e9cd809b5",
+      "sha256": "e2e033d442d18f1f29a98be9c58d2f44c59736b33e513fb3960d266d709f505b",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "e2e033d442d18f1f29a98be9c58d2f44c59736b33e513fb3960d266d709f505b"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Wibufile.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Wibufile.kt",
+      "gitBlob": "61413feccba479fe4051ff69ec71392d574c31d0",
+      "sha256": "61894f988139e31f8add7fe0f2c7b447e8e803cd4c96db84dce42d3c10f76416",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "61894f988139e31f8add7fe0f2c7b447e8e803cd4c96db84dce42d3c10f76416"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/XStreamCdn.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/XStreamCdn.kt",
+      "gitBlob": "6e3a8126defa57842dfc69fdf24f5dbdb6124ee3",
+      "sha256": "bdb4badbdfd79bdc41b6969dc18f0caf2ef8b6a595a0085da6f0d1c90d318dca",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "bdb4badbdfd79bdc41b6969dc18f0caf2ef8b6a595a0085da6f0d1c90d318dca"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/YourUpload.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/YourUpload.kt",
+      "gitBlob": "9f2d6bde0428a8d2653e3657c0d6967a69701e1d",
+      "sha256": "f719d8c9f665b0af606d245f1d042e7479541c8378bbf89a1b5572ce6af3f5f1",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f719d8c9f665b0af606d245f1d042e7479541c8378bbf89a1b5572ce6af3f5f1"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/YoutubeExtractor.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/YoutubeExtractor.kt",
+      "gitBlob": "fb310401ae53449f3b306d98cbf64fe10a17734d",
+      "sha256": "05c851002482d638cf7357e399399fd1532f74e12e08fa6a7277ad908ba52db2",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "05c851002482d638cf7357e399399fd1532f74e12e08fa6a7277ad908ba52db2"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Zplayer.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/Zplayer.kt",
+      "gitBlob": "d17b427d73d809b207afab8169a23629ae9d49e9",
+      "sha256": "d1c106227fc04120a106da6bf8b97569d595ce4b50e942c9aaed2aeef7c3342d",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "d1c106227fc04120a106da6bf8b97569d595ce4b50e942c9aaed2aeef7c3342d"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/AesHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/AesHelper.kt",
+      "gitBlob": "22527bcfb01dcb584c4349b01e97f2f49bc3383b",
+      "sha256": "1f28394f9c58d6589baaa9982ea1ad2ec3d6319d29e505ba5e543eb6c3cf5392",
+      "mode": "adapted",
+      "adaptations": [
+        "Normalize comment punctuation to satisfy the repository ASCII punctuation hook; executable source is unchanged."
+      ],
+      "currentSha256": "b34451bc98241f3a464e3cfab382f9b1dd892a0f69ae9b19b13a016bc0ea02ef"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/AsianEmbedHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/AsianEmbedHelper.kt",
+      "gitBlob": "39be8c9d60913ffe75b41e0f0d71a15d8aefb600",
+      "sha256": "5b7c3954d9072200d2a070e47f544c7a36c7b51e18a7fd175149cabd8fbcdf3a",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "5b7c3954d9072200d2a070e47f544c7a36c7b51e18a7fd175149cabd8fbcdf3a"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/CryptoJSHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/CryptoJSHelper.kt",
+      "gitBlob": "3f6dc9fee1d61629acc8b6929345ec426e6aea38",
+      "sha256": "d87c185f27f647c3dc745e4309b4543298a29c15c4d41d0d8a262a210caf14b8",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "d87c185f27f647c3dc745e4309b4543298a29c15c4d41d0d8a262a210caf14b8"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/GogoHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/GogoHelper.kt",
+      "gitBlob": "477c965ceef930f3d90bb42a129613688742eb38",
+      "sha256": "d6221750304f557a41fd0ef2c6274170f6b862254c9cac1dc081949c83e306be",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "d6221750304f557a41fd0ef2c6274170f6b862254c9cac1dc081949c83e306be"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/JWPlayerHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/JWPlayerHelper.kt",
+      "gitBlob": "c9ba4a624ee785386ffa3e38b418cde9f33fd423",
+      "sha256": "ce767d0116382eaa18d3937aaf96d3e45cb0f665f497bc7217ff8dea16cbffc8",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "ce767d0116382eaa18d3937aaf96d3e45cb0f665f497bc7217ff8dea16cbffc8"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/NineAnimeHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/NineAnimeHelper.kt",
+      "gitBlob": "c3b50c7a55ef1d9f22a729ed908e8cd045fa98d0",
+      "sha256": "9a94f2f1a2980d29fd9e00e2d93ea686104318df8b007c242760072ca8d05c93",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "9a94f2f1a2980d29fd9e00e2d93ea686104318df8b007c242760072ca8d05c93"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/VstreamhubHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/VstreamhubHelper.kt",
+      "gitBlob": "e79422ebce987835760dffdb300ab10757645f0c",
+      "sha256": "a983e33e7281d319e5bd11720c776924d9e1f8f894045248f8fde03cca68ef1a",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "a983e33e7281d319e5bd11720c776924d9e1f8f894045248f8fde03cca68ef1a"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/WcoHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/extractors/helper/WcoHelper.kt",
+      "gitBlob": "3075edcca0009c3ffcab564757a65057ee717c38",
+      "sha256": "13ec01bee5bfdec86eefe63b5953cd3dc7d29d2b00af397f9e0f6f14e5d721e8",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "13ec01bee5bfdec86eefe63b5953cd3dc7d29d2b00af397f9e0f6f14e5d721e8"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/CrossTmdbProvider.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/CrossTmdbProvider.kt",
+      "gitBlob": "749b03eafd14bde9b5e3487a0b4513e66f99e61d",
+      "sha256": "a06a883a59938eb0d82a26328180b1541bb8857f8f88bb9dde695cc5d89348f3",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "a06a883a59938eb0d82a26328180b1541bb8857f8f88bb9dde695cc5d89348f3"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/MyDramaList.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/MyDramaList.kt",
+      "gitBlob": "a28e1c37bf73d2d8a627b04ba89b249956e20c68",
+      "sha256": "b9b78cc910ec74f74f6995fbff8948eb78b8dda02f8d7f65425cdce2f94a7a58",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "b9b78cc910ec74f74f6995fbff8948eb78b8dda02f8d7f65425cdce2f94a7a58"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/SyncRedirector.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/SyncRedirector.kt",
+      "gitBlob": "2a8524e00d1384f98d8105e1c8efcf9ac87cacd9",
+      "sha256": "7487a14be881169989889e904f2b34a4abebe50124fc71a2d44f3b9b51478f4d",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "7487a14be881169989889e904f2b34a4abebe50124fc71a2d44f3b9b51478f4d"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/TmdbProvider.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/TmdbProvider.kt",
+      "gitBlob": "89f935da32737adddf8474de1edbecf2c546dccf",
+      "sha256": "e997dc4c7089d146f9e79a40217983c174ede6e8c890c463d35cdaa531b37841",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "e997dc4c7089d146f9e79a40217983c174ede6e8c890c463d35cdaa531b37841"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/TraktProvider.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/metaproviders/TraktProvider.kt",
+      "gitBlob": "dafec4d9707734bec356bfb7f6e7a4e3b4b46dcc",
+      "sha256": "6f9bf55a3cd0168c8cca79275c76d4264e463c8ea6ed34ffea39739f1bd94954",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "6f9bf55a3cd0168c8cca79275c76d4264e463c8ea6ed34ffea39739f1bd94954"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/mvvm/ArchComponentExt.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/mvvm/ArchComponentExt.kt",
+      "gitBlob": "4cd8eefa63b5612477f66910bb8afecb7f28263e",
+      "sha256": "22560dd318d695f1d0b333d350aeeb5ca901784e62275921e1371f4b6cc86dfa",
+      "mode": "adapted",
+      "adaptations": [
+        "Route exception stacks through the controlled SDK log sink rather than writing raw messages to stderr."
+      ],
+      "currentSha256": "b86bfaf317b96ec0542fc19cb2684fd9756b418548257ba2917275bff9840f13"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/network/WebViewResolver.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/network/WebViewResolver.kt",
+      "gitBlob": "c0a2d95250d605b5e479c68e5cebc69caaea300a",
+      "sha256": "c914b66a956507f6ae20e84ea4620d330d5fe2bcf772fb37f9a8a8be9804143b",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c914b66a956507f6ae20e84ea4620d330d5fe2bcf772fb37f9a8a8be9804143b"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/plugins/BasePlugin.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/plugins/BasePlugin.kt",
+      "gitBlob": "6102f6c56a8231be1e16f83e3d464374c7ddb508",
+      "sha256": "58a10ccb577b9e4bda3b9938ec4ee956fcaa66030802704d22eb60cdea57aaab",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "58a10ccb577b9e4bda3b9938ec4ee956fcaa66030802704d22eb60cdea57aaab"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/plugins/CloudstreamPlugin.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/plugins/CloudstreamPlugin.kt",
+      "gitBlob": "ddf5b286870ac601d650c7454efbcceb330522ec",
+      "sha256": "18b9957e907a3dd3e16277824c332c5fb7fbe5cc2b1f0983bca0e38dbecb38d6",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "18b9957e907a3dd3e16277824c332c5fb7fbe5cc2b1f0983bca0e38dbecb38d6"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/syncproviders/SyncAPI.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/syncproviders/SyncAPI.kt",
+      "gitBlob": "7ec9905b55fddecbe52bcf7e255ab4ca896954e7",
+      "sha256": "2e1c1acdb35650e42b9e571d8b1e1b4b8c6fc05168af96f11723c8aa1f501f77",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "2e1c1acdb35650e42b9e571d8b1e1b4b8c6fc05168af96f11723c8aa1f501f77"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/AppDebug.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/AppDebug.kt",
+      "gitBlob": "180aee11a788ead259bc4d2af24d53b7a4ef0f93",
+      "sha256": "bf01390a3d82378a8c0f240106ffbbb250578abf88367cf2717b5e73086d0df4",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "bf01390a3d82378a8c0f240106ffbbb250578abf88367cf2717b5e73086d0df4"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/AppUtils.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/AppUtils.kt",
+      "gitBlob": "1c635013fc2b632de1e51b79047390b772ce9de9",
+      "sha256": "20cb1c92d725568967a51f534f483d26d02d1ef2ec5bea4b183b56cf3a4c0dec",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "20cb1c92d725568967a51f534f483d26d02d1ef2ec5bea4b183b56cf3a4c0dec"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/AtomicList.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/AtomicList.kt",
+      "gitBlob": "0be02ac6fef3e318d1039f42025929f7135c8ac7",
+      "sha256": "438f1516365582fb16b20cc476b7d5a75f7b51a0973922a53782b9a0214d09ca",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "438f1516365582fb16b20cc476b7d5a75f7b51a0973922a53782b9a0214d09ca"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.kt",
+      "gitBlob": "444709f88a82a149f1deb37472bb2d54e11c6295",
+      "sha256": "ef32bd5b2a832fa6aa130eae033a0d4c0e5b8b3995ee7f8e55d9c8ccf4ee90a6",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "ef32bd5b2a832fa6aa130eae033a0d4c0e5b8b3995ee7f8e55d9c8ccf4ee90a6"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/ExtractorApi.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/ExtractorApi.kt",
+      "gitBlob": "8ef391050e0462ec513d9037630989eb74cb181e",
+      "sha256": "1e04a6d6ded4f51a9bc12557f1da93740e56d6b7eb069e8f4db95cf61dccaad7",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "1e04a6d6ded4f51a9bc12557f1da93740e56d6b7eb069e8f4db95cf61dccaad7"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/HlsPlaylistParser.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/HlsPlaylistParser.kt",
+      "gitBlob": "cd5d752b3abb0b5508b6b810ed34471a236dc715",
+      "sha256": "cf5585179140d94a96e7f93ff8b52d115ba502a2aacb831d217cce45804e7506",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "5f97f2735508667b6617361e210137bcd66ae3b0cdb203daf7db2fe8f8b1158e"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/JsHunter.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/JsHunter.kt",
+      "gitBlob": "4de7a4c877d4e84651f0efd4df07edcba8b2f7f7",
+      "sha256": "463dc56052f729e2998feaac0a0524cf1865b17fe2b5a6347f7e58e8d25e87c1",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "463dc56052f729e2998feaac0a0524cf1865b17fe2b5a6347f7e58e8d25e87c1"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/JsInterpreter.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/JsInterpreter.kt",
+      "gitBlob": "39d950ed1fa24953e61b39bf3fec6b11f9b6a1da",
+      "sha256": "0883424e98e38c6ba130ba85212b37b3588cf77a7c7f933fa77c706b2d2af497",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "0883424e98e38c6ba130ba85212b37b3588cf77a7c7f933fa77c706b2d2af497"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/JsUnpacker.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/JsUnpacker.kt",
+      "gitBlob": "20256e1956b6d793456cf89800ddbf5810f0f847",
+      "sha256": "2cc3311f2cefeb45357a6e69456c275abb95fddfc2be611987b1f328b5f29edf",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "2cc3311f2cefeb45357a6e69456c275abb95fddfc2be611987b1f328b5f29edf"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/Levenshtein.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/Levenshtein.kt",
+      "gitBlob": "2f39576300b9ee19b381cb2a5b2a639a1f0bf846",
+      "sha256": "c8aa197e473b7c19a4b6245584b1625be5a37cd3a944936387213e5dd5036a39",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c8aa197e473b7c19a4b6245584b1625be5a37cd3a944936387213e5dd5036a39"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/M3u8Helper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/M3u8Helper.kt",
+      "gitBlob": "d34f5f500e9c86179f1fd3b45aaa76abd55b754b",
+      "sha256": "fa543f6ce814470054b9936608c693c860009fc97e6de7e250ead4ed12771646",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "fa543f6ce814470054b9936608c693c860009fc97e6de7e250ead4ed12771646"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/StringUtils.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/StringUtils.kt",
+      "gitBlob": "64815f7946c3721b3affd1ee79f6fa98a8d1cc90",
+      "sha256": "a78a5bbf6a9ee2ff7a0c6f3b584d5d0e171cb2daf46c24c5fb84c491d383b5c4",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "574d8a6db7db0162828ac2d5331a26998e0dcaa4efedc8a71461ebbd4721565c"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/SubtitleHelper.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/SubtitleHelper.kt",
+      "gitBlob": "a6362efd0fbf90b5a1e1af6b2d29863bebac8a5e",
+      "sha256": "47cdebb79d3aa1eee4c6d1a00c3a62ee20b784c38dd13452c761a363dd52ae48",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "47cdebb79d3aa1eee4c6d1a00c3a62ee20b784c38dd13452c761a363dd52ae48"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/UnshortenUrl.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/UnshortenUrl.kt",
+      "gitBlob": "ed04c255b3a3a9ff39f6eab0f711e8fe67192614",
+      "sha256": "bf5c187656ca86e35c684abbe18cac15c38182e3862555a1273a37546d852806",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "bf5c187656ca86e35c684abbe18cac15c38182e3862555a1273a37546d852806"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/serializers/NonEmptySerializer.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/serializers/NonEmptySerializer.kt",
+      "gitBlob": "82de9f7f7096f974a9bb6ff176d1c19298d90801",
+      "sha256": "cc308a61e349a9528fbf5c89cba8227d2db6410df9675b62fc0151c95bc51e22",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "cc308a61e349a9528fbf5c89cba8227d2db6410df9675b62fc0151c95bc51e22"
+    },
+    {
+      "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/serializers/WriteOnlySerializer.kt",
+      "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/utils/serializers/WriteOnlySerializer.kt",
+      "gitBlob": "c7f412eaa5c4a8ff4f485c3e2744d387e89b7237",
+      "sha256": "8f4c116964e193a42f5143c811ae626dc48c05026da343c6cd448ba333b3078d",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "8f4c116964e193a42f5143c811ae626dc48c05026da343c6cd448ba333b3078d"
+    },
+    {
+      "source": "library/src/commonTest/kotlin/com/lagradost/cloudstream3/EpisodeDateTest.kt",
+      "destination": "upstream/library/src/commonTest/kotlin/com/lagradost/cloudstream3/EpisodeDateTest.kt",
+      "gitBlob": "4dc56978e8893c1acf643b56653534a20fbd0b06",
+      "sha256": "f5037acab78d5d3a278745e8ad0d7dcad389cbad05e4b6dd5d1ac6f8e93af4a2",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "f5037acab78d5d3a278745e8ad0d7dcad389cbad05e4b6dd5d1ac6f8e93af4a2"
+    },
+    {
+      "source": "library/src/commonTest/kotlin/com/lagradost/cloudstream3/utils/JsInterpreterTest.kt",
+      "destination": "upstream/library/src/commonTest/kotlin/com/lagradost/cloudstream3/utils/JsInterpreterTest.kt",
+      "gitBlob": "ded236f4e41b49d5d0f23144aa126f441f553bb9",
+      "sha256": "638df2b1c067413f14d5ae77f51b9b4d592b7f9db95d81cc54295b8bbbcf02b5",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "638df2b1c067413f14d5ae77f51b9b4d592b7f9db95d81cc54295b8bbbcf02b5"
+    },
+    {
+      "source": "library/src/commonTest/kotlin/com/lagradost/cloudstream3/utils/StringUtilsTest.kt",
+      "destination": "upstream/library/src/commonTest/kotlin/com/lagradost/cloudstream3/utils/StringUtilsTest.kt",
+      "gitBlob": "0ee9cdd0a86d56ce18ede6562ba845e791af0303",
+      "sha256": "c047c2f4f6515c1d76e56b276edc84e16dfc45ea76685949c328d1741eb734ef",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "c047c2f4f6515c1d76e56b276edc84e16dfc45ea76685949c328d1741eb734ef"
+    },
+    {
+      "source": "library/src/jvmCommonMain/kotlin/com/lagradost/cloudstream3/extractors/YoutubeExtractor.jvmCommon.kt",
+      "destination": "upstream/library/src/jvmCommonMain/kotlin/com/lagradost/cloudstream3/extractors/YoutubeExtractor.jvmCommon.kt",
+      "gitBlob": "345aa7185f026d879388b22776ceeec478831ccb",
+      "sha256": "e24b658c440758171081f17406881160bfc2e100f908de519e7cfb2dc112442e",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "e24b658c440758171081f17406881160bfc2e100f908de519e7cfb2dc112442e"
+    },
+    {
+      "source": "library/src/jvmCommonMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.jvmCommon.kt",
+      "destination": "upstream/library/src/jvmCommonMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.jvmCommon.kt",
+      "gitBlob": "2ae886f59faa689c3b4be860010018897e013db1",
+      "sha256": "5a1decc6db35e1e1f46e6f597ba08c91052409effef29f34d55843ef71ebb204",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "5a1decc6db35e1e1f46e6f597ba08c91052409effef29f34d55843ef71ebb204"
+    },
+    {
+      "source": "library/src/jvmMain/kotlin/com/lagradost/api/ContextHelper.jvm.kt",
+      "destination": "upstream/library/src/jvmMain/kotlin/com/lagradost/api/ContextHelper.jvm.kt",
+      "gitBlob": "a30810b89a44dbf6bdeace0a2984cfe25e5eec92",
+      "sha256": "902442249b14cc9961da661a60b80ed1d1d9195007a24222a0f9c500b81debe0",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "902442249b14cc9961da661a60b80ed1d1d9195007a24222a0f9c500b81debe0"
+    },
+    {
+      "source": "library/src/jvmMain/kotlin/com/lagradost/api/Log.kt",
+      "destination": "upstream/library/src/jvmMain/kotlin/com/lagradost/api/Log.kt",
+      "gitBlob": "e9a0e6b4868d043e4e4a105b3b6e391db7355449",
+      "sha256": "139c0f5e703a125928cc4f16145d2336108eb8c7b688b45fc253db2dc42bee2f",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "139c0f5e703a125928cc4f16145d2336108eb8c7b688b45fc253db2dc42bee2f"
+    },
+    {
+      "source": "library/src/jvmMain/kotlin/com/lagradost/cloudstream3/network/WebViewResolver.jvm.kt",
+      "destination": "upstream/library/src/jvmMain/kotlin/com/lagradost/cloudstream3/network/WebViewResolver.jvm.kt",
+      "gitBlob": "39e0d51f95e73c67e4a17a9e0d8a4885ff9819af",
+      "sha256": "922142009998959f4d7581f274886007cb3f3bbf7133de8338ff69bb40a3b287",
+      "mode": "adapted",
+      "adaptations": [
+        "2026-11-29: remove trailing whitespace and extra terminal blank lines for repository diff checks; executable code and notices unchanged."
+      ],
+      "currentSha256": "c142ad7726acce4512eda180691469a4e3515c123c3b39d82a146ef5274ff9a0"
+    },
+    {
+      "source": "library/src/jvmMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.jvm.kt",
+      "destination": "upstream/library/src/jvmMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.jvm.kt",
+      "gitBlob": "8fc9a8b0f01283f7188694e6031c3976203bc5b0",
+      "sha256": "02180f1f1e57192ce811c38d3f0675b319d644c3393d2029995a1cf7fb8ade86",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "02180f1f1e57192ce811c38d3f0675b319d644c3393d2029995a1cf7fb8ade86"
+    },
+    {
+      "source": "settings.gradle.kts",
+      "destination": "upstream/settings.gradle.kts",
+      "gitBlob": "73bf5a1958bc13667d551b382778d1d5fc6b8315",
+      "sha256": "dfe6335eeace6010354f5e380aa6c4793828427ab3bf5e9cde31315b5088db76",
+      "mode": "verbatim",
+      "adaptations": [],
+      "currentSha256": "dfe6335eeace6010354f5e380aa6c4793828427ab3bf5e9cde31315b5088db76"
+    }
+  ]
+}

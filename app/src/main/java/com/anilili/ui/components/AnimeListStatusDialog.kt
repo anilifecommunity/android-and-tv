@@ -60,6 +60,7 @@ fun AnimeListStatusDialog(
     val remoteStatuses by LibraryStore.remoteStatuses.collectAsState()
     val currentStatus = remoteStatuses[anilistId]
     val scope = rememberCoroutineScope()
+    val ticket = remember(anilistId) { LibraryStore.captureWriteTicket() }
     var busyStatus by remember(anilistId) { mutableStateOf<String?>(null) }
     var errorMessage by remember(anilistId) { mutableStateOf<String?>(null) }
 
@@ -71,13 +72,15 @@ fun AnimeListStatusDialog(
             "Player list status requested service=${service.label} id=$anilistId status=$status",
         )
         scope.launch {
-            runCatching { AppGraph.repository.updateAnimeListStatus(anilistId, status) }
-                .onSuccess {
-                    LibraryStore.updateRemoteStatus(anilistId, status)
-                    if (status != "CURRENT" && status != "REPEATING") {
-                        LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true)
+            runCatching {
+                    LibraryStore.accountRequest(ticket) {
+                        AppGraph.repository.updateAnimeListStatus(anilistId, status, explicitChoice = true)
+                        LibraryStore.confirmRemoteListChange(anilistId, status, ticket,
+                            planningEntry = com.anilili.data.library.WatchlistEntry(anilistId, title, artworkUrl))
                     }
                     LibraryStore.refreshRemoteLibrary(force = true)
+                }
+                .onSuccess {
                     DiagnosticsLog.event(
                         "Player list status confirmed service=${service.label} id=$anilistId status=$status",
                     )
@@ -85,6 +88,7 @@ fun AnimeListStatusDialog(
                     onDismiss()
                 }
                 .onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
                     errorMessage = error.toFailure(
                         AnililiError.ACCOUNT_LIST_UPDATE_FAILED,
                         service.label,

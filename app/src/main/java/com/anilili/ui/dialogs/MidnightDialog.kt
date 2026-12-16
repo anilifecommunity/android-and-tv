@@ -500,9 +500,10 @@ fun MidnightConfirmDialog(
     dismissText: String? = "Cancel",
     destructive: Boolean = true,
     confirmEnabled: Boolean = true,
+    dismissEnabled: Boolean = true,
     details: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
-    MidnightModal(onDismiss = onDismiss, modifier = modifier) {
+    MidnightModal(onDismiss = { if (dismissEnabled) onDismiss() }, modifier = modifier) {
         MidnightModalTitle(kicker = kicker, title = title, body = body)
         if (details != null) {
             Column(
@@ -523,6 +524,7 @@ fun MidnightConfirmDialog(
                 MidnightQuietAction(
                     text = dismissText,
                     onClick = onDismiss,
+                    enabled = dismissEnabled,
                     modifier = Modifier
                         .midnightInitialFocus(destructive)
                         .padding(end = 6.dp),

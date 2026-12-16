@@ -215,6 +215,7 @@ internal fun PlayerCaptionsSheet(
     onPersistDelayAcrossEpisodesChange: (Boolean) -> Unit = {},
     onImportSubtitle: (() -> Unit)? = null,
     onSearchOpenSubtitles: (() -> Unit)? = null,
+    onTranslateSubtitles: (() -> Unit)? = null,
     syncState: SubtitleSyncState = SubtitleSyncState(),
     onCaptureSubtitleLine: () -> Unit = {},
     onSubtitleSyncChoice: (SubtitleSyncChoice) -> Unit = {},
@@ -237,6 +238,7 @@ internal fun PlayerCaptionsSheet(
             onPersistDelayAcrossEpisodesChange = onPersistDelayAcrossEpisodesChange,
             onImportSubtitle = onImportSubtitle,
             onSearchOpenSubtitles = onSearchOpenSubtitles,
+            onTranslateSubtitles = onTranslateSubtitles,
             syncState = syncState,
             onCaptureSubtitleLine = onCaptureSubtitleLine,
             onSubtitleSyncChoice = onSubtitleSyncChoice,
@@ -710,6 +712,7 @@ private fun ColumnScope.CaptionSections(
     onPersistDelayAcrossEpisodesChange: (Boolean) -> Unit,
     onImportSubtitle: (() -> Unit)?,
     onSearchOpenSubtitles: (() -> Unit)?,
+    onTranslateSubtitles: (() -> Unit)?,
     syncState: SubtitleSyncState,
     onCaptureSubtitleLine: () -> Unit,
     onSubtitleSyncChoice: (SubtitleSyncChoice) -> Unit,
@@ -840,8 +843,11 @@ private fun ColumnScope.CaptionSections(
         onClick = onCaptionAppearance,
     )
 
-    if (onImportSubtitle != null || onSearchOpenSubtitles != null) {
+    if (onImportSubtitle != null || onSearchOpenSubtitles != null || onTranslateSubtitles != null) {
         MidnightSectionLabel("Add subtitles")
+        onTranslateSubtitles?.let {
+            MidnightSettingRow(title = "Translate subtitles", description = "Choose a sidecar and explicitly send its text to Google Translate", onClick = it)
+        }
         onSearchOpenSubtitles?.let {
             MidnightSettingRow(
                 title = "Search OpenSubtitles",

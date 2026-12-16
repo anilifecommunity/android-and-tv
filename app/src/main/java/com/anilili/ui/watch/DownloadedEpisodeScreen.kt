@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,6 +83,9 @@ fun DownloadedEpisodeScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val historyWriter = remember { LibraryStore.playbackWriter { error -> DiagnosticsLog.throwable("Offline progress save failed", error) } }
+    val historySaveFailed by historyWriter.saveFailed.collectAsState()
+    DisposableEffect(historyWriter) { onDispose { historyWriter.closeAfterCallbacks() } }
     val activity = remember(context) { context.findActivity() }
     val device = LocalAppDeviceProfile.current
     val downloads by EpisodeDownloads.downloads(context).collectAsState()
@@ -221,12 +225,17 @@ fun DownloadedEpisodeScreen(
 
     // Mirror the watch screen's history bookkeeping so offline watches land in Continue
     // Watching with their resume position instead of leaving no trace at all.
+    var offlineHistorySeeded by remember(currentDownloadId) { mutableStateOf(false) }
+    var historySeeding by remember(currentDownloadId) { mutableStateOf(false) }
     val seedOfflineHistory: () -> Unit = seed@{
+        if (historySeeding || offlineHistorySeeded) return@seed
         val metadata = playable?.metadata ?: return@seed
         val number = metadata.episodeNumber.trim().toDoubleOrNull() ?: return@seed
+        historySeeding = true
+        val save = historyWriter.submit { ticket ->
         val existing = LibraryStore.historyFor(metadata.anilistId)
-        LibraryStore.upsertHistory(
-            HistoryEntry(
+        LibraryStore.upsertHistory(automatic = true,
+            entry = HistoryEntry(
                 anilistId = metadata.anilistId,
                 title = metadata.seriesTitle,
                 cover = metadata.artworkUrl,
@@ -238,20 +247,24 @@ fun DownloadedEpisodeScreen(
                 durationMs = existing?.resumeFor(number)?.durationMs?.takeIf { resumePositionMs > 0L } ?: 0L,
                 watchedEpisodes = existing?.watchedEpisodes.orEmpty(),
                 resumePoints = existing?.resumePoints.orEmpty(),
+                inferredWatchedBefore = existing?.inferredWatchedBefore,
+                unwatchedEpisodes = existing?.unwatchedEpisodes.orEmpty(),
             ),
+            ticket = ticket,
         )
+        offlineHistorySeeded = true
+        }
+        save.invokeOnCompletion { historySeeding = false }
     }
     // Opening the episode is enough while the player starts on its own. With "Play when an episode
     // opens" off, the row waits for playback below, so a look at a downloaded episode leaves the
     // My List alone.
-    var offlineHistorySeeded by remember(currentDownloadId) { mutableStateOf(false) }
     LaunchedEffect(currentDownloadId, playable, playOnOpen, autoAdvanced) {
         // An auto-advanced episode plays whatever the switch says, so its row is owed on the same
         // terms as one opened with the switch on.
         if (!playOnOpen && !autoAdvanced) return@LaunchedEffect
         // Recorded as seeded so the playback path below leaves the row alone; re-seeding it
         // mid-episode would write back the position playback *started* from.
-        offlineHistorySeeded = true
         seedOfflineHistory()
     }
 
@@ -275,6 +288,18 @@ fun DownloadedEpisodeScreen(
     val currentMetadata by rememberUpdatedState(playable?.metadata)
     val currentNext by rememberUpdatedState(nextEpisode)
     val currentStreamUrl by rememberUpdatedState(playable?.stream?.url)
+
+    SideEffect {
+        historyWriter.beforeQuiesce = {
+            val meta = currentMetadata
+            val number = meta?.episodeNumber?.trim()?.toDoubleOrNull()
+            val clock = currentStreamUrl?.let(PlaybackService::positionForStream)
+            if (meta != null && number != null && clock != null && clock.first > 0L) {
+                seedOfflineHistory()
+                historyWriter.submit { ticket -> LibraryStore.updateProgress(meta.anilistId, number, clock.first, clock.second, ticket) }
+            }
+        }
+    }
 
     var chromeVisible by remember { mutableStateOf(!device.isTv) }
 
@@ -340,6 +365,7 @@ fun DownloadedEpisodeScreen(
                                 totalEpisodes = currentSeriesLength,
                                 nextEpisode = nextMeta?.episodeNumber?.trim()?.toDoubleOrNull(),
                                 nextEpisodeTitle = nextMeta?.episodeTitle,
+                                origin = com.anilili.playback.externalPlaybackOrigin(historyWriter.originTicket),
                             )
                         }
                     },
@@ -400,7 +426,6 @@ fun DownloadedEpisodeScreen(
                         progressReportsForStream++
                         // Playback is running, so a row held back on open has been earned.
                         if (progressReportsForStream > 1 && !offlineHistorySeeded) {
-                            offlineHistorySeeded = true
                             seedOfflineHistory()
                         }
                         val meta = currentMetadata
@@ -426,7 +451,7 @@ fun DownloadedEpisodeScreen(
                                 }
                             }
                         }
-                        if (meta != null && number != null) {
+                        if (meta != null && number != null && !com.anilili.data.privacy.IncognitoMode.on) {
                             // A single report is not evidence of playback; the watched threshold
                             // only moves once the same stream has been observed running, matching
                             // the watch screen.
@@ -436,26 +461,32 @@ fun DownloadedEpisodeScreen(
                                 if (locallyWatchedEpisodes.add(number)) {
                                     val nextMeta = currentNext?.metadata
                                     val total = currentSeriesLength
-                                    LibraryStore.markEpisodeWatched(
+                                    val saved = historyWriter.submit { ticket ->
+                                    val eligible = LibraryStore.markEpisodeWatched(
                                         anilistId = meta.anilistId,
                                         watchedEpisode = number,
                                         nextEpisode = nextMeta?.episodeNumber?.trim()?.toDoubleOrNull(),
                                         nextEpisodeTitle = nextMeta?.episodeTitle,
                                         seriesCompleted = total != null && number.toInt() >= total,
                                         totalEpisodes = total,
+                                        ticket = ticket,
                                     )
-                                    syncWatchedEpisode(meta.anilistId, number, total)
+                                    if (eligible) syncWatchedEpisode(meta.anilistId, number, total)
+                                    else if (LibraryStore.historyFor(meta.anilistId)?.isEpisodeWatched(number) != true) locallyWatchedEpisodes.remove(number)
+                                    }
+                                    saved.invokeOnCompletion { if (it != null) locallyWatchedEpisodes.remove(number) }
                                 }
                             }
                             val now = System.currentTimeMillis()
                             if (now - lastProgressSave >= 8_000) {
                                 lastProgressSave = now
-                                LibraryStore.updateProgress(
+                                historyWriter.submit { ticket -> LibraryStore.updateProgress(
                                     meta.anilistId,
                                     number,
                                     positionMs,
                                     durationMs,
-                                )
+                                    ticket,
+                                ) }
                             }
                         }
                     },
@@ -469,12 +500,13 @@ fun DownloadedEpisodeScreen(
                         ) {
                             // PlayerSurface has just sampled the controller directly. Persist this
                             // one report even if the periodic eight-second window has not elapsed.
-                            LibraryStore.updateProgress(
+                            historyWriter.submit { ticket -> LibraryStore.updateProgress(
                                 meta.anilistId,
                                 number,
                                 positionMs,
                                 durationMs,
-                            )
+                                ticket,
+                            ) }
                         }
                     },
                     onControlsVisibilityChanged = { chromeVisible = it },
@@ -484,6 +516,10 @@ fun DownloadedEpisodeScreen(
             }
         }
 
+        if (historySaveFailed) {
+            Text("Playback progress could not be saved. Check storage, then retry.", color = Color.White,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().background(Color.Black.copy(alpha = 0.8f)).padding(12.dp))
+        }
         val subtitleStatus = download?.offlineSubtitleStatusLabel
         if (chromeVisible && playable != null && subtitleStatus != null) {
             Surface(
@@ -552,7 +588,7 @@ private fun syncWatchedEpisode(anilistId: Int, episodeNumber: Double, totalEpiso
     if (episode < 1) return
     // The download record carries no series length. With none looked up yet the worker resolves
     // one when it needs it, which is what decides whether this episode finishes the series.
-    LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes)
+    LibraryStore.enqueueProgressSync(anilistId, episode, totalEpisodes, automatic = true)
 }
 
 /**
@@ -596,7 +632,7 @@ private data class PlayableEpisode(
 )
 
 @Composable
-private fun DownloadMessage(title: String, message: String) {
+internal fun DownloadMessage(title: String, message: String) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.padding(32.dp),

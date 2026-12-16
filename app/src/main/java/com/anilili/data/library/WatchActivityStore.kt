@@ -1,6 +1,7 @@
 package com.anilili.data.library
 
 import android.content.SharedPreferences
+import com.anilili.data.storage.LegacyLibraryState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.builtins.MapSerializer
@@ -21,17 +22,22 @@ import java.time.LocalDate
  */
 object WatchActivityStore {
     private const val KEY = "watch_activity_days"
-    private const val KEEP_DAYS = 400L
+    internal const val KEEP_DAYS = 400L
 
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(Long.serializer(), Int.serializer())
     private lateinit var prefs: SharedPreferences
+    @Volatile private var nativeOwned = false
 
     private val _days = MutableStateFlow<Map<Long, Int>>(emptyMap())
     val days = _days.asStateFlow()
 
-    internal fun init(prefs: SharedPreferences) {
+    internal fun acceptCommitted(state: LegacyLibraryState) { _days.value = state.activityDays }
+
+    internal fun init(prefs: SharedPreferences, runtime: LegacyLibraryRuntime? = null) {
         this.prefs = prefs
+        nativeOwned = runtime != null
+        if (runtime != null) { _days.value = emptyMap(); return }
         _days.value = runCatching {
             prefs.getString(KEY, null)?.let { json.decodeFromString(serializer, it) }
         }.getOrNull().orEmpty()
@@ -40,6 +46,7 @@ object WatchActivityStore {
     /** Count a new completion; advancing an already-watched row is not another episode. */
     @Synchronized
     fun recordEpisode(existing: HistoryEntry, watchedEpisode: Double, today: LocalDate = LocalDate.now()) {
+        check(!nativeOwned) { "Native activity belongs to the shared completion transaction" }
         if (!shouldRecordWatchActivity(existing, watchedEpisode)) return
         val day = today.toEpochDay()
         val updated = (_days.value + (day to (_days.value[day] ?: 0) + 1))
@@ -51,7 +58,7 @@ object WatchActivityStore {
 
 /** A late callback or a newly discovered next episode must not count the same completion again. */
 internal fun shouldRecordWatchActivity(existing: HistoryEntry, watchedEpisode: Double): Boolean =
-    existing.episodeNumber == watchedEpisode && watchedEpisode !in existing.watchedEpisodes
+    existing.episodeNumber == watchedEpisode && !existing.isEpisodeWatched(watchedEpisode)
 
 /**
  * This device's episodes and the account's own activity, one count per day. A day counted in both

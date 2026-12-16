@@ -274,6 +274,9 @@ fun WatchScreen(
     val watchlist by LibraryStore.watchlist.collectAsState()
     val openEpisodesInExternalPlayer by SettingsStore.openEpisodesInExternalPlayer.collectAsState()
     val context = LocalContext.current
+    val librarySaveScope = rememberCoroutineScope()
+    val libraryTicket = remember(vm) { LibraryStore.captureWriteTicket() }
+    var librarySaving by remember { mutableStateOf(false) }
     val device = LocalAppDeviceProfile.current
     var webFallback by remember { mutableStateOf(false) }
     // On television this route *is* the player: it opens fullscreen, it never leaves fullscreen,
@@ -546,6 +549,10 @@ fun WatchScreen(
                     fullscreen = fullscreen || inPictureInPicture,
                     saved = saved,
                     onToggleSaved = {
+                        if (!librarySaving) {
+                        librarySaving = true
+                        librarySaveScope.launch {
+                        try {
                         LibraryStore.toggleWatchlist(
                             WatchlistEntry(
                                 anilistId = s.data.anilistId,
@@ -554,7 +561,13 @@ fun WatchScreen(
                                 format = s.data.seriesFormat,
                                 averageScore = s.data.averageScore,
                             ),
+                            libraryTicket,
                         )
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { Toast.makeText(context, "The saved title could not be updated. Check storage, then retry.", Toast.LENGTH_LONG).show() }
+                        finally { librarySaving = false }
+                        }
+                        }
                     },
                     onBack = pauseAndBack,
                     onOpenAnime = onOpenAnime,

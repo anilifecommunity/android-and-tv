@@ -1,6 +1,7 @@
 package com.anilili.data.remote
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,6 +36,37 @@ class OnePaceParserTest {
     ).joinToString("\n")
 
     private fun parsed() = OnePaceParser.parseTimeline(json, payload)
+
+    // Current watch-page contract, 2026-12-12: episode hrefs and renamed caption/cut fields.
+    private val current = """0:{"data":{"timeline":{"segments":[{"slug":"orange-town","title":"Orange Town","parts":[{"slug":"orange-town-01","part":1,"fileGroups":[{"sub":"en","dub":"ja","cut":"extended","items":[{"href":"/go/orange-town-01?lang=en&type=sub&res=480&cut=extended","resolution":480}]},{"sub":"en","dub":"ja","items":[{"href":"/go/orange-town-01?lang=en&type=sub&res=1080","resolution":1080}]},{"sub_type":"cc","sub":"en","dub":"en","items":[{"href":"/go/orange-town-01?lang=en&type=dub&res=1080","resolution":1080}]}]}]}]}}}"""
+
+    @Test fun `current href releases preserve quality regular cut and caption metadata`() {
+        val episode = OnePaceParser.parseTimeline(json, current).single()
+        val group = OnePaceParser.groupFor(episode, OnePaceAudio.SUB)!!
+        assertNull(group.variant)
+        assertNull(group.files.single().id)
+        assertEquals(1080, group.files.single().resolution)
+        assertEquals("https://onepace.net/go/orange-town-01?lang=en&type=sub&res=1080", group.files.single().href)
+        assertTrue(OnePaceParser.streams(group).isEmpty()) // An unresolved redirect is not an MP4.
+        assertTrue(OnePaceParser.groupFor(episode, OnePaceAudio.DUB)!!.closedCaptions)
+    }
+
+    @Test fun `cached HTML hydration frames are decoded across chunks without executing scripts`() {
+        val split = current.length / 2
+        fun frame(text: String) = "<script>self.__next_f.push([1,${JsonPrimitive(text)}])</script>"
+        val html = "<!DOCTYPE html><html><script>throw Error('never run')</script>" +
+            frame(current.take(split)) + frame(current.drop(split)) + "</html>"
+        assertEquals("orange-town-01", OnePaceParser.parseTimeline(json, html).single().slug)
+        assertTrue(OnePaceParser.parseTimeline(json, "<html><script>self.__next_f.push(not_json)</script></html>").isEmpty())
+    }
+
+    @Test fun `untrusted hrefs and file ids cannot create playable entries`() {
+        val bad = current.replace("/go/orange-town-01", "https://untrusted.example/go/orange-town-01")
+        assertTrue(OnePaceParser.parseTimeline(json, bad).single().groups.isEmpty())
+        for (address in listOf("http://onepace.net/go/a", "https://user@onepace.net/go/a", "https://onepace.net:444/go/a",
+            "https://onepace.net/api/file/a", "//other.example/go/a", "/go/../watch")) assertNull(OnePaceParser.goUrl(address))
+        assertFalse(OnePaceParser.validFileId("../private"))
+    }
 
     @Test
     fun `every part of every arc comes out flat and in page order`() {

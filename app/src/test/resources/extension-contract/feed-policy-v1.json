@@ -1,0 +1,444 @@
+{
+  "description": "Public test keys and signed synthetic protocol vectors only; not an installable production feed. No private signing material is retained.",
+  "repositoryId": "anilife-official",
+  "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+  "trustedKeys": {
+    "fixture-only": "727aaf089640a995f37528c41ff428b66a1dba3b7b1b4ad2d58531f666810977",
+    "rotated-fixture-only": "5e5b2cc2c537735ea5a8f895e29c06669b20ccf3d5b826c4ae6acda83148375c"
+  },
+  "vectors": [
+    {
+      "id": "valid-initial",
+      "valid": true,
+      "now": 1800000000,
+      "previousState": null,
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "63da7824fad23fec460c18f5db1ccaa1c138296350ceb796cfa936bdb1142526efefed2f94273cc162f2366a57f66c5d2b36a40fe93842f5278321636988f250"
+      },
+      "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+      "expectedState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      }
+    },
+    {
+      "id": "valid-idempotent-new-signature-same-payload",
+      "valid": true,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "09b67d95a417854666323439971306201292e0fea63e3a00bff9da4226a9f84c6043fa4741ea4cd671b54b99bdc28054a19316b40521bd5504d261904888f1be"
+      },
+      "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+      "expectedState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      }
+    },
+    {
+      "id": "valid-independently-pinned-key-rotation",
+      "valid": true,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "rotated-fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQxLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4xIiwidmVyc2lvbkNvZGUiOjIsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOnsicGF5bG9hZFNoYTI1NiI6ImNmODQ5NGVhMzk0MTQ0ZDhmNjIzMWFhNDgxNzM5ODJkMzhjYjIyYzAyNmNkNmM2MWRjOTlhM2VkNWRhN2FhMmEiLCJzZXF1ZW5jZSI6MX0sInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoyfQ",
+        "signature": "083e090869172404d74b64d5c9cc5aebf516cb0b3558cf887d26d521485dfee4ca8b387c269142e0c468f6a0ae36479b7d2729d573790a9790b3ef3a247bb06d"
+      },
+      "payloadSha256": "7dd0555e29779f51789747308ffe2089c65458b4fae463597e67f6a1be88cf3c",
+      "expectedState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 2,
+        "payloadSha256": "7dd0555e29779f51789747308ffe2089c65458b4fae463597e67f6a1be88cf3c",
+        "issuedAt": 1799999941,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 2,
+            "entrySha256": "d44d2233562b399a4b2d5df0d666afcaba128c2915073c1c7a2c147ef0017d9f"
+          }
+        },
+        "revokedPackageHashes": []
+      }
+    },
+    {
+      "id": "reject-sequence-rollback",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 2,
+        "payloadSha256": "7dd0555e29779f51789747308ffe2089c65458b4fae463597e67f6a1be88cf3c",
+        "issuedAt": 1799999941,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 2,
+            "entrySha256": "d44d2233562b399a4b2d5df0d666afcaba128c2915073c1c7a2c147ef0017d9f"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "512d70ca0f176a28f98a5f53863b2a76428ef23b8fcbb86b626e1157159b7ddd6dbef456785058c3320aed3c089cfdb339d195b4229bb8c02a342ef8c26e4fbf"
+      }
+    },
+    {
+      "id": "reject-same-sequence-fork",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwMDM2MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "88ad2c72d3e1c9c7e753c15e1d65193d32148dd39feda068920a759c03d995923e5bc77a07cf14449697a1c0fae1e4722cc9ada65598ff99b52fb9b3127d9b47"
+      }
+    },
+    {
+      "id": "reject-expired",
+      "valid": false,
+      "now": 1800086400,
+      "previousState": null,
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "7722ca41a566fa09841f77d768af6d773dc99ef1da9ce1019aac314fdeebe8f7358d2ab00b92341649ab9026aa8a22bfaa627b286ed9f732194e38a8191f50be"
+      }
+    },
+    {
+      "id": "reject-future",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": null,
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxODAwMDAwMzAxLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "1b4530b1337628fbf9963098697ea22fb25123ad5be3b05459f0d735d844c5f319eb68fb27d489cfbf5357421bb7b5ea8173f535374285e0f724fee4684754c9"
+      }
+    },
+    {
+      "id": "reject-chain-hash",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQxLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4xIiwidmVyc2lvbkNvZGUiOjIsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOnsicGF5bG9hZFNoYTI1NiI6ImFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEiLCJzZXF1ZW5jZSI6MX0sInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoyfQ",
+        "signature": "6305fb9d90fe1c1ec2997a8a7a93ddd9c17876b6918544a8802e01b544185a333254e0004439b5421acadec01237042dbd9a0936b2038bb90da7e92786f630bd"
+      }
+    },
+    {
+      "id": "reject-immutable-package-version-change",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQxLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJDaGFuZ2VkIHNhbWUgdmVyc2lvbiIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4xIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOnsicGF5bG9hZFNoYTI1NiI6ImNmODQ5NGVhMzk0MTQ0ZDhmNjIzMWFhNDgxNzM5ODJkMzhjYjIyYzAyNmNkNmM2MWRjOTlhM2VkNWRhN2FhMmEiLCJzZXF1ZW5jZSI6MX0sInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoyfQ",
+        "signature": "b5574c870cdcf7968906a12cc970a3dc57d267259f19222ca6ee6f7e30367c7aeb04bffc064e7af25226d5d8af180cc406d0d8eabc0b0720b26818de671ac316"
+      }
+    },
+    {
+      "id": "reject-version-rollback-after-removal",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 3,
+        "payloadSha256": "1423218075fa667cbebdf1cad0173552c63c94208ab743b06dc156cc7058365b",
+        "issuedAt": 1799999942,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 2,
+            "entrySha256": "d44d2233562b399a4b2d5df0d666afcaba128c2915073c1c7a2c147ef0017d9f"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQzLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOnsicGF5bG9hZFNoYTI1NiI6IjE0MjMyMTgwNzVmYTY2N2NiZWJkZjFjYWQwMTczNTUyYzYzYzk0MjA4YWI3NDNiMDZkYzE1NmNjNzA1ODM2NWIiLCJzZXF1ZW5jZSI6M30sInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjo0fQ",
+        "signature": "6c89c44286cbc83ebfc550085092fa7af658ff9eeb831e2cab4e31ed266e7d3726eab32d725008c16f3f799e331b422b913dd413b794db6990a63e61ecaa399a"
+      }
+    },
+    {
+      "id": "reject-revoked-active-package",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 2,
+        "payloadSha256": "324f291715a6cbcbdb66fbc3a543697e2799bd368b4d020f3a5cd3a0c9d0cc99",
+        "issuedAt": 1799999941,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": [
+          "e0ce9de13d9eb57bf5264d8d30709648994b0530f321b873103213a587959f02"
+        ]
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQyLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOnsicGF5bG9hZFNoYTI1NiI6IjMyNGYyOTE3MTVhNmNiY2JkYjY2ZmJjM2E1NDM2OTdlMjc5OWJkMzY4YjRkMDIwZjNhNWNkM2EwYzlkMGNjOTkiLCJzZXF1ZW5jZSI6Mn0sInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6WyJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIl0sInNlcXVlbmNlIjozfQ",
+        "signature": "c51b1428377bc960e83826d938ff0eb82a37563404f938beda84ce71953c1bbb5b085af8525ddca957bba6966aa8252f36cf0ff0b6ad3dab67a34d5edbad191d"
+      }
+    },
+    {
+      "id": "reject-erased-revocation",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 2,
+        "payloadSha256": "324f291715a6cbcbdb66fbc3a543697e2799bd368b4d020f3a5cd3a0c9d0cc99",
+        "issuedAt": 1799999941,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": [
+          "e0ce9de13d9eb57bf5264d8d30709648994b0530f321b873103213a587959f02"
+        ]
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQyLCJwYWNrYWdlcyI6W10sInByZXZpb3VzIjp7InBheWxvYWRTaGEyNTYiOiIzMjRmMjkxNzE1YTZjYmNiZGI2NmZiYzNhNTQzNjk3ZTI3OTliZDM2OGI0ZDAyMGYzYTVjZDNhMGM5ZDBjYzk5Iiwic2VxdWVuY2UiOjJ9LCJyZXBvc2l0b3J5Ijp7ImlkIjoiYW5pbGlmZS1vZmZpY2lhbCIsIm5hbWUiOiJBbmlsaWZlIFNvdXJjZXMifSwicmV2b2tlZFBhY2thZ2VIYXNoZXMiOltdLCJzZXF1ZW5jZSI6M30",
+        "signature": "65193488df73fbe1577db572a839d21a3402263cb649bb2a8cfbbf7b07cbd749ae4ad10aaddc42b3bee430f1e0b8076f2e3bbfe652de7411164979eba8ded0e4"
+      }
+    },
+    {
+      "id": "reject-unknown-signing-key",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": null,
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "untrusted-fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "25efea1ebdc90e33e7c4f91fdedacc62cad8e46c08c3f6a4261a1ab34cc2e8fff5b929ed08101cb2be2904c022abf1753eac580c0c4cf1302766246e35985ddf"
+      }
+    },
+    {
+      "id": "reject-revoked-signing-key",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": null,
+      "revokedKeyIds": [
+        "fixture-only"
+      ],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "d0d867c8e703e71d4cb57a8af68e926e9516e0328f51eacd8405a7552013cdb4a3ca47b85a3198a0ef10c240613cdde5ecafdf72242ea45774e070bdc67107dc"
+      }
+    },
+    {
+      "id": "valid-feed-unsupported-host-api-not-installable",
+      "valid": true,
+      "now": 1800000000,
+      "previousState": null,
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoyLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "31da6330c0e5f01e8c82a05d278a97c5d1e1dd700d2f08d80227f3739e977909e43c6d06c9c81b195df2645f07754d17278603e1ea01f6096deeeaafd142b726"
+      },
+      "payloadSha256": "9c1bef4ae86571fe5134064fa79d64371d07a0a2d81041c771664a6e797c98e9",
+      "expectedState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "9c1bef4ae86571fe5134064fa79d64371d07a0a2d81041c771664a6e797c98e9",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "0318ef1146d730363f857a273e1e7dacbf7b6a6fcf96810f6189694c90f7e041"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "expectedCompatibility": "host-api"
+    },
+    {
+      "id": "reject-package-origin-change",
+      "valid": false,
+      "now": 1800000000,
+      "previousState": null,
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQwLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9vdGhlci5pbnZhbGlkL2NvZGUuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOm51bGwsInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxfQ",
+        "signature": "57aaefd04f4bb107758ecade6da4dcd89684783da2026b8df5a47960c04edd4b5ac02967409b8763e0731badaf32034f5c125bf1a9aedd8ca4a9bcd10a3c4058"
+      }
+    },
+    {
+      "id": "valid-skipped-generations-retained-high-water",
+      "valid": true,
+      "now": 1800000000,
+      "previousState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 1,
+        "payloadSha256": "cf8494ea394144d8f6231aa48173982d38cb22c026cd6c61dc99a3ed5da7aa2a",
+        "issuedAt": 1799999940,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      },
+      "revokedKeyIds": [],
+      "envelope": {
+        "format": "anilife.extension-feed.v1",
+        "keyId": "fixture-only",
+        "payload": "eyJjb250cmFjdCI6ImFuaWxpZmUuZXh0ZW5zaW9uLWZlZWQudjEiLCJleHBpcmVzQXQiOjE4MDAwODY0MDAsImlzc3VlZEF0IjoxNzk5OTk5OTQxLCJwYWNrYWdlcyI6W3siYWJpcyI6W10sImNhcGFiaWxpdGllcyI6WyJzZWFyY2giLCJkZXRhaWwiLCJjaGFwdGVycyIsInRleHQiXSwiY29udGVudEtpbmRzIjpbIk5PVkVMIl0sImVuZ2luZSI6InF1aWNranMiLCJob3N0QXBpIjoxLCJodW1hbkxhbmd1YWdlcyI6WyJlbiJdLCJsYW5ndWFnZSI6ImphdmFzY3JpcHQiLCJsaWNlbmNlIjp7ImFydGlmYWN0Ijp7ImJ5dGVzIjoyMCwic2hhMjU2IjoiODFmY2FiOGIwNzU2Y2U0OWNkMmFhYmQ3ODczZjYyMmMxOWFkOTQzODk4NzNhMTk4YTU5YzhiMmU3MGM1MmJkMSIsInVybCI6Imh0dHBzOi8vYW5pbGlmZWNvbW11bml0eS5naXRodWIuaW8vbWVkaWEtaW5kZXgvZXh0ZW5zaW9ucy9saWNlbmNlcy84MWZjYWI4YjA3NTZjZTQ5Y2QyYWFiZDc4NzNmNjIyYzE5YWQ5NDM4OTg3M2ExOThhNTljOGIyZTcwYzUyYmQxLnR4dCJ9LCJpZCI6IkdQTC0zLjAtb25seSJ9LCJtaW5BbmRyb2lkQXBpIjoyMiwibWluQXBwVmVyc2lvbkNvZGUiOjEsIm5hbWUiOiJUZXN0IG5vdmVsIHNvdXJjZSIsInBhY2thZ2UiOnsiYnl0ZXMiOjMzLCJzaGEyNTYiOiJlMGNlOWRlMTNkOWViNTdiZjUyNjRkOGQzMDcwOTY0ODk5NGIwNTMwZjMyMWI4NzMxMDMyMTNhNTg3OTU5ZjAyIiwidXJsIjoiaHR0cHM6Ly9hbmlsaWZlY29tbXVuaXR5LmdpdGh1Yi5pby9tZWRpYS1pbmRleC9leHRlbnNpb25zL3BhY2thZ2VzL2UwY2U5ZGUxM2Q5ZWI1N2JmNTI2NGQ4ZDMwNzA5NjQ4OTk0YjA1MzBmMzIxYjg3MzEwMzIxM2E1ODc5NTlmMDIuanMifSwicHJvdmVuYW5jZSI6eyJieXRlcyI6MjIsInNoYTI1NiI6ImQ5ODNjN2QwNTZmZTZiNDBjODM1OTEzMWFhZThlYWQ0MjcyYjk4Yjc4NWRhZjQ2ODA4YTc4MTdmZGVmY2MwODMiLCJ1cmwiOiJodHRwczovL2FuaWxpZmVjb21tdW5pdHkuZ2l0aHViLmlvL21lZGlhLWluZGV4L2V4dGVuc2lvbnMvcHJvdmVuYW5jZS9kOTgzYzdkMDU2ZmU2YjQwYzgzNTkxMzFhYWU4ZWFkNDI3MmI5OGI3ODVkYWY0NjgwOGE3ODE3ZmRlZmNjMDgzLmpzb24ifSwic291cmNlSWQiOiJmaXh0dXJlIiwic291cmNlUmV2aXNpb24iOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwIiwidmVyc2lvbiI6IjEuMC4wIiwidmVyc2lvbkNvZGUiOjEsInZpc2liaWxpdHkiOiJ1bmtub3duLWNvbnNlcnZhdGl2ZSJ9XSwicHJldmlvdXMiOnsicGF5bG9hZFNoYTI1NiI6ImJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmIiLCJzZXF1ZW5jZSI6OX0sInJlcG9zaXRvcnkiOnsiaWQiOiJhbmlsaWZlLW9mZmljaWFsIiwibmFtZSI6IkFuaWxpZmUgU291cmNlcyJ9LCJyZXZva2VkUGFja2FnZUhhc2hlcyI6W10sInNlcXVlbmNlIjoxMH0",
+        "signature": "f67c55b4b9fe75d4848add96ac12371bc083cf6c898ac60a34bda03601f06c1d8e53836d071ac2193986a07345a3241b557099e3d78bda1cb88a0dd94df86b1f"
+      },
+      "payloadSha256": "8b33c91198a7ac0758cfc8737ef908fdd915420e4b65ba30fd0232a49ceda3bf",
+      "expectedState": {
+        "repositoryId": "anilife-official",
+        "baseUrl": "https://anilifecommunity.github.io/media-index/extensions/",
+        "sequence": 10,
+        "payloadSha256": "8b33c91198a7ac0758cfc8737ef908fdd915420e4b65ba30fd0232a49ceda3bf",
+        "issuedAt": 1799999941,
+        "packages": {
+          "quickjs:fixture": {
+            "versionCode": 1,
+            "entrySha256": "04fdbec4b98c998721ad51d5b1563f11edd0220f99d7105a2985e3589848672c"
+          }
+        },
+        "revokedPackageHashes": []
+      }
+    }
+  ]
+}

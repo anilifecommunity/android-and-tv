@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +41,9 @@ import com.anilili.ui.dialogs.MidnightNoticeTone
 import com.anilili.ui.dialogs.MidnightQuietAction
 import com.anilili.ui.dialogs.midnightInitialFocus
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Where a list lives, in the words the naming and managing dialogs use. */
 internal fun customListHome(service: AccountService?): String = when (service) {
@@ -57,42 +60,64 @@ internal fun customListHome(service: AccountService?): String = when (service) {
 internal fun CustomListNameDialog(
     title: String,
     confirmText: String,
-    onSave: (String) -> String?,
+    onSave: suspend (String) -> String?,
     onDismiss: () -> Unit,
     initial: String = "",
+    description: String? = null,
+    saving: Boolean = false,
+    saveError: String? = null,
 ) {
     val device = LocalAppDeviceProfile.current
     var value by remember { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
+    var committing by remember { mutableStateOf(false) }
+    val busy = saving || committing
+    val scope = rememberCoroutineScope()
     val fieldFocus = rememberTvFocusTarget()
     val phoneFocus = remember { FocusRequester() }
     fun save() {
+        if (saving || committing) return
         val name = normalizedListName(value)
         if (name == null) {
             error = "Give the list a name."
             return
         }
-        if (onSave(name) == null) error = "You already have a list called $name."
+        committing = true
+        error = null
+        scope.launch {
+            try {
+                if (onSave(name) == null) error = "You already have a list called $name."
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "The list could not be saved. Check the name and storage, then retry."
+            } finally {
+                committing = false
+            }
+        }
     }
-    MidnightModal(onDismiss = onDismiss) {
+    MidnightModal(onDismiss = { if (!saving && !committing) onDismiss() }) {
         MidnightModalTitle(
             kicker = "My lists",
             title = title,
-            body = customListHome(AccountService.active),
+            body = description ?: customListHome(AccountService.active),
         )
         val fieldModifier = Modifier.fillMaxWidth().padding(top = 14.dp)
         if (device.isTv) {
             TvNativeTextField(
                 value = value,
                 onValueChange = {
-                    value = it.take(MAX_CUSTOM_LIST_NAME)
-                    error = null
+                    if (!busy) {
+                        value = it.take(MAX_CUSTOM_LIST_NAME)
+                        error = null
+                    }
                 },
                 hint = "List name",
                 modifier = fieldModifier,
                 imeAction = EditorInfo.IME_ACTION_DONE,
                 onImeAction = ::save,
                 tvFocusTarget = fieldFocus,
+                focusable = !busy,
                 autoOpenKeyboard = true,
                 autoOpenToken = title,
             )
@@ -106,6 +131,7 @@ internal fun CustomListNameDialog(
                 modifier = fieldModifier.focusRequester(phoneFocus),
                 placeholder = { Text("List name") },
                 singleLine = true,
+                enabled = !busy,
                 shape = RoundedCornerShape(9.dp),
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
@@ -114,14 +140,14 @@ internal fun CustomListNameDialog(
                 keyboardActions = KeyboardActions(onDone = { save() }),
             )
         }
-        error?.let { MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR) }
+        (error ?: saveError)?.let { MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR) }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MidnightQuietAction(text = "Cancel", onClick = onDismiss, modifier = Modifier.padding(end = 6.dp))
-            MidnightFilledAction(text = confirmText, onClick = ::save)
+            MidnightQuietAction(text = "Cancel", onClick = onDismiss, modifier = Modifier.padding(end = 6.dp), enabled = !busy)
+            MidnightFilledAction(text = if (busy) "Saving…" else confirmText, onClick = ::save, enabled = !busy)
         }
     }
     LaunchedEffect(Unit) {
@@ -133,6 +159,12 @@ internal fun CustomListNameDialog(
             runCatching { phoneFocus.requestFocus() }
         }
     }
+    LaunchedEffect(error, busy) {
+        if (error != null && !busy) {
+            awaitFrame()
+            runCatching { if (device.isTv) fieldFocus.requester.requestFocus() else phoneFocus.requestFocus() }
+        }
+    }
 }
 
 /**
@@ -142,13 +174,17 @@ internal fun CustomListNameDialog(
 @Composable
 internal fun CustomListManageDialog(list: CustomList, onDismiss: () -> Unit) {
     var mode by remember(list.name) { mutableStateOf(ManageMode.CHOOSE) }
+    val ticket = remember(list.name) { CustomListStore.captureWriteTicket() }
+    var saving by remember(list.name) { mutableStateOf(false) }
+    var message by remember(list.name) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val service = AccountService.active
     when (mode) {
         ManageMode.RENAME -> CustomListNameDialog(
             title = "Rename ${list.name}",
             confirmText = "Rename",
             initial = list.name,
-            onSave = { name -> CustomListStore.rename(list.name, name)?.also { onDismiss() } },
+            onSave = { name -> CustomListStore.rename(list.name, name, ticket)?.also { onDismiss() } },
             onDismiss = onDismiss,
         )
         ManageMode.DELETE -> MidnightConfirmDialog(
@@ -173,12 +209,22 @@ internal fun CustomListManageDialog(list: CustomList, onDismiss: () -> Unit) {
                     },
                 )
             },
-            confirmText = "Delete",
+            confirmText = if (saving) "Deleting…" else "Delete",
             onConfirm = {
-                CustomListStore.delete(list.name)
-                onDismiss()
+                if (!saving) {
+                    saving = true; message = null
+                    scope.launch {
+                        try { CustomListStore.delete(list.name, ticket); onDismiss() }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { message = "The list could not be deleted. Check storage, then retry." }
+                        finally { saving = false }
+                    }
+                }
             },
-            onDismiss = onDismiss,
+            onDismiss = { if (!saving) onDismiss() },
+            confirmEnabled = !saving,
+            dismissEnabled = !saving,
+            details = { message?.let { MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR) } },
         )
         ManageMode.CHOOSE -> MidnightModal(onDismiss = onDismiss) {
             MidnightModalTitle(
@@ -215,11 +261,8 @@ internal fun CustomListManageDialog(list: CustomList, onDismiss: () -> Unit) {
 private enum class ManageMode { CHOOSE, RENAME, DELETE }
 
 /** A new list made from inside a title's menu, which also puts that title in it. */
-internal fun createListWith(name: String, entry: com.anilili.data.library.WatchlistEntry): String? {
-    val created = CustomListStore.create(name) ?: return null
-    CustomListStore.setMember(created, entry, true)
-    return created
-}
+internal suspend fun createListWith(name: String, entry: com.anilili.data.library.WatchlistEntry,
+    ticket: com.anilili.data.library.LibraryWriteTicket? = null): String? = CustomListStore.create(name, entry, ticket)
 
 /** Whether [anilistId] is in [list], for the checkboxes that show it. */
 internal fun CustomList.holds(anilistId: Int): Boolean = entries.any { it.anilistId == anilistId }

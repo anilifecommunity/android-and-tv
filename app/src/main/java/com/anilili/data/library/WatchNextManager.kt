@@ -4,11 +4,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.tvprovider.media.tv.TvContractCompat
 import androidx.tvprovider.media.tv.WatchNextProgram
 import com.anilili.data.AppGraph
 import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.ui.nav.Routes
+import com.anilili.data.profiles.Profiles
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -24,15 +26,29 @@ object WatchNextManager {
     private const val PUBLISH_THROTTLE_MS = 60_000L
 
     /** Progress saves arrive every few seconds during playback; the launcher doesn't need that. */
-    private val lastPublished = ConcurrentHashMap<Int, Long>()
+    private val lastPublished = ConcurrentHashMap<String, Long>()
+
+    /** Caller captures origin before queueing; the lifecycle gate covers the final OS effects. */
+    internal suspend fun reconcile(context: Context, profile: String, entries: List<HistoryEntry>, removed: Collection<Int>,
+        clearMissing: Boolean, validate: suspend () -> Unit) = Profiles.withActiveProfile(profile) {
+        validate()
+        entries.filter { LibraryStore.historyFor(it.anilistId) == it }.forEach { publish(context, it, profile) }
+        removed.filter { LibraryStore.historyFor(it) == null }.forEach { remove(context, it) }
+        if (clearMissing) {
+            val present = LibraryStore.history.value.map { it.anilistId }.toSet()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).all.keys.mapNotNull(String::toIntOrNull)
+                .filterNot { it in present }.forEach { remove(context, it) }
+        }
+    }
 
     @SuppressLint("RestrictedApi") // tvprovider exposes these builder methods for launcher clients.
-    fun publish(context: Context, entry: HistoryEntry) {
-        if (!AppGraph.isTv) return
+    private fun publish(context: Context, entry: HistoryEntry, profile: String) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
+        if (Build.VERSION.SDK_INT < 26 || !AppGraph.isTv) return
         val now = System.currentTimeMillis()
-        val last = lastPublished[entry.anilistId] ?: 0L
+        val throttleKey = "$profile:${entry.anilistId}"
+        val last = lastPublished[throttleKey] ?: 0L
         if (now - last < PUBLISH_THROTTLE_MS) return
-        lastPublished[entry.anilistId] = now
 
         runCatching {
             val app = context.applicationContext
@@ -43,6 +59,7 @@ object WatchNextManager {
                     Routes.EXTRA_ROUTE,
                     Routes.watch(entry.anilistId, entry.provider, entry.category, entry.episodeLabel),
                 )
+                putExtra(Routes.EXTRA_PROFILE, profile)
             }
             val program = WatchNextProgram.Builder()
                 .setType(TvContractCompat.PreviewPrograms.TYPE_TV_EPISODE)
@@ -71,14 +88,18 @@ object WatchNextManager {
                     null,
                     null,
                 )
-                if (updated > 0) return
+                if (updated > 0) { lastPublished[throttleKey] = now; return }
             }
             val uri = app.contentResolver.insert(
                 TvContractCompat.WatchNextPrograms.CONTENT_URI,
                 program.toContentValues(),
             )
             uri?.lastPathSegment?.toLongOrNull()?.let { id ->
-                prefs.edit().putLong(entry.anilistId.toString(), id).apply()
+                if (!prefs.edit().putLong(entry.anilistId.toString(), id).commit()) {
+                    app.contentResolver.delete(TvContractCompat.buildWatchNextProgramUri(id), null, null)
+                    return
+                }
+                lastPublished[throttleKey] = now
                 DiagnosticsLog.event("WatchNext published id=${entry.anilistId} programId=$id")
             }
         }.onFailure {
@@ -86,21 +107,22 @@ object WatchNextManager {
         }
     }
 
-    fun remove(context: Context, anilistId: Int) {
-        if (!AppGraph.isTv) return
+    private fun remove(context: Context, anilistId: Int) {
+        if (Build.VERSION.SDK_INT < 26 || !AppGraph.isTv) return
         runCatching {
             val app = context.applicationContext
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val existingId = prefs.getLong(anilistId.toString(), -1L)
             if (existingId > 0) {
                 app.contentResolver.delete(TvContractCompat.buildWatchNextProgramUri(existingId), null, null)
-                prefs.edit().remove(anilistId.toString()).apply()
+                prefs.edit().remove(anilistId.toString()).commit()
             }
+            lastPublished.keys.removeAll { it.endsWith(":$anilistId") }
         }
     }
 
     fun removeAll(context: Context) {
-        if (!AppGraph.isTv) return
+        if (Build.VERSION.SDK_INT < 26 || !AppGraph.isTv) return
         runCatching {
             val app = context.applicationContext
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -111,6 +133,7 @@ object WatchNextManager {
                 }
             }
             prefs.edit().clear().apply()
+            lastPublished.clear()
         }
     }
 }

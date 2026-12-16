@@ -7,6 +7,21 @@ import org.junit.Test
 
 class DiagnosticRedactorTest {
     @Test
+    fun `local URIs and spaced file paths are removed from player exceptions`() {
+        assertEquals(
+            "read <redacted-local-uri> and <redacted-local-uri>",
+            DiagnosticRedactor.redactText(
+                "read content://personal.provider/document/Secret%20video.mp4?access=opaque " +
+                    "and FILE:/storage/ABCD/Movies/Private.mp4",
+            ),
+        )
+        assertEquals(
+            "FileNotFoundException: <redacted-local-path>",
+            DiagnosticRedactor.redactText("FileNotFoundException: /storage/ABCD/Private videos/My film.mp4"),
+        )
+    }
+
+    @Test
     fun `urls retain only origin`() {
         val result = DiagnosticRedactor.redactText(
             "load https://user:pass@cdn.example.com:8443/private/master.m3u8?token=secret#part",

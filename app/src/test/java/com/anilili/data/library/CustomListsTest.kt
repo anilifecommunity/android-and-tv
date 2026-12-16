@@ -131,6 +131,49 @@ class CustomListsTest {
     }
 
     @Test
+    fun `replaying a large rename in bounded slices preserves unrelated memberships and makes progress`() {
+        val remote = (1..25).associateWith { id -> RemoteMembership(id, listOf("Old", "Other device")) }.toMutableMap()
+        var ops = CustomListOps().deleted("Old").created("New")
+        (1..25).forEach { ops = ops.added("New", it) }
+        val names = listOf("New", "Other device")
+        val written = mutableListOf<Int>()
+        repeat(4) {
+            val slice = plannedEntryChanges(remote, ops, names).take(8)
+            slice.forEach { change ->
+                val write = change as CustomListEntryChange.Write
+                written += write.anilistId
+                remote[write.anilistId] = requireNotNull(write.existing).copy(lists = write.lists)
+            }
+        }
+        assertEquals((1..25).toList(), written)
+        assertTrue(plannedEntryChanges(remote, ops, names).isEmpty())
+        remote.values.forEach { assertEquals(setOf("Other device", "New"), it.lists.toSet()) }
+    }
+
+    @Test
+    fun `unmapped additions do not starve later mapped titles or empty local lists`() {
+        var ops = CustomListOps().created("Empty").created("Mixed")
+        (1..18).forEach { ops = ops.added("Mixed", it) }
+        val remote = mutableMapOf<Int, RemoteMembership>()
+        val unmapped = mutableSetOf<Int>()
+        val delivered = mutableListOf<Int>()
+        repeat(3) {
+            plannedEntryChanges(remote, ops, listOf("Mixed")) { it in unmapped }.take(8).forEach { change ->
+                val write = change as CustomListEntryChange.Write
+                if (write.anilistId <= 8) unmapped += write.anilistId
+                else {
+                    delivered += write.anilistId
+                    remote[write.anilistId] = RemoteMembership(write.anilistId, write.lists)
+                }
+            }
+        }
+        assertEquals((9..18).toList(), delivered)
+        val kept = CustomListOps(creates = listOf("Empty"), adds = mapOf("mixed" to unmapped.toList()))
+        assertEquals(kept, ops.minus(ops, kept))
+        assertTrue(plannedEntryChanges(remote, kept, listOf("Mixed")) { it in unmapped }.isEmpty())
+    }
+
+    @Test
     fun `a refresh takes the account's lists and lays pending changes on top`() {
         val local = listOf(
             CustomList("Faves", listOf(entry(1, addedAt = 5), entry(2, addedAt = 4)), createdAt = 1),

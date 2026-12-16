@@ -29,7 +29,6 @@ import com.anilili.data.library.EpisodeStop
 import com.anilili.data.library.LibraryStore
 import com.anilili.data.library.LocalWatchedStore
 import com.anilili.data.library.WatchedEntry
-import com.anilili.data.library.finishesSeries
 import com.anilili.data.library.WatchlistEntry
 import com.anilili.data.remote.isCatalogueNativeMediaId
 import com.anilili.diagnostics.DiagnosticsLog
@@ -38,6 +37,7 @@ import com.anilili.errors.toFailure
 import com.anilili.ui.adaptive.focusFill
 import com.anilili.ui.adaptive.rememberFocusFill
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 /**
  * Whether the detail page gets a mark-everything-watched button at all. Signed out it marks the
@@ -58,7 +58,7 @@ fun watchedToggleAvailable(anilistId: Int): Boolean =
  * after 12 is already watched describes a viewer filling in a gap, and reporting 3 as their
  * progress would be a claim the rest of their own list disagrees with.
  */
-fun toggleEpisodeWatched(
+suspend fun toggleEpisodeWatched(
     anilistId: Int,
     episodeNumber: Double,
     currentlyWatched: Boolean,
@@ -67,23 +67,36 @@ fun toggleEpisodeWatched(
     totalEpisodes: Int?,
     /** The season's aired episodes, so the mark can move Continue Watching on — see [LibraryStore.setEpisodeWatched]. */
     airedEpisodes: List<EpisodeStop> = emptyList(),
+    ticket: com.anilili.data.library.LibraryWriteTicket? = null,
 ) {
-    LibraryStore.setEpisodeWatched(anilistId, episodeNumber, !currentlyWatched, title, cover, airedEpisodes)
-    // Ticking the last episode finishes the title, as the same tick sent as progress does on an
-    // account. Only ever adds the mark: unticking an episode is a correction, not "not finished".
-    if (!currentlyWatched) {
-        val furthest = LibraryStore.historyFor(anilistId)?.watchedEpisodes?.maxOrNull() ?: episodeNumber
-        if (finishesSeries(maxOf(furthest, episodeNumber).toInt(), totalEpisodes)) {
-            LocalWatchedStore.markFinished(anilistId, title, cover, totalEpisodes)
-        }
-    }
+    LibraryStore.setEpisodeWatched(anilistId, episodeNumber, !currentlyWatched, title, cover, airedEpisodes, totalEpisodes, ticket)
     if (!currentlyWatched && LibraryStore.canSyncProgress(anilistId)) {
-        val furthest = LibraryStore.historyFor(anilistId)?.watchedEpisodes?.maxOrNull()
+        val furthest = LibraryStore.historyFor(anilistId)?.furthestWatchedEpisode()
         LibraryStore.enqueueProgressSync(
             anilistId,
             maxOf(furthest ?: episodeNumber, episodeNumber).toInt(),
             totalEpisodes,
         )
+    }
+}
+
+/** The phone and TV season lists share duplicate/error handling and an originating profile ticket. */
+@Composable
+internal fun rememberEpisodeMarkLauncher(anilistId: Int): (suspend (com.anilili.data.library.LibraryWriteTicket?) -> Unit) -> Unit {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val ticket = remember(anilistId) { LibraryStore.captureWriteTicket() }
+    var saving by remember(anilistId) { mutableStateOf(false) }
+    return { action ->
+        if (!saving) {
+            saving = true
+            scope.launch {
+                try { action(ticket) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { Toast.makeText(context, "The episode mark could not be saved. Check storage, then retry.", Toast.LENGTH_LONG).show() }
+                finally { saving = false }
+            }
+        }
     }
 }
 
@@ -182,6 +195,7 @@ fun WatchedToggleButton(
     val watched = remoteStatuses[anilistId] == "COMPLETED"
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val ticket = remember(anilistId) { LibraryStore.captureWriteTicket() }
     var busy by remember(anilistId) { mutableStateOf(false) }
 
     val fill = rememberFocusFill()
@@ -196,24 +210,17 @@ fun WatchedToggleButton(
             )
             scope.launch {
                 runCatching {
-                    AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes)
-                }.onSuccess {
                     val status = if (target) "COMPLETED" else "CURRENT"
-                    LibraryStore.updateRemoteStatus(anilistId, status)
-                    if (target) LibraryStore.removeHistory(anilistId, dismissRemoteSeed = true)
-                    // The same tail the long-press menu runs, for the same reason: the device's
-                    // watchlist is its Planning list, so a title that has left Planning cannot
-                    // stay in it wearing a "Completed" caption.
-                    if (!savedRowSurvivesMoveTo(status)) {
-                        LibraryStore.watchlist.value
-                            .firstOrNull { it.anilistId == anilistId }
-                            ?.let(LibraryStore::toggleWatchlist)
+                    LibraryStore.accountRequest(ticket) {
+                        AppGraph.repository.setAnimeWatched(anilistId, target, totalEpisodes, explicitChoice = true)
+                        LibraryStore.confirmRemoteListChange(anilistId, status, ticket)
                     }
                     LibraryStore.refreshRemoteLibrary(force = true)
                     DiagnosticsLog.event(
                         "Detail watched toggle confirmed service=${service.label} id=$anilistId watched=$target",
                     )
                 }.onFailure { error ->
+                    if (error is CancellationException) throw error
                     DiagnosticsLog.throwable(
                         "Detail watched toggle failed service=${service.label} id=$anilistId watched=$target",
                         error,
@@ -259,7 +266,7 @@ fun WatchedToggleButton(
     }
 }
 
-/** The signed-out eye: no network, so no busy state and nothing that can fail. */
+/** The local eye waits for the saved mark before reporting the new state. */
 @Composable
 private fun LocalWatchedEye(
     anilistId: Int,
@@ -272,24 +279,29 @@ private fun LocalWatchedEye(
     val entries by LocalWatchedStore.entries.collectAsState()
     val watched = entries.any { it.anilistId == anilistId }
     val fill = rememberFocusFill()
+    var saving by remember(anilistId) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val ticket = remember(anilistId) { LocalWatchedStore.captureWriteTicket() }
     IconButton(
         colors = fill.iconButtonColors(),
+        enabled = !saving,
         onClick = {
-            LocalWatchedStore.setWatched(
-                WatchedEntry(
-                    anilistId = anilistId,
-                    title = markEntry.title,
-                    cover = markEntry.cover,
-                    format = markEntry.format,
-                    averageScore = markEntry.averageScore,
-                    episodes = totalEpisodes,
-                ),
-                watched = !watched,
-            )
+            if (!saving) {
+                saving = true
+                scope.launch {
+                    try {
+                        LocalWatchedStore.setWatched(WatchedEntry(anilistId, markEntry.title, markEntry.cover, markEntry.format, markEntry.averageScore, totalEpisodes), !watched, ticket)
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { Toast.makeText(context, "The watched mark could not be saved. Check storage and try again.", Toast.LENGTH_LONG).show() }
+                    finally { saving = false }
+                }
+            }
         },
         modifier = modifier.focusFill(fill, CircleShape),
     ) {
-        Icon(
+        if (saving) CircularProgressIndicator(Modifier.size(iconSize), strokeWidth = 2.dp, color = tint)
+        else Icon(
             imageVector = if (watched) Icons.Filled.Visibility else Icons.Outlined.Visibility,
             contentDescription = if (watched) "Mark as not watched" else "Mark as watched",
             tint = fill.content(tint),

@@ -1,5 +1,7 @@
 package com.anilili.ui.profile
 
+import com.anilili.data.settings.SettingsStore
+
 
 
 
@@ -201,6 +203,7 @@ import com.anilili.ui.components.rememberPosterElements
 import com.anilili.ui.dialogs.MidnightConfirmDialog
 import com.anilili.ui.dialogs.MidnightDialogFooter
 import com.anilili.ui.dialogs.MidnightDialogHost
+import com.anilili.ui.dialogs.MidnightQuietAction
 import com.anilili.ui.pairing.PhonePairingScreen
 import com.anilili.ui.pairing.TvPairingScreen
 import java.time.Instant
@@ -278,13 +281,17 @@ fun ProfileScreen(
     onResume: (HistoryEntry) -> Unit,
     onOpenDetails: (HistoryEntry) -> Unit,
     onPlayDownload: (String) -> Unit,
+    onSourceVideo: () -> Unit,
     modifier: Modifier = Modifier,
     vm: ProfileViewModel = viewModel(),
 ) {
     val context = LocalContext.current
+    var sourceLibraryVisible by rememberSaveable { mutableStateOf(false) }
+    if (sourceLibraryVisible) com.anilili.ui.sources.SourceLibraryDialog({ sourceLibraryVisible = false }, onSourceVideo)
     val device = LocalAppDeviceProfile.current
     val token by AuthManager.token.collectAsState()
     val malLoggedIn by MalAuthManager.loggedIn.collectAsState()
+    val loggedIn = token != null || malLoggedIn
     val profileState by vm.profile.collectAsState()
     val history by LibraryStore.history.collectAsState()
     val historyByAnimeId = remember(history) { history.associateBy(HistoryEntry::anilistId) }
@@ -293,7 +300,7 @@ fun ProfileScreen(
     val localWatched by LocalWatchedStore.entries.collectAsState()
     // The custom lists turned *off*, by [listKey]: a list the viewer just made should show up
     // without being asked for, so the default is every list on.
-    var hiddenCustomListKeys by rememberSaveable { mutableStateOf("") }
+    val hiddenCustomListKeys by SettingsStore.hiddenLibraryCustomListKeys.collectAsState()
     var expandedCustomListKeys by rememberSaveable { mutableStateOf("") }
     var namingList by remember { mutableStateOf(false) }
     var managingListName by remember { mutableStateOf<String?>(null) }
@@ -314,7 +321,8 @@ fun ProfileScreen(
     // The TV list chips, which the remote's own search passes over between the hero and the
     // filter row; both route to them by hand.
     val tvChipsFocus = remember { FocusRequester() }
-    var selectedViewNames by rememberSaveable { mutableStateOf(defaultLibraryViewNames()) }
+    val savedViewNames by SettingsStore.libraryViewNames.collectAsState()
+    val selectedViewNames = savedViewNames ?: defaultLibraryViewNames(loggedIn)
     var selectedFormat by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedAiring by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedSortName by rememberSaveable { mutableStateOf(LibrarySort.LAST_MODIFIED.name) }
@@ -343,11 +351,7 @@ fun ProfileScreen(
             EpisodeExport.request(context, downloadId)
         }
     }
-    val loggedIn = token != null || malLoggedIn
-
     LaunchedEffect(loggedIn) {
-        // Completed is there signed out too, holding what was marked watched on this device.
-        if (!loggedIn) selectedViewNames = listOf(LibraryView.WATCHLIST, LibraryView.COMPLETED).joinToString(",") { it.name }
         vm.loadIfLoggedIn()
     }
 
@@ -462,7 +466,7 @@ fun ProfileScreen(
                 selected = listKey(list.name) !in hiddenCustomLists,
             )
         },
-        onToggle = { name -> hiddenCustomListKeys = toggledKeys(hiddenCustomListKeys, listKey(name)) },
+        onToggle = { name -> SettingsStore.setHiddenLibraryCustomListKeys(toggledKeys(hiddenCustomListKeys, listKey(name))) },
         onNew = { namingList = true },
     )
     // Which sections are grids rather than carousels, held per list so opening one out does not
@@ -529,12 +533,12 @@ fun ProfileScreen(
     }
 
     if (namingList) {
+        val ticket = remember { CustomListStore.captureWriteTicket() }
         CustomListNameDialog(
             title = "New list",
             confirmText = "Create",
             onSave = { name ->
-                CustomListStore.create(name)?.also {
-                    hiddenCustomListKeys = hiddenCustomListKeys.split(',').filterNot { key -> key == listKey(it) }.joinToString(",")
+                CustomListStore.create(name, ticket = ticket)?.also {
                     namingList = false
                 }
             },
@@ -640,7 +644,7 @@ fun ProfileScreen(
                                     availableViews = availableViews,
                                     selectedViews = selectedViews,
                                     viewCounts = viewCounts,
-                                    onToggleView = { selectedViewNames = toggledLibraryViews(selectedViewNames, it) },
+                                    onToggleView = { SettingsStore.setLibraryViewNames(toggledLibraryViews(selectedViewNames, it)) },
                                     selectedFormat = selectedFormat,
                                     onFormatChange = { selectedFormat = it },
                                     selectedAiring = selectedAiring,
@@ -673,7 +677,7 @@ fun ProfileScreen(
                                     availableViews = availableViews,
                                     selectedViews = selectedViews,
                                     viewCounts = viewCounts,
-                                    onToggleView = { selectedViewNames = toggledLibraryViews(selectedViewNames, it) },
+                                    onToggleView = { SettingsStore.setLibraryViewNames(toggledLibraryViews(selectedViewNames, it)) },
                                     selectedFormat = selectedFormat,
                                     onFormatChange = { selectedFormat = it },
                                     selectedAiring = selectedAiring,
@@ -705,7 +709,7 @@ fun ProfileScreen(
                                     availableViews = availableViews,
                                     selectedViews = selectedViews,
                                     viewCounts = viewCounts,
-                                    onToggleView = { selectedViewNames = toggledLibraryViews(selectedViewNames, it) },
+                                    onToggleView = { SettingsStore.setLibraryViewNames(toggledLibraryViews(selectedViewNames, it)) },
                                     selectedFormat = selectedFormat,
                                     onFormatChange = { selectedFormat = it },
                                     selectedSort = selectedSort,
@@ -725,7 +729,7 @@ fun ProfileScreen(
                                     availableViews = availableViews,
                                     selectedViews = selectedViews,
                                     viewCounts = viewCounts,
-                                    onToggleView = { selectedViewNames = toggledLibraryViews(selectedViewNames, it) },
+                                    onToggleView = { SettingsStore.setLibraryViewNames(toggledLibraryViews(selectedViewNames, it)) },
                                     selectedFormat = selectedFormat,
                                     onFormatChange = { selectedFormat = it },
                                     selectedSort = selectedSort,
@@ -741,6 +745,9 @@ fun ProfileScreen(
                             }
                         }
 
+                        item(key = "source-library") {
+                            MidnightQuietAction("Source library", { sourceLibraryVisible = true }, Modifier.padding(horizontal = device.pagePadding))
+                        }
                         if (selectedViews.isEmpty() && shownCustomLists.isEmpty()) {
                             item { EmptyPanel("Choose a list above to show it here") }
                         }
@@ -2179,6 +2186,7 @@ private fun SavedAnimeCard(
     val context = LocalContext.current
     val poster = rememberPosterElements()
     val scope = rememberCoroutineScope()
+    val libraryTicket = remember(entry.id) { LibraryStore.captureWriteTicket() }
     val service = AccountService.active
     var actionsVisible by remember { mutableStateOf(false) }
     var confirmingDelete by remember(entry.id) { mutableStateOf(false) }
@@ -2215,7 +2223,7 @@ private fun SavedAnimeCard(
                     // flight would abandon it half-done — the entry gone from AniList, the device
                     // still showing it — and the refresh that fixes the grid is in here too.
                     withContext(NonCancellable) {
-                        deleteAnimeListEntry(entry.id, from = "my_library_card")
+                        deleteAnimeListEntry(entry.id, from = "my_library_card", ticket = libraryTicket)
                             .onSuccess { onListChanged() }
                             .onFailure { error ->
                                 // A poster has nowhere to put a sentence and the card stays exactly
@@ -2633,14 +2641,14 @@ internal fun libraryCards(
  * they have put aside for later. Those two are the page's whole question for most accounts, and
  * showing both by default is the difference this rail exists to make.
  */
-internal fun defaultLibraryViewNames(): String =
-    listOf(LibraryView.WATCHING, LibraryView.WATCHLIST).joinToString(",") { it.name }
+internal fun defaultLibraryViewNames(loggedIn: Boolean = true): String =
+    (if (loggedIn) listOf(LibraryView.WATCHING, LibraryView.WATCHLIST)
+    else listOf(LibraryView.WATCHLIST, LibraryView.COMPLETED)).joinToString(",") { it.name }
 
 /**
  * The chosen lists, read back out of the one string that holds them.
  *
- * A `Set` in `rememberSaveable` would need its own `Saver`; joined names need nothing, and the
- * parse is then the single place the selection's two rules live. Sections come out in enum order
+ * Joined names persist in profile settings. Sections come out in enum order
  * however they were tapped, so toggling one never reshuffles the page — and a list this account
  * cannot offer is dropped rather than left as a heading over nothing.
  */

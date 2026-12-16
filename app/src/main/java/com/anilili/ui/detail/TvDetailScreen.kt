@@ -158,6 +158,7 @@ import com.anilili.ui.components.filterEpisodes
 import com.anilili.ui.components.orderEpisodeBlocks
 import com.anilili.ui.components.orderEpisodes
 import com.anilili.ui.components.toggleEpisodeWatched
+import com.anilili.ui.components.rememberEpisodeMarkLauncher
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -367,7 +368,9 @@ internal fun TvDetailContent(
     // The chip for the season on show, in the tab row. Held here because the chip is drawn by the
     // tab row while the range chips under it hand their Up to it.
     val seasonRowTarget = remember { TvFocusTarget() }
+    val saveEpisodeMark = rememberEpisodeMarkLauncher(data.selectedSeasonId)
     val toggleWatched: (EpisodeItem) -> Unit = { episode ->
+        saveEpisodeMark { ticket ->
         toggleEpisodeWatched(
             anilistId = data.selectedSeasonId,
             episodeNumber = episode.number,
@@ -378,7 +381,9 @@ internal fun TvDetailContent(
             airedEpisodes = episodes
                 .filterNot { episodeIsUnaired(it, season) }
                 .map { EpisodeStop(it.number, it.distinctTitle) },
+            ticket = ticket,
         )
+        }
     }
     val playEpisode: (EpisodeItem) -> Unit = { episode ->
         onPlay(data.selectedSeasonId, "auto", data.preferredCategory.api, episode.displayNumber)
@@ -529,7 +534,7 @@ internal fun TvDetailContent(
                 // this same row, after the tabs, rather than behind a tab of their own.
                 tabs = TvDetailTab.entries.filter { entry ->
                     when (entry) {
-                        TvDetailTab.EPISODES -> !isMovie
+                        TvDetailTab.EPISODES -> !isMovie || data.seasons.size > 1
                         TvDetailTab.RELATED -> franchise.isNotEmpty() || suggestions.isNotEmpty()
                     }
                 },
@@ -537,7 +542,7 @@ internal fun TvDetailContent(
                 selectedChipTarget = tabsFocusTarget,
                 // Only beside the episodes they switch between: on Related a season chip would
                 // change the header while nothing under it did.
-                seasons = if (tab == TvDetailTab.EPISODES && !isMovie) data.seasons else emptyList(),
+                seasons = if (tab == TvDetailTab.EPISODES) data.seasons else emptyList(),
                 seasonLabels = data.seasonLabels,
                 selectedSeasonId = data.selectedSeasonId,
                 onSelectSeason = onSelectSeason,
@@ -1350,15 +1355,21 @@ private fun TvDetailTabs(
         }
         if (showSeasons) {
             if (showTabs) TvSeasonSummaryRule()
-            seasons.forEachIndexed { index, season ->
-                val isOnShow = season.id == selectedSeasonId
-                TvDetailFilterChip(
-                    label = tvSeasonChipLabel(seasonLabels[season.id] ?: "Season ${index + 1}", season),
-                    selected = isOnShow,
-                    onClick = { onSelectSeason(season.id) },
-                    enabled = seasonChoosable(season, selectedSeasonId),
-                    modifier = if (isOnShow) Modifier.tvFocusTarget(selectedSeasonTarget) else Modifier,
-                )
+            continuationPickerGroups(seasons).forEachIndexed { groupIndex, group ->
+                if (groupIndex == 1 && group.isNotEmpty()) {
+                    TvSeasonSummaryRule()
+                    Text("Specials / Films", style = MaterialTheme.typography.labelMedium)
+                }
+                group.forEachIndexed { index, season ->
+                    val isOnShow = season.id == selectedSeasonId
+                    TvDetailFilterChip(
+                        label = tvSeasonChipLabel(seasonLabels[season.id] ?: "Season ${index + 1}", season),
+                        selected = isOnShow,
+                        onClick = { onSelectSeason(season.id) },
+                        enabled = seasonChoosable(season, selectedSeasonId),
+                        modifier = if (isOnShow) Modifier.tvFocusTarget(selectedSeasonTarget) else Modifier,
+                    )
+                }
             }
         }
         if (showShelves) {

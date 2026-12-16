@@ -14,6 +14,8 @@ import androidx.work.WorkerParameters
 import com.anilili.data.AppGraph
 import com.anilili.data.auth.AuthManager
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.library.LibraryStore
+import com.anilili.data.profiles.Profiles
 import com.anilili.diagnostics.DiagnosticsLog
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -32,14 +34,22 @@ class AiringPollWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
         if (!SettingsStore.releaseNotifications.value) return Result.success()
         // Logged-out users have no feed to read; their alerts are local alarms instead.
         if (!AuthManager.isLoggedIn) return Result.success()
+        val ticket = LibraryStore.captureWriteTicket() ?: return Result.retry()
+        val session = AuthManager.session() ?: return Result.success()
 
         return try {
-            val (items, unread) = AppGraph.repository.notifications(markAllRead = false)
-            NotificationCenter.setUnread(unread)
-            AniListNotificationPushManager.notifyUnread(applicationContext, items)
+            val deliveryEpoch = AniListNotificationPushManager.captureDeliveryEpoch(applicationContext, ticket.profile)
+            suspend fun verify() {
+                check(SettingsStore.releaseNotifications.value)
+                session.requireCurrent(); LibraryStore.requireOriginalAccount(ticket); session.requireCurrent()
+            }
+            val (items, unread) = LibraryStore.accountRequest(ticket) { AppGraph.repository.notifications(markAllRead = false) }
+            AniListNotificationPushManager.notifyUnread(applicationContext, items, ticket.profile, session.key, deliveryEpoch, ::verify)
+            Profiles.withActiveProfile(ticket.profile) { verify(); NotificationCenter.setUnread(unread) }
             DiagnosticsLog.event(
                 "airing_poll",
                 "work.succeeded",

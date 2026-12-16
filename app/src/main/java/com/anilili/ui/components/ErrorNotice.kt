@@ -14,13 +14,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -34,6 +44,10 @@ import com.anilili.ui.dialogs.MidnightModal
 import com.anilili.ui.dialogs.MidnightModalTitle
 import com.anilili.ui.dialogs.MidnightQuietAction
 import com.anilili.ui.theme.Midnight
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * How a failure looks, everywhere.
@@ -74,22 +88,49 @@ fun ErrorCodeChip(
     modifier: Modifier = Modifier,
 ) {
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val feedback = remember(failure.code, scope) { CopyFeedbackState(scope) }
+    DisposableEffect(feedback) { onDispose { feedback.clear() } }
+    val feedbackMillis = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(2_000L, containsText = true) ?: 2_000L
     val shape = RoundedCornerShape(4.dp)
     Box(
         modifier = modifier
             .clip(shape)
             .background(Midnight.RedSoft)
-            .clickable(role = Role.Button) { clipboard.setText(AnnotatedString(failure.code)) }
+            .clickable(role = Role.Button, onClickLabel = "Copy error code") {
+                clipboard.setText(AnnotatedString(failure.code))
+                feedback.acknowledge(feedbackMillis)
+            }
+            .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(horizontal = 6.dp, vertical = 2.dp),
     ) {
         Text(
-            text = failure.code,
+            text = if (feedback.copied) "${failure.code} · Copied" else failure.code,
             style = MaterialTheme.typography.labelSmall,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.W600,
             color = Midnight.ErrorBody,
             maxLines = 1,
         )
+    }
+}
+
+internal class CopyFeedbackState(private val scope: CoroutineScope) {
+    var copied by mutableStateOf(false)
+        private set
+    private var reset: Job? = null
+
+    fun acknowledge(timeoutMillis: Long) {
+        // A repeated copy gets its own full acknowledgement interval.
+        reset?.cancel()
+        copied = true
+        reset = scope.launch { delay(timeoutMillis); copied = false }
+    }
+
+    fun clear() {
+        reset?.cancel()
+        reset = null
+        copied = false
     }
 }
 

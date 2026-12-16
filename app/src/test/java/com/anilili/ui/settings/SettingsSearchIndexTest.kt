@@ -7,7 +7,19 @@ import org.junit.Test
 
 class SettingsSearchIndexTest {
 
+    @Test fun optionalContentSwitchesAreDiscoverableOnPhoneAndTv() {
+        for (tv in listOf(false, true)) {
+            val choices = settingsSearchEntries(tv)
+            for (query in listOf("movies", "series")) assertTrue(searchSettings(query, choices).any { it.title == "Movies & TV" && it.sectionId == "content" })
+            for (query in listOf("manga", "manhwa", "webtoons")) assertTrue(searchSettings(query, choices).any { it.title == "Comics" && it.sectionId == "content" })
+        }
+    }
+
     private val entries = settingsSearchEntries(isTv = true)
+
+    @Test fun privacyChoiceIsDiscoverableOnPhoneAndTv() {
+        for (tv in listOf(false, true)) assertTrue(searchSettings("private", settingsSearchEntries(tv)).any { it.title == "Incognito" && it.sectionId == "data" })
+    }
 
     @Test
     fun `a query finds the setting by its own name`() {
@@ -34,6 +46,13 @@ class SettingsSearchIndexTest {
             searchSettings("background", entries).any { it.title == "Keep playing in a mini player" },
         )
         assertTrue(searchSettings("pip", entries).any { it.title == "Keep playing in a mini player" })
+    }
+
+    @Test
+    fun `fixed jump visibility can be found without knowing the setting title`() {
+        for (query in listOf("fixed jump", "hide skip", "85")) {
+            assertTrue(query, searchSettings(query, entries).any { it.title == "Skip button" })
+        }
     }
 
     @Test

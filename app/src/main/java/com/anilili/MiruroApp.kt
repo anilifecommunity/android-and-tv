@@ -11,12 +11,10 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.anilili.data.AppGraph
-import com.anilili.data.auth.AuthManager
-import com.anilili.data.auth.MalAuthManager
+import com.anilili.data.device.hasConservativeMemoryBudget
+import com.anilili.data.device.imageMemoryCacheBytes
 import com.anilili.diagnostics.CrashReporter
-import com.anilili.data.library.LibraryStore
 import com.anilili.data.settings.AppIcon
-import com.anilili.data.settings.SettingsStore
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -36,10 +34,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
 
 class MiruroApp : Application(), ImageLoaderFactory {
     /** Lives as long as the process; only used for work deliberately kept out of onCreate. */
     private val startupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var initializedAfterReady = false
 
     /**
      * Whether this is the app's own process rather than a child one the engine started. A child
@@ -106,47 +107,32 @@ class MiruroApp : Application(), ImageLoaderFactory {
                     .get()
             }.onFailure { DiagnosticsLog.throwable("Legacy diagnostics work cancellation failed", it) }
             DiagnosticsShareManager.discardLegacyPendingReports(this@MiruroApp)
-            runCatching { EpisodeDownloads.initialize(this@MiruroApp) }
-                .onFailure { DiagnosticsLog.throwable("EpisodeDownloads initialization failed", it) }
-            // Downloads and exports enqueue one uniquely-named work request per episode, so a
-            // batch leaves a long tail of finished rows behind. A device on Android 10 died
-            // reading that table — CursorWindowAllocationException, error -12 (out of memory) —
-            // so keep it from growing without bound.
-            runCatching { androidx.work.WorkManager.getInstance(this@MiruroApp).pruneWork() }
-                .onFailure { DiagnosticsLog.throwable("WorkManager prune failed", it) }
         }
         if (BuildConfig.DEBUG) configureStrictMode()
-        // First of the stores: a profile switch moves the account files into place, and nothing may
-        // have opened them yet (Profiles.init).
-        diagnosticsStep("Profiles.init") { com.anilili.data.profiles.Profiles.init(this) }
-        // Warmed on a background thread; the first challenged request is many seconds away and a
-        // request that arrives before this lands simply finds no stored clearance and asks again.
-        diagnosticsStep("CloudflareClearanceStore.init") {
-            com.anilili.data.remote.CloudflareClearanceStore.init(this, startupScope)
+        AppGraph.startApplication(this)
+        startupScope.launch {
+            AppGraph.applicationStartupState.collect { state ->
+                when (state) {
+                    is com.anilili.data.library.LibraryStartupState.Ready -> if (!initializedAfterReady) {
+                        initializedAfterReady = true
+                        initializeAfterReady()
+                    }
+                    is com.anilili.data.library.LibraryStartupState.Failed -> DiagnosticsLog.throwable("Application startup failed", state.cause)
+                    else -> Unit
+                }
+            }
         }
-        diagnosticsStep("AppGraph.init") { AppGraph.init(this) }
-        diagnosticsStep("LibraryStore.init") { LibraryStore.init(this) }
-        diagnosticsStep("SearchHistoryStore.init") { com.anilili.data.library.SearchHistoryStore.init(this) }
-        diagnosticsStep("NetworkIdentity.init") { com.anilili.data.NetworkIdentity.init(this) }
-        diagnosticsStep("ProviderSpeed.init") { com.anilili.data.ProviderSpeed.init(this) }
-        diagnosticsStep("SettingsSearchHistory.init") {
-            com.anilili.data.settings.SettingsSearchHistory.init(this)
-        }
-        diagnosticsStep("AuthManager.init") { AuthManager.init(this) }
-        diagnosticsStep("MalAuthManager.init") { MalAuthManager.init(this, AppGraph.httpClient) }
-        diagnosticsStep("SimklAuthManager.init") {
-            com.anilili.data.auth.SimklAuthManager.init(this, AppGraph.httpClient)
-            com.anilili.data.remote.SimklTracker.init(this)
-        }
-        diagnosticsStep("OpenSubtitlesAuthManager.init") {
-            com.anilili.data.auth.OpenSubtitlesAuthManager.init(this, AppGraph.openSubtitles)
-        }
-        diagnosticsStep("SettingsStore.init") { SettingsStore.init(this) }
+        DiagnosticsLog.event("MiruroApp.onCreate initialization scheduled")
+    }
+
+    /** Optional work cannot turn a failed critical profile/account/migration into apparent success. */
+    private suspend fun initializeAfterReady() {
+        diagnosticsStep("Profiles pending cleanup") { com.anilili.data.profiles.Profiles.recoverPendingRemovals() }
+        diagnosticsStep("EpisodeDownloads initialization") { EpisodeDownloads.initialize(this) }
+        diagnosticsStep("WorkManager prune") { androidx.work.WorkManager.getInstance(this).pruneWork() }
+        diagnosticsStep("SimklTracker.init") { com.anilili.data.remote.SimklTracker.init(this) }
         diagnosticsStep("DiagnosticsUploadManager.init") {
             com.anilili.diagnostics.DiagnosticsUploadManager.init(this)
-        }
-        diagnosticsStep("DiscordAuthManager.init") {
-            com.anilili.data.discord.DiscordAuthManager.init(this, AppGraph.httpClient)
         }
         // After SettingsStore, whose switch it observes to decide whether to publish at all.
         diagnosticsStep("DiscordPresence.init") { com.anilili.data.discord.DiscordPresence.init(this) }
@@ -159,15 +145,16 @@ class MiruroApp : Application(), ImageLoaderFactory {
         // After SettingsStore, whose switch the check consults before it fetches anything.
         diagnosticsStep("AnnouncementManager.init") { AnnouncementManager.init(this) }
         diagnosticsStep("AnnouncementScheduler.schedule") { AnnouncementScheduler.schedule(this) }
+        diagnosticsStep("SourceUpdateScheduler.schedule") { com.anilili.data.extensions.SourceUpdateScheduler.schedule(this) }
         // The launcher icon follows the accent, but only switches once the app is out of sight:
         // some launchers redraw or drop the icon when its entry moves (AppIcon).
-        diagnosticsStep("AppIcon observer") {
+        withContext(Dispatchers.Main.immediate) { diagnosticsStep("AppIcon observer") {
             ProcessLifecycleOwner.get().lifecycle.addObserver(
                 LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_STOP) AppIcon.sync(this)
+                    if (event == Lifecycle.Event.ON_STOP) AppIcon.sync(this@MiruroApp)
                 },
             )
-        }
+        } }
         // A profile switch is a change of account, so it gets what a fresh sign-in gets.
         if (com.anilili.data.profiles.Profiles.justSwitched) {
             diagnosticsStep("Profiles account refresh") {
@@ -176,7 +163,7 @@ class MiruroApp : Application(), ImageLoaderFactory {
                 AiringPollScheduler.runNow(this)
             }
         }
-        DiagnosticsLog.event("MiruroApp.onCreate complete")
+        DiagnosticsLog.event("Application ready follow-ups complete")
     }
 
     override fun onTrimMemory(level: Int) {
@@ -198,7 +185,7 @@ class MiruroApp : Application(), ImageLoaderFactory {
         .okHttpClient { AppGraph.httpClient.newBuilder().cache(null).build() }
         .memoryCache {
             MemoryCache.Builder(this)
-                .maxSizePercent(if (AppGraph.isTv) 0.12 else 0.25)
+                .maxSizeBytes(imageMemoryCacheBytes(Runtime.getRuntime().maxMemory(), AppGraph.isTv, hasConservativeMemoryBudget(this)))
                 .build()
         }
         .diskCache {
@@ -231,7 +218,7 @@ class MiruroApp : Application(), ImageLoaderFactory {
             DiagnosticsLog.event("$name complete in ${SystemClock.elapsedRealtime() - startedAt}ms")
         } catch (throwable: Throwable) {
             DiagnosticsLog.throwable("$name failed after ${SystemClock.elapsedRealtime() - startedAt}ms", throwable)
-            throw throwable
+            if (throwable is kotlinx.coroutines.CancellationException || throwable is Error) throw throwable
         }
     }
 

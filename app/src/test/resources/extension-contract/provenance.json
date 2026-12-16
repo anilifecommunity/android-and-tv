@@ -1,0 +1,53 @@
+{
+  "repository": "anilifecommunity/media-index",
+  "revision": "f25b115f79d7adafbb5f363957366afaddaff814",
+  "fixtures": [
+    {
+      "path": "extensions/fixtures/envelope-v1.json",
+      "sha256": "f76063948df16500b0c21bb2ebd0e7c43de9af87eca081be4db242ccdece61a4",
+      "bytes": 4186
+    },
+    {
+      "path": "extensions/fixtures/feed-policy-v1.json",
+      "sha256": "51922b2a92bdf58d2b3b92d4ed20dad5aa75ce364fb10dd889b9446ac2e14584",
+      "bytes": 46990
+    },
+    {
+      "path": "extensions/manifest.json",
+      "destination": "official-feed-sequence-2.json",
+      "revision": "7a4af053eed72cd6f8485ed180037f18b830268d",
+      "sha256": "4b0d03ecc4e5b84956defe7c69cb3333b66362d14d0eb87edb99d3c3a08762ba",
+      "bytes": 3834
+    },
+    {
+      "path": "extensions/manifest.json",
+      "destination": "official-feed-sequence-3.json",
+      "revision": "d98e4663148926d4b2774b8abac9ce54267c9623",
+      "sha256": "806518b5275962c357c22fef8d56477b9963d5ac302cf515e0e964b2ceed7dee",
+      "bytes": 3834
+    }
+  ],
+  "sourcePackages": {
+    "revision": "d98e4663148926d4b2774b8abac9ce54267c9623",
+    "licence": "official-sources-LICENSE.txt",
+    "licenceSha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "fixtures": [
+      {
+        "destination": "official-gutenberg.js",
+        "sha256": "2efb4856e9cf66af6aea5d6d715ae825787e220c5ff7351cc203dc312a8317c1",
+        "bytes": 15108
+      },
+      {
+        "destination": "official-mangapill.js",
+        "sha256": "ac1d9f8ef6b08e0d22b432e91394e73a3abcb03098bcea77c684920ff5428d61",
+        "bytes": 7981
+      },
+      {
+        "destination": "official-gutenberg-provenance.json",
+        "sha256": "34dc8093049714ecb3705f77d46a274e87735c04d80cb833a2ee1d00339a8bc9",
+        "bytes": 6928
+      }
+    ]
+  },
+  "note": "Exact public test vectors and source packages only. Private signing material is neither present nor required; runtime tests use synthetic responses and acquire no books or image bytes."
+}

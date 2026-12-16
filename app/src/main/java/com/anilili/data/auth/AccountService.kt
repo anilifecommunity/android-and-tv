@@ -1,13 +1,22 @@
 package com.anilili.data.auth
 
-/** Which list service the user is signed into. The app allows exactly one at a time. */
+/** List providers; primary-list presentation and captured completion destinations are separate. */
 enum class AccountService(val label: String) {
     ANILIST("AniList"),
     MAL("MyAnimeList"),
     ;
 
     companion object {
-        /** AniList wins if both somehow hold tokens (pre-MAL installs can only have AniList). */
+        internal fun captureSession(): TrackerSession? = AuthManager.session() ?: MalAuthManager.session()
+
+        internal fun captureSession(service: AccountService): TrackerSession? = when (service) {
+            ANILIST -> AuthManager.session()
+            MAL -> MalAuthManager.session()
+        }
+
+        internal fun connectedSessions(): List<TrackerSession> = entries.mapNotNull { captureSession(it) }
+
+        /** Stable primary presentation; connecting another completion destination does not mix caches. */
         val active: AccountService?
             get() = when {
                 AuthManager.isLoggedIn -> ANILIST

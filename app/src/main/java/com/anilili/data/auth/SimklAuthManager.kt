@@ -12,6 +12,8 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,7 +39,9 @@ internal data class SimklTokens(
     val expiresAtMs: Long,
     /** The Simkl account name, for the settings row; null until the first lookup lands. */
     val username: String? = null,
-)
+    /** Stable private login identity survives ordinary token refresh, like the existing MAL owner. */
+    val sessionId: String = "",
+) { override fun toString() = "SimklTokens" }
 
 @Serializable
 internal data class SimklPendingAuth(val state: String, val verifier: String)
@@ -52,7 +56,9 @@ data class SimklDeviceCode(
     internal val deviceCode: String,
     val expiresAtMs: Long,
     internal val intervalSeconds: Int,
-)
+    internal val originGeneration: Long = -1,
+    internal val originProfile: String? = null,
+) { override fun toString() = "SimklDeviceCode" }
 
 /** Where a sign-in started from the browser stands, for the settings row to show. */
 sealed interface SimklSignIn {
@@ -65,8 +71,8 @@ sealed interface SimklSignIn {
 /**
  * Simkl sign-in (AUTH V2) for the tracker that runs alongside AniList, MyAnimeList or neither.
  *
- * Simkl is not one of the app's list services — [AccountService] still allows exactly one of
- * those. It only *receives* what the viewer does here: watched episodes, saves and status moves. So
+ * Simkl has its own connection and delivery target alongside the independent list providers.
+ * It receives what the viewer does here: watched episodes, saves and status moves. So
  * nothing about signing in or out of it touches the local library.
  *
  * The app is registered as a "Mobile, desktop & browser" client: there is no secret, and both
@@ -120,6 +126,8 @@ object SimklAuthManager {
     private lateinit var pendingStore: SecureTokenStore
     private var httpClient: OkHttpClient? = null
     private val refreshMutex = Mutex()
+    private var generation = 0L
+    private var profileId = "default"
 
     private val _tokens = MutableStateFlow<SimklTokens?>(null)
 
@@ -138,18 +146,27 @@ object SimklAuthManager {
      */
     val signIn = _signIn.asStateFlow()
 
-    fun init(context: Context, client: OkHttpClient) {
+    @Synchronized fun init(context: Context, client: OkHttpClient) {
         tokenStore = SecureTokenStore(context.applicationContext, SecureTokenStore.KEY_SIMKL_TOKENS)
         pendingStore = SecureTokenStore(context.applicationContext, SecureTokenStore.KEY_SIMKL_PENDING_AUTH)
         httpClient = client
-        _tokens.value = tokenStore.load()?.let { raw ->
+        val loaded = tokenStore.load()?.let { raw ->
             runCatching { json.decodeFromString(SimklTokens.serializer(), raw) }.getOrNull()
         }
+        val migrated = loaded?.let { if (it.sessionId.isBlank()) it.copy(sessionId = java.util.UUID.randomUUID().toString()) else it }
+        if (migrated != loaded) tokenStore.save(json.encodeToString(SimklTokens.serializer(), requireNotNull(migrated)))
+        profileId = com.anilili.data.profiles.Profiles.storageProfileId
+        generation++
+        _tokens.value = migrated
         loggedIn.value = _tokens.value != null
         _username.value = _tokens.value?.username
+        _signIn.value = SimklSignIn.Idle
     }
 
     val isLoggedIn: Boolean get() = _tokens.value != null
+
+    @Synchronized internal fun session(): SimklSession? = _tokens.value?.let { SimklSession(profileId, trackerSessionKey(it.sessionId), generation) }
+    @Synchronized private fun tokenSnapshot(): Pair<Long, SimklTokens?> = generation to _tokens.value
 
     // ---- browser (phone) ----
 
@@ -157,13 +174,15 @@ object SimklAuthManager {
      * Starts a browser sign-in and returns the URL to open. The PKCE material goes to disk, not a
      * field: Android may kill this process while the viewer is away in the browser.
      */
-    fun authorizeUrl(): String {
+    @Synchronized fun authorizeUrl(): String {
+        check(profileId == com.anilili.data.profiles.Profiles.storageProfileId) { "Profile changed before sign-in" }
         check(isConfigured) { "Simkl is not configured for this Anilife build." }
         val state = randomUrlSafe(24)
         val verifier = randomUrlSafe(48)
         pendingStore.save(
             json.encodeToString(SimklPendingAuth.serializer(), SimklPendingAuth(state, verifier)),
         )
+        generation++ // A newly requested login supersedes an older in-flight exchange.
         _signIn.value = SimklSignIn.Idle
         return Uri.parse(AUTHORIZE_ENDPOINT).buildUpon()
             .appendQueryParameter("response_type", "code")
@@ -182,15 +201,18 @@ object SimklAuthManager {
 
     /** Finishes a browser sign-in in the background; [signIn] reports how it went. */
     fun handleRedirect(url: String) {
-        _signIn.value = SimklSignIn.Working
         scope.launch {
-            _signIn.value = runCatching { completeAuthorization(url) }
-                .fold(
-                    onSuccess = { SimklSignIn.Connected(it) },
-                    onFailure = { error ->
-                        SimklSignIn.Failed(error.toFailure(AnililiError.ACCOUNT_TRACKER_CONNECT_FAILED, "Simkl"))
-                    },
-                )
+            var origin = tokenSnapshot().first
+            try {
+                com.anilili.data.AppGraph.awaitApplicationReady()
+                origin = tokenSnapshot().first
+                publishSignIn(origin, SimklSignIn.Working)
+                val (expected, name) = completeAuthorization(url)
+                publishSignIn(expected, SimklSignIn.Connected(name))
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                publishSignIn(origin, SimklSignIn.Failed(error.toFailure(AnililiError.ACCOUNT_TRACKER_CONNECT_FAILED, "Simkl")))
+            }
         }
     }
 
@@ -203,18 +225,25 @@ object SimklAuthManager {
      * The pending PKCE material is spent whether or not this succeeds, so a stale callback replayed
      * later cannot mint a second session.
      */
-    private suspend fun completeAuthorization(url: String): String? {
+    @Synchronized private fun consumeAuthorization(url: String): Triple<Long, SimklPendingAuth, String> {
+        check(profileId == com.anilili.data.profiles.Profiles.storageProfileId)
         val pending = requireNotNull(loadPending()) { "No Simkl sign-in was in progress." }
-        pendingStore.clear()
         val uri = Uri.parse(url)
-        require(uri.getQueryParameter("state") == pending.state) { "Simkl sign-in state mismatch." }
+        require(isRedirect(url) && uri.getQueryParameters("state").singleOrNull() == pending.state) { "Simkl sign-in state mismatch." }
         uri.getQueryParameter("error")?.let { error ->
-            error(if (error == "access_denied") "Simkl access was not approved." else "Simkl refused the sign-in ($error).")
+            pendingStore.clear()
+            error(if (error == "access_denied") "Simkl access was not approved." else "Simkl refused the sign-in.")
         }
-        require(uri.getQueryParameter("iss") == ISSUER) { "The sign-in did not come from Simkl." }
-        val code = requireNotNull(uri.getQueryParameter("code")?.takeIf { it.isNotBlank() }) {
+        require(uri.getQueryParameters("iss").singleOrNull() == ISSUER) { "The sign-in did not come from Simkl." }
+        val code = requireNotNull(uri.getQueryParameters("code").singleOrNull()?.takeIf { it.isNotBlank() && it.length <= 16_384 }) {
             "Simkl returned no authorization code."
         }
+        pendingStore.clear()
+        return Triple(generation, pending, code)
+    }
+
+    private suspend fun completeAuthorization(url: String): Pair<Long, String?> {
+        val (origin, pending, code) = consumeAuthorization(url)
         val body = FormBody.Builder()
             .add("grant_type", "authorization_code")
             .add("client_id", CLIENT_ID)
@@ -222,21 +251,28 @@ object SimklAuthManager {
             .add("redirect_uri", REDIRECT_URI)
             .add("code_verifier", pending.verifier)
             .build()
-        adopt(requestTokens(body))
+        val fresh = withContext(Dispatchers.IO) { requestTokens(body) }
+        currentCoroutineContext().ensureActive()
+        withContext(Dispatchers.IO) { adopt(fresh, origin) }
         DiagnosticsLog.event(category = "auth", name = "simkl.token_exchange", attributes = mapOf("flow" to "browser"))
-        return refreshUsername()
+        return (origin + 1L) to refreshUsername()
     }
 
     // ---- device (television) ----
 
     /** Asks Simkl for a code to show. Throws on failure. */
     suspend fun startDeviceSignIn(): SimklDeviceCode = withContext(Dispatchers.IO) {
+        com.anilili.data.AppGraph.awaitApplicationReady()
+        val origin = beginDeviceAttempt()
+        val profile = com.anilili.data.profiles.Profiles.storageProfileId
         val body = FormBody.Builder()
             .add("client_id", CLIENT_ID)
             .add("scope", SCOPE)
             .build()
         val (code, text) = post(DEVICE_ENDPOINT, body)
-        if (code !in 200..299) error("Simkl device code HTTP $code: ${text.take(200)}")
+        currentCoroutineContext().ensureActive()
+        requireGeneration(origin, profile)
+        if (code !in 200..299) error("Simkl device code HTTP $code")
         val parsed = json.decodeFromString(SimklDeviceResponse.serializer(), text)
         DiagnosticsLog.event(category = "auth", name = "simkl.device_code")
         SimklDeviceCode(
@@ -246,6 +282,8 @@ object SimklAuthManager {
             deviceCode = parsed.deviceCode,
             expiresAtMs = System.currentTimeMillis() + minOf(parsed.expiresIn * 1000L, DEVICE_TIMEOUT_MS),
             intervalSeconds = parsed.interval.coerceAtLeast(5),
+            originGeneration = origin,
+            originProfile = profile,
         )
     }
 
@@ -254,9 +292,13 @@ object SimklAuthManager {
      * Simkl refuses. Cancel the calling coroutine to give up.
      */
     suspend fun awaitDeviceApproval(device: SimklDeviceCode): String? {
+        val origin = device.originGeneration
+        requireGeneration(origin, device.originProfile)
         var interval = device.intervalSeconds
         while (System.currentTimeMillis() < device.expiresAtMs) {
+            requireGeneration(origin, device.originProfile)
             delay(interval * 1000L)
+            requireGeneration(origin, device.originProfile)
             val body = FormBody.Builder()
                 .add("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
                 .add("client_id", CLIENT_ID)
@@ -270,15 +312,16 @@ object SimklAuthManager {
                 continue
             }
             if (code in 200..299) {
-                adopt(tokensFrom(text))
+                currentCoroutineContext().ensureActive()
+                withContext(Dispatchers.IO) { adopt(tokensFrom(text), origin) }
                 DiagnosticsLog.event(category = "auth", name = "simkl.token_exchange", attributes = mapOf("flow" to "device"))
-                return refreshUsername().also { _signIn.value = SimklSignIn.Connected(it) }
+                return refreshUsername().also { publishSignIn(origin + 1L, SimklSignIn.Connected(it)) }
             }
             when (oauthError(text)) {
                 "authorization_pending" -> Unit
                 "slow_down" -> interval += 5
                 "expired_token" -> throw SimklCodeExpiredException()
-                else -> error("Simkl refused the code (HTTP $code ${oauthError(text) ?: ""}).")
+                else -> error("Simkl refused the code (HTTP $code).")
             }
         }
         throw SimklCodeExpiredException()
@@ -291,10 +334,12 @@ object SimklAuthManager {
      * signed out. A refresh that fails on the network keeps the session; one Simkl refuses means
      * the grant is gone (revoked in Connected Apps, or past 180 days) and signs out.
      */
-    suspend fun freshAccessToken(): String? {
-        val current = _tokens.value ?: return null
+    internal suspend fun freshAccessToken(expected: SimklSession): String? {
+        expected.requireCurrent()
+        val current = tokenSnapshot().second ?: return null
+        expected.requireCurrent()
         if (System.currentTimeMillis() < current.expiresAtMs - EXPIRY_MARGIN_MS) return current.accessToken
-        return refresh(current.accessToken)
+        return refresh(current.accessToken, expected)
     }
 
     /**
@@ -302,10 +347,13 @@ object SimklAuthManager {
      * it, the newer token is returned without a second refresh — a refresh kills the access token
      * before it, so two racing refreshes would each strand the other's requests.
      */
-    suspend fun refreshAfterRejection(rejected: String): String? = refresh(rejected)
+    internal suspend fun refreshAfterRejection(rejected: String, expected: SimklSession): String? = refresh(rejected, expected)
 
-    private suspend fun refresh(stale: String): String? = refreshMutex.withLock {
-        val latest = _tokens.value ?: return@withLock null
+    private suspend fun refresh(stale: String, expected: SimklSession): String? = refreshMutex.withLock {
+        expected.requireCurrent()
+        val (origin, held) = tokenSnapshot()
+        val latest = held ?: return@withLock null
+        expected.requireCurrent()
         if (latest.accessToken != stale &&
             System.currentTimeMillis() < latest.expiresAtMs - EXPIRY_MARGIN_MS
         ) {
@@ -320,7 +368,8 @@ object SimklAuthManager {
             try {
                 val (code, text) = post(TOKEN_ENDPOINT, body)
                 if (code in 200..299) {
-                    store(tokensFrom(text).copy(username = latest.username))
+                    currentCoroutineContext().ensureActive()
+                    store(tokensFrom(text).copy(username = latest.username, sessionId = latest.sessionId), origin, newSession = false)
                     DiagnosticsLog.event(category = "auth", name = "simkl.token_refresh")
                 } else if (code in 400..499 && code != 429) {
                     DiagnosticsLog.event(
@@ -328,28 +377,35 @@ object SimklAuthManager {
                         name = "simkl.grant_gone",
                         attributes = mapOf("http" to code, "error" to oauthError(text)),
                     )
-                    clearLocal()
+                    clearLocalIfCurrent(origin)
                 } else {
                     DiagnosticsLog.event("Simkl token refresh HTTP $code; keeping the session")
                 }
             } catch (error: CancellationException) {
                 throw error
+            } catch (error: com.anilili.data.storage.StaleAccountScopeException) {
+                throw error
             } catch (error: Exception) {
                 // The network, or an answer that could not be read: neither says the grant is gone.
                 DiagnosticsLog.throwable("Simkl token refresh failed; keeping the session", error)
             }
-            _tokens.value?.accessToken
+            val (currentGeneration, current) = tokenSnapshot()
+            if (currentGeneration != origin) throw com.anilili.data.storage.StaleAccountScopeException()
+            current?.accessToken
         }
     }
 
     /** Names the account in Settings. Never fails the sign-in it follows. */
     suspend fun refreshUsername(): String? {
-        val name = runCatching { com.anilili.data.remote.SimklClient.accountName() }
-            .onFailure { DiagnosticsLog.throwable("Simkl account lookup failed", it) }
+        val original = session() ?: return null
+        val origin = tokenSnapshot().first
+        val name = runCatching { withSimklSession(original) { com.anilili.data.remote.SimklClient.accountName() } }
+            .onFailure { if (it is CancellationException) throw it; DiagnosticsLog.throwable("Simkl account lookup failed", it) }
             .getOrNull()
             ?: return _username.value
-        _tokens.value?.let { store(it.copy(username = name)) }
-        return name
+        runCatching { withContext(Dispatchers.IO) { updateUsername(name, origin) } }
+            .onFailure { if (it is CancellationException) throw it; DiagnosticsLog.throwable("Simkl account name remains unsaved", it) }
+        return _username.value
     }
 
     /**
@@ -357,8 +413,9 @@ object SimklAuthManager {
      * device forgetting a token. Revoke always answers 200, so there is nothing to check.
      */
     suspend fun logout() {
-        val token = _tokens.value?.refreshToken
-        clearLocal()
+        val (origin, tokens) = tokenSnapshot()
+        val token = tokens?.refreshToken
+        if (!withContext(Dispatchers.IO) { clearLocalIfCurrent(origin) }) return
         if (token == null) return
         withContext(Dispatchers.IO) {
             val body = FormBody.Builder()
@@ -366,27 +423,56 @@ object SimklAuthManager {
                 .add("token", token)
                 .build()
             runCatching { post(REVOKE_ENDPOINT, body) }
-                .onFailure { DiagnosticsLog.throwable("Simkl token revocation failed", it) }
+                .onFailure { if (it is CancellationException) throw it; DiagnosticsLog.throwable("Simkl token revocation failed", it) }
         }
     }
 
-    private fun clearLocal() {
-        tokenStore.clear()
+    @Synchronized private fun clearLocalIfCurrent(origin: Long): Boolean {
+        if (generation != origin) return false
+        if (profileId != com.anilili.data.profiles.Profiles.storageProfileId) throw com.anilili.data.storage.StaleAccountScopeException()
         pendingStore.clear()
+        tokenStore.clear()
         _tokens.value = null
+        generation++
         _username.value = null
         loggedIn.value = false
         _signIn.value = SimklSignIn.Idle
+        return true
     }
 
-    /** A new grant simply replaces any earlier one: nothing local depends on which account it is. */
-    private fun adopt(fresh: SimklTokens) = store(fresh)
+    private fun adopt(fresh: SimklTokens, origin: Long) = store(fresh, origin, newSession = true)
 
-    private fun store(fresh: SimklTokens) {
-        tokenStore.save(json.encodeToString(SimklTokens.serializer(), fresh))
-        _tokens.value = fresh
-        _username.value = fresh.username
+    @Synchronized private fun store(fresh: SimklTokens, origin: Long, newSession: Boolean) {
+        if (generation != origin || profileId != com.anilili.data.profiles.Profiles.storageProfileId) throw com.anilili.data.storage.StaleAccountScopeException()
+        val held = if (newSession) fresh.copy(sessionId = java.util.UUID.randomUUID().toString()) else fresh
+        tokenStore.save(json.encodeToString(SimklTokens.serializer(), held))
+        if (newSession) generation++
+        _tokens.value = held
+        _username.value = held.username
         loggedIn.value = true
+    }
+
+    @Synchronized private fun updateUsername(name: String, origin: Long) {
+        val held = _tokens.value ?: return
+        store(held.copy(username = name), origin, newSession = false)
+    }
+
+    @Synchronized private fun publishSignIn(origin: Long, value: SimklSignIn) {
+        if (generation == origin && profileId == com.anilili.data.profiles.Profiles.storageProfileId) _signIn.value = value
+    }
+
+    @Synchronized private fun beginDeviceAttempt(): Long {
+        check(profileId == com.anilili.data.profiles.Profiles.storageProfileId)
+        pendingStore.clear()
+        generation++
+        _signIn.value = SimklSignIn.Idle
+        return generation
+    }
+
+    @Synchronized private fun requireGeneration(origin: Long, profile: String?) {
+        if (origin != generation || profile != profileId || profile != com.anilili.data.profiles.Profiles.storageProfileId) {
+            throw com.anilili.data.storage.StaleAccountScopeException()
+        }
     }
 
     private fun tokensFrom(text: String): SimklTokens {

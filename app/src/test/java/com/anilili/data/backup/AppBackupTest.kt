@@ -53,6 +53,20 @@ class AppBackupTest {
     }
 
     @Test
+    fun `compact watched history and corrections survive a bounded backup`() {
+        val entry = document.history.single().copy(inferredWatchedBefore = 1_000_000_001.0,
+            watchedEpisodes = setOf(2.5), unwatchedEpisodes = setOf(4.0))
+        val source = document.copy(history = listOf(entry))
+        val encoded = AppBackup.encode(source)
+        assertTrue(encoded.length < 10_000)
+        val restored = AppBackup.decode(encoded)
+        assertEquals(source, restored)
+        assertFalse(restored.history.single().isEpisodeWatched(4.0))
+        assertTrue(restored.history.single().isEpisodeWatched(999_999_999.0))
+        assertTrue(restored.history.single().isEpisodeWatched(2.5))
+    }
+
+    @Test
     fun `an older document restores as itself, with the missing sections empty`() {
         // What a build that only ever backed up settings would have written.
         val text = """
@@ -67,6 +81,32 @@ class AppBackupTest {
         assertTrue(restored.watchlist.isEmpty())
         assertTrue(restored.history.isEmpty())
         assertTrue(restored.searchHistory.isEmpty())
+    }
+
+    @Test
+    fun `versionless historical seals keep v1 associated data and invalid versions are refused`() {
+        val restored = AppBackup.decode("""{"format":"anilili-backup"}""")
+        assertEquals(1, restored.version)
+        assertEquals("anilili-backup/1", restored.credentialAssociatedData().toString(Charsets.UTF_8))
+        for (version in listOf(0, -1, AppBackup.VERSION + 1)) {
+            assertEquals(AnililiError.BACKUP_NOT_A_BACKUP, refusal("""{"format":"anilili-backup","version":$version}""")?.error)
+        }
+        assertEquals(AnililiError.BACKUP_NOT_A_BACKUP,
+            refusal("""{"format":"anilili-backup","version":1,"media":{"rows":[]}}""")?.error)
+    }
+
+    @Test
+    fun `parser enforces the byte limit even for multi byte text`() {
+        val tooLarge = """{"format":"anilili-backup","appVersion":"${"界".repeat((AppBackup.MAX_SOURCE_BYTES / 3).toInt())}"}"""
+        assertEquals(AnililiError.BACKUP_NOT_A_BACKUP, refusal(tooLarge)?.error)
+    }
+
+    @Test
+    fun `document streams preserve the format and enforce bytes without a provider size`() {
+        val text = AppBackup.encode(document)
+        assertEquals(document, text.byteInputStream().use(AppBackup::read))
+        val oversized = java.io.ByteArrayInputStream(ByteArray((AppBackup.MAX_SOURCE_BYTES + 1).toInt()) { ' '.code.toByte() })
+        assertTrue(runCatching { oversized.use(AppBackup::read) }.exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test

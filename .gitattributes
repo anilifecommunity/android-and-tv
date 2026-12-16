@@ -8,3 +8,63 @@ docs/ERROR_CODES.md text eol=lf
 *.webp binary
 *.jks binary
 *.keystore binary
+# Preserve the pinned source bytes, including upstream files with CRLF endings.
+cloudstream-runtime/upstream/** -text
+app/src/main/cpp/quickjs/upstream/** -text
+app/src/main/assets/extensions/predecessor-bootstrap.js -text
+app/src/test/resources/extension-contract/official-* -text
+app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt text eol=lf
+app/src/main/java/com/anilili/data/extensions/SourceSettingsSchema.kt text eol=lf
+app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt text eol=lf
+app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt text eol=lf
+app/src/main/java/com/anilili/data/extensions/SourceUpdateWorker.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTileDecoder.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTilePyramid.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/SourceTilePyramidTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingProgressStore.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingChapterNavigation.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingChapterNavigationTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTiledPage.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTileViewport.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourceTileRefinement.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/SourcePageView.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReaderPreferences.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReaderDisplay.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/ReaderComfort.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReaderPreferencesTest.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReaderDisplayTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReaderPaging.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReaderPagingTest.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/ReaderVolumeKeys.kt text eol=lf
+app/src/test/java/com/anilili/ui/sources/ReaderVolumeKeysTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/SourcePagePrefetch.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/SourcePagePrefetchTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReaderAutoScrollClock.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReaderAutoScrollClockTest.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/ReaderChapterPicker.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/NovelPagination.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/NovelPageLayout.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/NovelPaginationTest.kt text eol=lf
+app/src/test/java/com/anilili/ui/sources/NovelPageLayoutTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReaderTapZones.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReaderTapZonesTest.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/ReaderTapZonesDialog.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReaderSpreadsTest.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt text eol=lf
+app/src/main/java/com/anilili/data/model/ReadingDownload.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingDownloadStore.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingChapterFiles.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingChapterFilesTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingDownloadJobs.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingDownloadJobsTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingDownloadQueue.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingDownloadQueueTest.kt text eol=lf
+app/src/main/java/com/anilili/data/reading/ReadingDownloadSelection.kt text eol=lf
+app/src/main/java/com/anilili/ui/downloads/ReadingDownloadsScreen.kt text eol=lf
+app/src/main/java/com/anilili/ui/downloads/ReadingDownloadsViewModel.kt text eol=lf
+app/src/main/java/com/anilili/ui/sources/ReadingDownloadDialog.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingDownloadSelectionTest.kt text eol=lf
+app/src/test/java/com/anilili/ui/downloads/ReadingDownloadsViewModelTest.kt text eol=lf
+app/src/test/java/com/anilili/data/reading/ReadingNovelFilesTest.kt text eol=lf

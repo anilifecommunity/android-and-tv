@@ -6,6 +6,7 @@ import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.ImageRequest
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
 
 /** Android downscales large icons anyway, so a full-size cover is never worth decoding. */
 private const val LARGE_ICON_PX = 256
@@ -26,9 +27,10 @@ internal suspend fun notificationPoster(context: Context, url: String?): Bitmap?
         // Hardware bitmaps cannot be parcelled across to the system's notification process.
         .allowHardware(false)
         .build()
-    return runCatching {
+    return try {
         withTimeoutOrNull(FETCH_TIMEOUT_MS) {
             context.imageLoader.execute(request).drawable?.toBitmap()
         }
-    }.getOrNull()
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) { null }
 }

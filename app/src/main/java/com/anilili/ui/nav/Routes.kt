@@ -5,20 +5,28 @@ import android.net.Uri
 /** Central route table + typed builders so call sites don't hand-format paths. */
 object Routes {
     const val EXTRA_ROUTE = "io.github.anilifecommunity.anilife.extra.ROUTE"
+    const val EXTRA_PROFILE = "io.github.anilifecommunity.anilife.extra.PROFILE"
+    internal fun routeForProfile(route: String?, originProfile: String?, activeProfile: String): String? =
+        route?.takeIf { originProfile == null || originProfile == activeProfile }
     const val HOME = "home"
     const val SEARCH = "search"
     const val SEARCH_DESTINATION = "$SEARCH?studioId={studioId}&studioName={studioName}&genre={genre}&query={query}"
     const val SCHEDULE = "schedule"
     const val MORE = "more"
     const val DOWNLOADS = "downloads"
+    const val SOURCES = "sources"
+    const val SOURCE_VIDEO = "source-video"
     const val SETTINGS = "settings"
 
     /** Top-level destinations that show the bottom navigation bar. */
-    val tabRoutes = setOf(HOME, SEARCH, SCHEDULE, MORE, DOWNLOADS, SETTINGS)
+    val tabRoutes = setOf(HOME, SEARCH, SCHEDULE, MORE, DOWNLOADS, SOURCES, SETTINGS)
 
     const val NOTIFICATIONS = "notifications"
     const val DOWNLOAD = "download/{downloadId}"
     fun download(downloadId: String) = "download/${Uri.encode(downloadId)}"
+
+    const val LOCAL_VIDEO = "local-video/{localUri}"
+    fun localVideo(uri: String) = "local-video/${Uri.encode(uri)}"
 
     const val DETAIL = "detail/{id}"
 
@@ -58,7 +66,7 @@ object Routes {
      * for a second or two without the user having left the player.
      */
     fun hostsPlayer(route: String?): Boolean =
-        route != null && (route == tabRoute(WATCH) || route == tabRoute(DOWNLOAD))
+        route != null && (route == tabRoute(WATCH) || route == tabRoute(DOWNLOAD) || route == tabRoute(LOCAL_VIDEO) || route == SOURCE_VIDEO)
 
     /**
      * Home is the graph start destination. Restoring state while returning to it can resurrect a
@@ -110,5 +118,6 @@ object Routes {
         const val FULLSCREEN = "fullscreen"
         const val START_MS = "startMs"
         const val DOWNLOAD_ID = "downloadId"
+        const val LOCAL_URI = "localUri"
     }
 }
