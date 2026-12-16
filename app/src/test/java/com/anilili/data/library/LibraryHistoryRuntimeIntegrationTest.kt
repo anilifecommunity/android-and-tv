@@ -385,6 +385,22 @@ class LibraryHistoryRuntimeIntegrationTest {
         }
     }
 
+    @Test fun incognitoRandomChoicesDoNotChangeExistingFeedbackOrItsStoredHistory() = runBlocking<Unit> {
+        runtime.initialize(source)
+        TasteStore.recordDice(77, opened = true)
+        val before = TasteStore.feedback.value
+        val persisted = prefs.getString("taste_dice", null)
+        try {
+            assertTrue(com.anilili.data.privacy.IncognitoMode.set(true))
+            TasteStore.recordDice(77, opened = false)
+            TasteStore.recordDice(78, opened = true)
+            assertEquals(before, TasteStore.feedback.value)
+            assertEquals(persisted, prefs.getString("taste_dice", null))
+        } finally { assertTrue(com.anilili.data.privacy.IncognitoMode.set(false)) }
+        TasteStore.recordDice(78, opened = true)
+        assertTrue(TasteStore.feedback.value.containsKey(78))
+    }
+
     @Test fun cacheEditsPreserveOtherRemoteRowsAndCannotCreateLocalTitlesOrCrossProfiles() = runBlocking<Unit> {
         runtime.initialize(source)
         LibraryStore.updateRemoteStatus(44, " completed "); LibraryStore.updateRemoteScore(45, 8)

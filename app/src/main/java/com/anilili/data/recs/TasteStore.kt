@@ -95,6 +95,7 @@ object TasteStore {
 
     /** A dice card swiped right ([opened]) or away. */
     fun recordDice(anilistId: Int, opened: Boolean) {
+        if (com.anilili.data.privacy.IncognitoMode.on) return
         if (!::prefs.isInitialized) return
         val updated = LinkedHashMap(_feedback.value)
         updated.remove(anilistId)
