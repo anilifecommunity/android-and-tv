@@ -1,6 +1,7 @@
 package com.anilili.data.auth
 
 import android.content.Context
+import com.anilili.diagnostics.DiagnosticsLog
 import android.net.Uri
 import android.util.Base64
 import com.anilili.BuildConfig
@@ -92,9 +93,7 @@ object AuthManager {
         sessionKey = trackerSessionKey(normalized)
         _token.value = normalized
         pendingStore.clear()
-        AniListNotificationPushManager.clearDelivered(appContext)
-        ReleaseSyncScheduler.runNow(appContext)
-        AiringPollScheduler.runNow(appContext)
+        refreshAfterCredentialChange(includeAccountFeed = true)
     }
 
     fun logout() {
@@ -153,8 +152,25 @@ object AuthManager {
         _token.value = null
         generation++
         sessionKey = null
-        AniListNotificationPushManager.clearDelivered(appContext)
-        if (scheduleSync) ReleaseSyncScheduler.runNow(appContext)
+        try { AniListNotificationPushManager.clearDelivered(appContext) }
+        catch (error: Exception) { logOptionalRefreshFailure(error) }
+        if (scheduleSync) try { ReleaseSyncScheduler.runNow(appContext) }
+        catch (error: Exception) { logOptionalRefreshFailure(error) }
+    }
+
+    /** Saved credentials stay authoritative when an optional OS wakeup is unavailable. */
+    private fun refreshAfterCredentialChange(includeAccountFeed: Boolean) {
+        try { AniListNotificationPushManager.clearDelivered(appContext) }
+        catch (error: Exception) { logOptionalRefreshFailure(error) }
+        try { ReleaseSyncScheduler.runNow(appContext) }
+        catch (error: Exception) { logOptionalRefreshFailure(error) }
+        if (includeAccountFeed) try { AiringPollScheduler.runNow(appContext) }
+        catch (error: Exception) { logOptionalRefreshFailure(error) }
+    }
+
+    private fun logOptionalRefreshFailure(error: Exception) {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        DiagnosticsLog.throwable("Optional account notification refresh could not finish", error)
     }
 }
 

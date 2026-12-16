@@ -110,7 +110,8 @@ class BackupRuntimeTest {
                         BackupCredentials.serializer(), BackupCredentials(aniListToken = "fixture-restored-anilist",
                             malCode = "fixture-one-use-code", malVerifier = "v".repeat(64))), source.credentialAssociatedData()))
                     val summary = withTimeout(15_000) { BackupManager.restore(sealed, "K7M4-9QXR") }
-                    assertEquals(1, exchanges); assertEquals(if (accepted) 2 else 1, summary.logins)
+                    assertEquals("Provider exchange must run once", 1, exchanges)
+                    assertEquals(summary.warnings.joinToString(), if (accepted) 2 else 1, summary.logins)
                     assertEquals("fixture-restored-anilist", AuthManager.current())
                     assertEquals(accepted, com.anilili.data.auth.AccountService.captureSession(com.anilili.data.auth.AccountService.MAL) != null)
                     assertTrue(SettingsStore.aniListCompletion.value); assertTrue(SettingsStore.malCompletion.value)

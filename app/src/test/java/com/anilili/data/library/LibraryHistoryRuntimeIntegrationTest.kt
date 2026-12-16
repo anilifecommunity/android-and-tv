@@ -116,7 +116,10 @@ class LibraryHistoryRuntimeIntegrationTest {
     }
 
     @Test fun aReviewedHistoricalCountCannotRemoveTheCurrentPhysicalContinueRow() = runBlocking<Unit> {
-        val tracker = com.anilili.data.auth.TrackerSession(AccountService.ANILIST, "a".repeat(64), 1)
+        val secure = com.anilili.data.auth.SecureTokenStore(context)
+        secure.save("fixture-reviewed-count-owner"); AuthManager.init(context)
+        try {
+        val tracker = requireNotNull(AuthManager.session())
         val owner = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, activeTracker = { tracker })
         LibraryStore.init(context, owner); owner.initialize(source)
         val ticket = owner.capture(); val target = LegacyTrackerTarget(tracker.service, tracker.key)
@@ -128,10 +131,14 @@ class LibraryHistoryRuntimeIntegrationTest {
         LibraryStore.confirmRemoteProgress(42, "COMPLETED", 5, ticket, delivery)
         assertEquals(before, LibraryStore.history.value)
         database.transaction(profile) { assertTrue(pendingLegacyProgress(target).isEmpty()); assertEquals(before, legacyLibraryState().history) }
+        } finally { secure.clear(); AuthManager.init(context) }
     }
 
     @Test fun anOldLocalAcknowledgmentCannotRemoveANewerClockOnTheSameEpisode() = runBlocking<Unit> {
-        val tracker = com.anilili.data.auth.TrackerSession(AccountService.ANILIST, "a".repeat(64), 1)
+        val secure = com.anilili.data.auth.SecureTokenStore(context)
+        secure.save("fixture-original-clock-owner"); AuthManager.init(context)
+        try {
+        val tracker = requireNotNull(AuthManager.session())
         val owner = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, activeTracker = { tracker })
         LibraryStore.init(context, owner); owner.initialize(source)
         val ticket = owner.capture(); val target = LegacyTrackerTarget(tracker.service, tracker.key)
@@ -145,6 +152,7 @@ class LibraryHistoryRuntimeIntegrationTest {
         LibraryStore.confirmRemoteProgress(42, "COMPLETED", 3, ticket, delivery)
         assertEquals(before, LibraryStore.history.value)
         database.transaction(profile) { assertTrue(pendingLegacyProgress(target).isEmpty()) }
+        } finally { secure.clear(); AuthManager.init(context) }
     }
 
     @Test fun actualFacadeCommitsSimklAloneAndItsAckSurvivesAPrimaryTrackerFenceWithoutChangingTheClock() = runBlocking<Unit> {
@@ -618,7 +626,7 @@ class LibraryHistoryRuntimeIntegrationTest {
                 val ticket = LibraryStore.captureWriteTicket()!!
                 val ani = AccountService.captureSession(AccountService.ANILIST)!!
                 val mal = AccountService.captureSession(AccountService.MAL)!!
-                LibraryStore.updateProgress(42, 3.0, 90, 100, ticket)
+                LibraryStore.updateProgress(42, 3.0, 90_000, 100_000, ticket)
                 assertTrue(LibraryStore.markEpisodeWatched(42, 3.0, 4.0, "Next", false, 12, ticket))
                 val targets = listOf(ani, mal).map { LegacyTrackerTarget(it.service, it.key) }
                 val deliveries = database.transaction(profile) {

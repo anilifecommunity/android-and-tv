@@ -50,6 +50,7 @@ class LegacyWatchedApprovalTest {
             assertEquals(before, legacyLibraryState())
             assertFalse(storageJson.encodeToString(MediaBackup.serializer(), exportMediaBackup(accountScope())).contains("watchedUpload-"))
         }
+        database.importLegacyProfile("other", LegacyMediaSnapshot(emptyMap()))
         database.transaction("other") { assertTrue(approvedLocalWatched(target).isEmpty()) }
     }
 
