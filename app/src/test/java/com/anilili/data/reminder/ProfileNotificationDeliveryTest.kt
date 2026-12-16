@@ -42,7 +42,7 @@ class ProfileNotificationManagerShadow : ShadowNotificationManager() {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 25, 35], manifest = Config.NONE, application = Application::class, shadows = [ProfileNotificationManagerShadow::class])
 class ProfileNotificationDeliveryTest {
-    private val context get() = RuntimeEnvironment.getApplication<Application>()
+    private val context get() = RuntimeEnvironment.getApplication()
     private val manager get() = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val profile get() = Profiles.storageProfileId
     @Before fun open() {
