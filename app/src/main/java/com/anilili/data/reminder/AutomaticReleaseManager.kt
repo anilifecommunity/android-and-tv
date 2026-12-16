@@ -187,6 +187,8 @@ class AutomaticReleaseReceiver : BroadcastReceiver() {
 
     companion object {
         internal suspend fun deliver(context: Context, intent: Intent) {
+            val profile = requireNotNull(intent.getStringExtra("profile"))
+            check(profile == com.anilili.data.profiles.Profiles.storageProfileId)
             AutomaticReleaseManager.init(context)
             AutomaticReleaseManager.markDelivered(intent.getStringExtra("releaseId"))
             ReleaseSyncScheduler.runNow(context)
@@ -201,13 +203,14 @@ class AutomaticReleaseReceiver : BroadcastReceiver() {
             val cover = intent.getStringExtra("cover")
             // A cold start re-arms this alarm a second before it is marked delivered, and a logged-in
             // user's AniList poll may already have announced the episode: either way, stay silent.
-            if (!EpisodeAlertLedger.claim(app, mediaId, episode, "local_alarm")) return
             val open = PendingIntent.getActivity(
                 app,
                 mediaId,
                 Intent(app, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra(Routes.EXTRA_ROUTE, Routes.detail(mediaId))
+                    putExtra(Routes.EXTRA_PROFILE, profile)
+                    data = android.net.Uri.parse("anilife-notification://${com.anilili.data.auth.trackerSessionKey(profile)}/episode/$mediaId/$episode")
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -222,21 +225,22 @@ class AutomaticReleaseReceiver : BroadcastReceiver() {
                 .setContentIntent(open)
                 .addAction(R.drawable.ic_notification, "View anime", open)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
                 .setGroup(AutomaticReleaseManager.CHANNEL_ID)
                 .setCategory(NotificationCompat.CATEGORY_EVENT)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .build()
-            val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.notify(EpisodeAlertLedger.TAG, EpisodeAlertLedger.notificationId(mediaId, episode), notification)
+            if (!EpisodeAlertLedger.postEpisode(app, profile, mediaId, episode, "local_alarm", true, notification)) return
             // Group summary so multiple release alerts collapse into one expandable entry.
-            manager.notify(
-                -1002,
+            EpisodeAlertLedger.postSummary(app, profile, "release", -1002,
                 NotificationCompat.Builder(app, AutomaticReleaseManager.CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle(app.getString(R.string.app_name))
                     .setContentIntent(open)
                     .setGroup(AutomaticReleaseManager.CHANNEL_ID)
                     .setGroupSummary(true)
+                    .setOnlyAlertOnce(true)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
                     .setAutoCancel(true)
                     .setCategory(NotificationCompat.CATEGORY_EVENT)
                     .build(),

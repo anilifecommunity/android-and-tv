@@ -339,6 +339,8 @@ object Profiles {
         removeFiles = { id, scopes ->
             ListProgressSyncWorker.cancelProfile(appContext, id)
             com.anilili.data.remote.SimklSyncWorker.cancelProfile(appContext, id)
+            com.anilili.data.reminder.EpisodeAlertLedger.deleteProfile(appContext, id)
+            com.anilili.data.reminder.AniListNotificationPushManager.clearDelivered(appContext, id)
             com.anilili.data.reading.ReadingProfileFiles.remove(appContext.filesDir, id, scopes) { _activeId.value }
             removeSavedProfileFiles(id)
         },
@@ -570,6 +572,7 @@ object Profiles {
                 // original owner; ambiguous old work is retained, never reassigned or cancelled.
                 ListProgressSyncWorker.cancelProfile(appContext, storageProfileId)
                 WatchNextManager.removeAll(appContext)
+                com.anilili.data.reminder.EpisodeAlertLedger.dismiss(appContext, storageProfileId)
                 // An empty commit also awaits older apply() writes to each outgoing file.
                 PROFILE_PREFS.forEach { name ->
                     if (!appContext.getSharedPreferences(name, Context.MODE_PRIVATE).edit().commit()) {

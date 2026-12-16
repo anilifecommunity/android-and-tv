@@ -275,6 +275,7 @@ import com.anilili.ui.components.glassEnabled
 class MainActivity : FragmentActivity() {
     private var inPictureInPicture by mutableStateOf(false)
     private var pendingRoute by mutableStateOf<String?>(null)
+    private var pendingRouteProfile by mutableStateOf<String?>(null)
     private var pendingLink by mutableStateOf<AnililiLink?>(null)
     private var pendingLocalVideo by mutableStateOf<String?>(null)
     private var pictureInPictureReady = false
@@ -314,6 +315,7 @@ class MainActivity : FragmentActivity() {
             false,
         )
         pendingRoute = intent.getStringExtra(Routes.EXTRA_ROUTE)
+        pendingRouteProfile = intent.getStringExtra(Routes.EXTRA_PROFILE)
         // Only a fresh activity: a recreated one was already taken where the link pointed.
         if (savedInstanceState == null) readLink(intent)
         else pendingLocalVideo = localVideoUri(this, savedInstanceState.getString("pendingLocalVideo"), "video/*")
@@ -376,13 +378,26 @@ class MainActivity : FragmentActivity() {
                             if (launchSplashGone) com.anilili.ui.profiles.ProfilesUi.markLaunchIntroDone()
                         }
                         Box(Modifier.fillMaxSize()) {
+                            val ownedRoute = Routes.routeForProfile(pendingRoute, pendingRouteProfile,
+                                com.anilili.data.profiles.Profiles.storageProfileId)
+                            LaunchedEffect(pendingRoute, pendingRouteProfile) {
+                                if (pendingRoute != null && ownedRoute == null) {
+                                    android.widget.Toast.makeText(this@MainActivity,
+                                        "This alert belongs to another profile. Switch profiles to open it.", android.widget.Toast.LENGTH_LONG).show()
+                                    intent.removeExtra(Routes.EXTRA_ROUTE); intent.removeExtra(Routes.EXTRA_PROFILE)
+                                    pendingRoute = null; pendingRouteProfile = null
+                                }
+                            }
                             MiruroRoot(
                                 inPictureInPicture = inPictureInPicture,
                                 onPictureInPictureReadyChanged = ::setPictureInPictureReady,
-                                pendingRoute = pendingRoute,
+                                pendingRoute = ownedRoute,
                                 onRouteConsumed = {
                                     if (pendingRoute?.startsWith("local-video/") == true) intent.removeExtra(Routes.EXTRA_ROUTE)
-                                    pendingRoute = null
+                                    if (pendingRouteProfile != null) {
+                                        intent.removeExtra(Routes.EXTRA_ROUTE); intent.removeExtra(Routes.EXTRA_PROFILE)
+                                    }
+                                    pendingRoute = null; pendingRouteProfile = null
                                 },
                                 pendingLink = pendingLink,
                                 onLinkConsumed = { pendingLink = null },
@@ -541,6 +556,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingRoute = intent.getStringExtra(Routes.EXTRA_ROUTE)
+        pendingRouteProfile = intent.getStringExtra(Routes.EXTRA_PROFILE)
         readLink(intent)
         startupIntentActionsPending = true
         // singleTop: a viewer who returns to a running app from the leanback home screen arrives

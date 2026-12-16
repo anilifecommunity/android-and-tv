@@ -173,6 +173,8 @@ class AiringReminderReceiver : BroadcastReceiver() {
 
     companion object {
         internal suspend fun deliver(context: Context, intent: Intent) {
+            val profile = requireNotNull(intent.getStringExtra("profile"))
+            check(profile == com.anilili.data.profiles.Profiles.storageProfileId)
             ReminderManager.init(context)
             ReminderManager.markDelivered(intent.getStringExtra("reminderId"))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -189,6 +191,8 @@ class AiringReminderReceiver : BroadcastReceiver() {
                 Intent(app, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                     putExtra(Routes.EXTRA_ROUTE, Routes.detail(mediaId))
+                    putExtra(Routes.EXTRA_PROFILE, profile)
+                    data = android.net.Uri.parse("anilife-notification://${com.anilili.data.auth.trackerSessionKey(profile)}/episode/$mediaId/$episode")
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -201,14 +205,14 @@ class AiringReminderReceiver : BroadcastReceiver() {
                 .setContentIntent(open)
                 .addAction(R.drawable.ic_notification, "Open details", open)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
                 .setGroup(ReminderManager.CHANNEL_ID)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .build()
             // Same key as the release alert, so "is out" replaces "airs soon" instead of sitting
             // beside it as a second row for one episode.
-            (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .notify(EpisodeAlertLedger.TAG, EpisodeAlertLedger.notificationId(mediaId, episode), notification)
+            EpisodeAlertLedger.postEpisode(app, profile, mediaId, episode, "reminder", false, notification)
         }
     }
 }

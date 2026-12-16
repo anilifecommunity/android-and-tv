@@ -169,6 +169,10 @@ object LibraryStore {
 
     internal fun captureWriteTicket(): LibraryWriteTicket? = nativeRuntime?.capture()
 
+    internal suspend fun requireOriginalAccount(ticket: LibraryWriteTicket) {
+        checkNotNull(nativeRuntime).inspect(ticket) { requireAccountScope(requireNotNull(ticket.account)) }
+    }
+
     internal suspend fun exportBackup(ticket: LibraryWriteTicket): MediaBackup =
         checkNotNull(nativeRuntime).inspect(ticket) { exportMediaBackup(accountScope()) }
 

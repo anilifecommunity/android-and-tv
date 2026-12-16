@@ -27,17 +27,27 @@ class ScheduledAlertWorker(context: Context, parameters: WorkerParameters) : Cor
             .putExtra("cover", inputData.getString("cover"))
             .putExtra("reminderId", inputData.getString("id"))
             .putExtra("releaseId", inputData.getString("id"))
-        val outcome = deliverOwnedScheduledAlert(inputData.getString("profile"),
+            .putExtra("profile", inputData.getString("profile"))
+        val profile = inputData.getString("profile")
+        return try {
+        val outcome = deliverOwnedScheduledAlert(profile,
             ready = { AppGraph.readyForBackgroundWork(applicationContext) }, activeProfile = { Profiles.storageProfileId }) {
-            if (kind == "reminder") AiringReminderReceiver.deliver(applicationContext, intent)
-            else AutomaticReleaseReceiver.deliver(applicationContext, intent)
+            Profiles.withActiveProfile(requireNotNull(profile)) {
+                if (kind == "reminder") AiringReminderReceiver.deliver(applicationContext, intent)
+                else AutomaticReleaseReceiver.deliver(applicationContext, intent)
+            }
         }
-        return when (outcome) {
+        when (outcome) {
             ScheduledAlertOutcome.RETRY_STARTUP -> Result.retry()
             // Historical alarms cannot adopt the active profile. Keep a readable receipt within
             // WorkManager's existing retention; expired notifications are not playback progress.
             ScheduledAlertOutcome.REVIEW_ORIGIN -> Result.failure(inputData)
             ScheduledAlertOutcome.DELIVERED -> Result.success()
+        }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            com.anilili.diagnostics.DiagnosticsLog.throwable("Scheduled notification remains pending", error)
+            if (profile != Profiles.storageProfileId) Result.failure(inputData) else Result.retry()
         }
     }
 
