@@ -640,6 +640,30 @@ object LibraryStore {
         }
     }
 
+    /** An explicit retry replaces just this wakeup's backoff; the native row remains its owner. */
+    internal suspend fun retryTrackerReviewItem(item: TrackerReviewItem, ticket: LibraryWriteTicket) {
+        when (item) {
+            is TrackerReviewItem.Episode -> if (item.delivery.target.service == LegacyProgressService.SIMKL) {
+                val session = com.anilili.data.auth.SimklAuthManager.session() ?: return
+                if (session.key != item.delivery.target.identity) return
+                val origin = com.anilili.data.remote.SimklWorkOrigin.forTicket(ticket, session) ?: return
+                val delivery = queuedSimklProgress(item.delivery.event.id, session.key, ticket) ?: return
+                com.anilili.data.remote.SimklSyncWorker.enqueueEvent(appContext, origin, delivery, replace = true)
+            } else {
+                val delivery = queuedProgress(item.delivery.event.id, ticket) ?: return
+                ListProgressSyncWorker.enqueueEvent(appContext, ticket.profile, delivery, replace = true)
+            }
+            is TrackerReviewItem.Choice -> {
+                val session = com.anilili.data.auth.SimklAuthManager.session() ?: return
+                if (session.key != item.intent.target.identity) return
+                val origin = com.anilili.data.remote.SimklWorkOrigin.forTicket(ticket, session) ?: return
+                val intent = queuedSimklIntent(item.intent.id, session.key, ticket) ?: return
+                com.anilili.data.remote.SimklSyncWorker.enqueueIntent(appContext, origin, intent, replace = true)
+            }
+            is TrackerReviewItem.Older -> error("Older updates require explicit account review")
+        }
+    }
+
     fun historyFor(anilistId: Int): HistoryEntry? = _history.value.firstOrNull { it.anilistId == anilistId }
 
     /**

@@ -18,7 +18,7 @@ internal fun validTrackerIntent(operation: String, value: String): Boolean = whe
     else -> false
 }
 
-private fun LocalEntity.trackerIntent(): LegacyTrackerIntent = value.let {
+internal fun LocalEntity.trackerIntent(): LegacyTrackerIntent = value.let {
     LegacyTrackerIntent(it.getValue("intentId").jsonPrimitive.content, it.getValue("animeId").jsonPrimitive.int,
         LegacyTrackerTarget(LegacyProgressService.valueOf(it.getValue("service").jsonPrimitive.content), it.getValue("identity").jsonPrimitive.content),
         it.getValue("operation").jsonPrimitive.content, it.getValue("value").jsonPrimitive.content,

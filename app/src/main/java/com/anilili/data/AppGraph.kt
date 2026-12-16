@@ -111,6 +111,7 @@ object AppGraph {
         legacyLibraryStartup
     }
     internal val mediaDatabase by lazy { MediaDatabase(applicationContext) }
+    internal val trackerReview by lazy { com.anilili.data.library.TrackerReviewStore(mediaDatabase, legacyLibraryRuntime) }
     internal val readingProgress by lazy { ReadingProgressStore(mediaDatabase) }
     internal val videoProgress by lazy { com.anilili.data.storage.VideoProgressStore(mediaDatabase) }
     internal val sourceLibrary by lazy { com.anilili.data.library.SourceLibraryStore(applicationContext, mediaDatabase) }

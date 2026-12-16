@@ -252,13 +252,13 @@ class ListProgressSyncWorker(
             enqueueScoped(context, Profiles.activeId.value ?: "default", tracker.service, tracker.key, anilistId, progress, totalEpisodes, null)
         }
 
-        internal fun enqueueEvent(context: Context, profile: String, delivery: LegacyProgressDelivery) {
+        internal fun enqueueEvent(context: Context, profile: String, delivery: LegacyProgressDelivery, replace: Boolean = false) {
             enqueueScoped(context, profile, requireNotNull(delivery.target.service.listService), delivery.target.identity, delivery.event.animeId,
-                delivery.event.progress, delivery.event.totalEpisodes, delivery.event.id)
+                delivery.event.progress, delivery.event.totalEpisodes, delivery.event.id, replace)
         }
 
         private fun enqueueScoped(context: Context, profile: String, service: AccountService, identity: String,
-            anilistId: Int, progress: Int, totalEpisodes: Int?, eventId: String?) {
+            anilistId: Int, progress: Int, totalEpisodes: Int?, eventId: String?, replace: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<ListProgressSyncWorker>()
                 .setInputData(
                     workDataOf(
@@ -282,7 +282,7 @@ class ListProgressSyncWorker(
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 "list-progress:$profile:${service.name}:$identity:${eventId ?: anilistId}",
-                if (eventId == null) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
+                if (eventId == null) ExistingWorkPolicy.APPEND_OR_REPLACE else if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                 request,
             )
             DiagnosticsLog.event(

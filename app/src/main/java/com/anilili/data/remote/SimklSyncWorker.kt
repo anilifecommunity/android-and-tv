@@ -298,18 +298,18 @@ class SimklSyncWorker(
             enqueueOwned(context, origin, anilistId, op, value)
         }
 
-        internal fun enqueueEvent(context: Context, origin: SimklWorkOrigin, delivery: LegacyProgressDelivery) {
+        internal fun enqueueEvent(context: Context, origin: SimklWorkOrigin, delivery: LegacyProgressDelivery, replace: Boolean = false) {
             require(delivery.target.service == LegacyProgressService.SIMKL && delivery.target.identity == origin.loginKey)
-            enqueueOwned(context, origin, delivery.event.animeId, OP_PROGRESS, delivery.event.progress.toString(), delivery.event.id)
+            enqueueOwned(context, origin, delivery.event.animeId, OP_PROGRESS, delivery.event.progress.toString(), delivery.event.id, replace = replace)
         }
 
-        internal fun enqueueIntent(context: Context, origin: SimklWorkOrigin, intent: LegacyTrackerIntent) {
+        internal fun enqueueIntent(context: Context, origin: SimklWorkOrigin, intent: LegacyTrackerIntent, replace: Boolean = false) {
             require(intent.target.service == LegacyProgressService.SIMKL && intent.target.identity == origin.loginKey)
-            enqueueOwned(context, origin, intent.animeId, intent.operation, intent.value, intentId = intent.id)
+            enqueueOwned(context, origin, intent.animeId, intent.operation, intent.value, intentId = intent.id, replace = replace)
         }
 
         private fun enqueueOwned(context: Context, origin: SimklWorkOrigin, anilistId: Int, op: String, value: String,
-            eventId: String? = null, intentId: String? = null) {
+            eventId: String? = null, intentId: String? = null, replace: Boolean = false) {
             val request = OneTimeWorkRequestBuilder<SimklSyncWorker>()
                 .setInputData(workDataOf(KEY_ANILIST_ID to anilistId, KEY_OP to op, KEY_VALUE to value,
                     KEY_PROFILE to origin.profile, KEY_SCOPE to origin.scopeKey, KEY_LOGIN to origin.loginKey,
@@ -325,7 +325,8 @@ class SimklSyncWorker(
                     intentId != null -> "simkl-choice:${origin.profile}:${origin.scopeKey}:${origin.loginKey}:$intentId"
                     else -> "simkl:${origin.profile}:${origin.scopeKey}:${origin.loginKey}:$anilistId"
                 },
-                if (eventId == null && intentId == null) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.KEEP,
+                if (eventId == null && intentId == null) ExistingWorkPolicy.APPEND_OR_REPLACE
+                else if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
                 request,
             )
             DiagnosticsLog.event(
