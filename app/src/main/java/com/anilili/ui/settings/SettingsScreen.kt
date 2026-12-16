@@ -464,6 +464,8 @@ fun SettingsScreen(
     var malImportJob by perScreen.malImportJob
     var loginService by perScreen.loginService
     var tvPairingVisible by perScreen.tvPairingVisible
+    var browserDeviceLinkVisible by perScreen.browserDeviceLinkVisible
+    var tvLocalPairingVisible by perScreen.tvLocalPairingVisible
     var diagnosticsMessage by perScreen.diagnosticsMessage
     var diagnosticsBusy by perScreen.diagnosticsBusy
     var diagnosticsDialogVisible by perScreen.diagnosticsDialogVisible
@@ -1020,6 +1022,16 @@ fun SettingsScreen(
 
     // Signing a television in from this phone — the same flow as the one on My List's sign-in card
     // and account sheet. It lived only there, and a viewer looking for it went to Settings first.
+    if (tvLocalPairingVisible) {
+        com.anilili.ui.pairing.TvPairingScreen(
+            onFinished = { tvLocalPairingVisible = false }, onCancel = { tvLocalPairingVisible = false })
+        return
+    }
+    if (browserDeviceLinkVisible) {
+        com.anilili.ui.pairing.BrowserDeviceLinkDialog(
+            onDismiss = { browserDeviceLinkVisible = false },
+            onUsePhonePairing = { browserDeviceLinkVisible = false; tvLocalPairingVisible = true })
+    }
     if (tvPairingVisible) {
         PhonePairingScreen(
             onFinished = { tvPairingVisible = false },
@@ -2484,6 +2496,10 @@ fun SettingsScreen(
                             onClick = { tvPairingVisible = true },
                         )
                     }
+                }
+                if (device.isTv) item(key = "Anilife browser device link") {
+                    MidnightSettingRow("Anilife account linking", description = "Linking options for this TV; guest use stays available",
+                        onClick = { browserDeviceLinkVisible = true })
                 }
                 item(key = "Sync episode progress") {
                     MidnightSettingSwitchRow(
@@ -4181,6 +4197,8 @@ private class SettingsScreenState {
     val malImportJob = mutableStateOf<Job?>(null)
     val loginService = mutableStateOf<AccountService?>(null)
     val tvPairingVisible = mutableStateOf(false)
+    val browserDeviceLinkVisible = mutableStateOf(false)
+    val tvLocalPairingVisible = mutableStateOf(false)
     val diagnosticsMessage = mutableStateOf<String?>(null)
     val diagnosticsBusy = mutableStateOf(false)
     val diagnosticsDialogVisible = mutableStateOf(false)

@@ -23,6 +23,7 @@ internal fun TrackerCompletionSettingRow(service: AccountService, connected: Boo
     var busy by remember(service) { mutableStateOf(false) }
     MidnightSettingSwitchRow("Send completions to ${service.label}", checked = checked,
         description = if (!connected) "Connect ${service.label} to enable completion updates"
+            else if (!master) "Enable Sync episode progress above to choose this destination"
             else "Send eligible watched episodes independently. Exact playback positions stay in Anilife.",
         enabled = connected && master && !busy, busy = busy,
         onCheckedChange = { enabled ->
