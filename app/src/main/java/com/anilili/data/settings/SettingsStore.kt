@@ -811,6 +811,16 @@ object SettingsStore {
     private val _autoSyncAniList = MutableStateFlow(true)
     val autoSyncAniList = _autoSyncAniList.asStateFlow()
 
+    private val _aniListCompletion = MutableStateFlow(false)
+    val aniListCompletion = _aniListCompletion.asStateFlow()
+    private val _malCompletion = MutableStateFlow(false)
+    val malCompletion = _malCompletion.asStateFlow()
+
+    internal fun completionEnabled(service: com.anilili.data.auth.AccountService): Boolean = autoSyncAniList.value && when (service) {
+        com.anilili.data.auth.AccountService.ANILIST -> aniListCompletion.value
+        com.anilili.data.auth.AccountService.MAL -> malCompletion.value
+    }
+
     private val _preferDub = MutableStateFlow(false)
     val preferDub = _preferDub.asStateFlow()
 
@@ -1424,6 +1434,7 @@ object SettingsStore {
             step("Settings migration failed") { migrateLegacyPreferences(context) }
             step("Layout migration failed") { store.edit(::migrateLayoutPreferences) }
             step("Content availability migration failed") { store.edit(::normalizeContentSelection) }
+            step("Tracker completion preferences migration failed") { store.edit { migrateTrackerCompletionPreferences(it) } }
             step("Hold-to-speed seed failed") { seedHoldToSpeedFromLegacyGestures() }
             var announcedReady = false
             store.data
@@ -1459,6 +1470,25 @@ object SettingsStore {
     }
     fun setPauseDetailsOverlay(value: Boolean) = save(PAUSE_DETAILS_OVERLAY, value, _pauseDetailsOverlay)
     fun setAutoSyncAniList(value: Boolean) = save(AUTO_SYNC, value, _autoSyncAniList)
+
+    internal suspend fun setTrackerCompletion(service: com.anilili.data.auth.AccountService, enabled: Boolean, expectedProfile: String) {
+        awaitLoaded()
+        val barrier = java.util.UUID.randomUUID().toString()
+        store.edit { prefs ->
+            check(expectedProfile == com.anilili.data.profiles.Profiles.storageProfileId) { "Tracker settings profile changed" }
+            prefs[if (service == com.anilili.data.auth.AccountService.ANILIST) ANILIST_COMPLETION else MAL_COMPLETION] = enabled
+            prefs[SETTINGS_WRITE_BARRIER] = barrier
+        }
+        awaitAppliedBarrier(barrier)
+        if (enabled) com.anilili.data.library.LibraryStore.resumePendingProgress()
+    }
+
+    /** Preserve the old primary's consent once; a newly linked second provider starts disabled. */
+    internal fun migrateTrackerCompletionPreferences(prefs: MutablePreferences,
+        legacyPrimary: com.anilili.data.auth.AccountService? = com.anilili.data.auth.AccountService.active) {
+        if (prefs[ANILIST_COMPLETION] == null) prefs[ANILIST_COMPLETION] = legacyPrimary == com.anilili.data.auth.AccountService.ANILIST
+        if (prefs[MAL_COMPLETION] == null) prefs[MAL_COMPLETION] = legacyPrimary == com.anilili.data.auth.AccountService.MAL
+    }
     fun setPreferDub(value: Boolean) = save(PREFER_DUB, value, _preferDub)
     fun setReleaseNotifications(value: Boolean) = save(RELEASE_NOTIFICATIONS, value, _releaseNotifications)
     fun setExtensionAutoUpdates(value: Boolean) = save(EXTENSION_AUTO_UPDATES, value, _extensionAutoUpdates)
@@ -2435,6 +2465,8 @@ object SettingsStore {
         _pictureInPicture.value = prefs[PICTURE_IN_PICTURE] ?: true
         _pauseDetailsOverlay.value = prefs[PAUSE_DETAILS_OVERLAY] ?: true
         _autoSyncAniList.value = prefs[AUTO_SYNC] ?: true
+        _aniListCompletion.value = prefs[ANILIST_COMPLETION] ?: false
+        _malCompletion.value = prefs[MAL_COMPLETION] ?: false
         _preferDub.value = prefs[PREFER_DUB] ?: false
         _releaseNotifications.value = prefs[RELEASE_NOTIFICATIONS] ?: true
         _extensionAutoUpdates.value = prefs[EXTENSION_AUTO_UPDATES] ?: true
@@ -2618,6 +2650,8 @@ object SettingsStore {
     private val PICTURE_IN_PICTURE = booleanPreferencesKey("picture_in_picture")
     private val PAUSE_DETAILS_OVERLAY = booleanPreferencesKey("pause_details_overlay")
     private val AUTO_SYNC = booleanPreferencesKey("auto_sync_anilist")
+    private val ANILIST_COMPLETION = booleanPreferencesKey("anilist_completion_enabled")
+    private val MAL_COMPLETION = booleanPreferencesKey("mal_completion_enabled")
     private val PREFER_DUB = booleanPreferencesKey("prefer_dub")
     private val RELEASE_NOTIFICATIONS = booleanPreferencesKey("release_notifications")
     private val EXTENSION_AUTO_UPDATES = booleanPreferencesKey("extension_auto_updates_v1")
@@ -2771,6 +2805,8 @@ object SettingsStore {
         PICTURE_IN_PICTURE,
         PAUSE_DETAILS_OVERLAY,
         AUTO_SYNC,
+        ANILIST_COMPLETION,
+        MAL_COMPLETION,
         PREFER_DUB,
         RELEASE_NOTIFICATIONS,
         EXTENSION_AUTO_UPDATES,

@@ -596,6 +596,112 @@ class LibraryHistoryRuntimeIntegrationTest {
         }
     }
 
+    private suspend fun <T> withBothCompletionChoices(action: suspend () -> T): T {
+        val states = listOf("_autoSyncAniList", "_aniListCompletion", "_malCompletion").map {
+            org.robolectric.util.ReflectionHelpers.getStaticField<kotlinx.coroutines.flow.MutableStateFlow<Boolean>>(
+                com.anilili.data.settings.SettingsStore::class.java, it)
+        }
+        val before = states.map { it.value }; states.forEach { it.value = true }
+        return try { action() } finally { states.zip(before).forEach { (state, value) -> state.value = value } }
+    }
+
+    @Test fun actualFacadeFansOutOneCompletionAndSecondaryFailureOrAckNeverChangesThePrimaryCacheOrPhysicalClock() = runBlocking<Unit> {
+        withBothCompletionChoices {
+            val aniStore = com.anilili.data.auth.SecureTokenStore(context)
+            val malStore = com.anilili.data.auth.SecureTokenStore(context, com.anilili.data.auth.SecureTokenStore.KEY_MAL_TOKENS)
+            aniStore.save("fixture-dual-anilist")
+            malStore.save(storageJson.encodeToString(com.anilili.data.auth.MalTokens("fixture-dual-mal", "fixture-dual-refresh",
+                System.currentTimeMillis() + 3_600_000)))
+            AuthManager.init(context); MalAuthManager.init(context, client)
+            try {
+                runtime.initialize(source)
+                val ticket = LibraryStore.captureWriteTicket()!!
+                val ani = AccountService.captureSession(AccountService.ANILIST)!!
+                val mal = AccountService.captureSession(AccountService.MAL)!!
+                LibraryStore.updateProgress(42, 3.0, 90, 100, ticket)
+                assertTrue(LibraryStore.markEpisodeWatched(42, 3.0, 4.0, "Next", false, 12, ticket))
+                val targets = listOf(ani, mal).map { LegacyTrackerTarget(it.service, it.key) }
+                val deliveries = database.transaction(profile) {
+                    assertEquals(1, animeLocalRoleRows("progress-event").size)
+                    targets.map { pendingLegacyProgress(it).single() }
+                }
+                assertEquals(deliveries[0].event.id, deliveries[1].event.id)
+                LibraryStore.accountRequest(ticket, targetSession = mal) {
+                    LibraryStore.retainProgress(deliveries[1], ticket, LegacyDeliveryState.UNMAPPED)
+                }
+                LibraryStore.accountRequest(ticket, targetSession = ani) {
+                    LibraryStore.confirmRemoteProgress(42, "CURRENT", 3, ticket, deliveries[0])
+                }
+                assertNull(LibraryStore.queuedProgress(deliveries[0].event.id, ticket, ani))
+                val blocked = LibraryStore.queuedProgress(deliveries[1].event.id, ticket, mal)!!
+                assertEquals(LegacyDeliveryState.UNMAPPED, blocked.state)
+                val beforeClock = LibraryStore.history.value
+                val beforeCache = LibraryStore.remoteStatuses.value
+                LibraryStore.accountRequest(ticket, targetSession = mal) { LibraryStore.retainProgress(blocked, ticket) }
+                val retried = LibraryStore.queuedProgress(blocked.event.id, ticket, mal)!!
+                LibraryStore.accountRequest(ticket, targetSession = mal) {
+                    LibraryStore.confirmRemoteProgress(42, "COMPLETED", 12, ticket, retried)
+                }
+                assertEquals(beforeClock, LibraryStore.history.value); assertEquals(beforeCache, LibraryStore.remoteStatuses.value)
+                assertEquals(4.0, LibraryStore.historyFor(42)!!.episodeNumber, 0.0)
+                database.transaction(profile) { assertTrue(animeLocalRoleRows("progress-event").isEmpty()) }
+            } finally { aniStore.clear(); malStore.clear(); AuthManager.init(context); MalAuthManager.init(context, client) }
+        }
+    }
+
+    @Test fun disconnectingOneProviderKeepsTheOthersOriginalDeliveryAndNeverImportsGuestSavedChoices() = runBlocking<Unit> {
+        withBothCompletionChoices {
+            val aniStore = com.anilili.data.auth.SecureTokenStore(context)
+            val malStore = com.anilili.data.auth.SecureTokenStore(context, com.anilili.data.auth.SecureTokenStore.KEY_MAL_TOKENS)
+            aniStore.save("fixture-disconnect-anilist")
+            malStore.save(storageJson.encodeToString(com.anilili.data.auth.MalTokens("fixture-disconnect-mal", "fixture-disconnect-refresh",
+                System.currentTimeMillis() + 3_600_000)))
+            AuthManager.init(context); MalAuthManager.init(context, client)
+            try {
+                runtime.initialize(source)
+                val first = LibraryStore.captureWriteTicket()!!
+                val mal = AccountService.captureSession(AccountService.MAL)!!
+                LibraryStore.setEpisodeWatched(42, 3.0, true, totalEpisodes = 12, ticket = first)
+                val target = LegacyTrackerTarget(mal.service, mal.key)
+                val event = database.transaction(profile) { pendingLegacyProgress(target).single() }
+                com.anilili.data.auth.AccountAdoption.logout(AccountService.ANILIST)
+                mal.requireCurrent(); assertNull(AccountService.captureSession(AccountService.ANILIST))
+                val current = LibraryStore.captureWriteTicket()!!
+                assertEquals(event, LibraryStore.queuedProgress(event.event.id, current, mal))
+                database.transaction(profile) { assertTrue(legacyLibraryState().pendingSavedSync.isEmpty()) }
+                LibraryStore.accountRequest(current, targetSession = mal) { LibraryStore.confirmRemoteProgress(42, "CURRENT", 3, current, event) }
+                assertNull(LibraryStore.queuedProgress(event.event.id, current, mal))
+            } finally { aniStore.clear(); malStore.clear(); AuthManager.init(context); MalAuthManager.init(context, client) }
+        }
+    }
+
+    @Test fun adoptingAniListKeepsAnExistingMalLoginAndGuestClocksWithoutAutomaticallyUploadingGuestLists() = runBlocking<Unit> {
+        withBothCompletionChoices {
+            val aniStore = com.anilili.data.auth.SecureTokenStore(context)
+            val malStore = com.anilili.data.auth.SecureTokenStore(context, com.anilili.data.auth.SecureTokenStore.KEY_MAL_TOKENS)
+            aniStore.clear()
+            malStore.save(storageJson.encodeToString(com.anilili.data.auth.MalTokens("fixture-existing-mal", "fixture-existing-refresh",
+                System.currentTimeMillis() + 3_600_000)))
+            AuthManager.init(context); MalAuthManager.init(context, client)
+            val aniConsent = org.robolectric.util.ReflectionHelpers.getStaticField<kotlinx.coroutines.flow.MutableStateFlow<Boolean>>(
+                com.anilili.data.settings.SettingsStore::class.java, "_aniListCompletion")
+            aniConsent.value = false
+            try {
+                runtime.initialize(source)
+                val before = LibraryStore.history.value
+                val mal = AccountService.captureSession(AccountService.MAL)!!
+                com.anilili.data.auth.AccountAdoption.adoptAniList("fixture-new-anilist")
+                mal.requireCurrent(); assertEquals(mal, AccountService.captureSession(AccountService.MAL))
+                assertNotNull(AccountService.captureSession(AccountService.ANILIST))
+                assertEquals(before, LibraryStore.history.value); assertFalse(com.anilili.data.settings.SettingsStore.aniListCompletion.value)
+                database.transaction(profile) {
+                    assertTrue(legacyLibraryState().pendingSavedSync.isEmpty())
+                    assertTrue(animeLocalRoleRows("progress-event").isEmpty())
+                }
+            } finally { aniStore.clear(); malStore.clear(); AuthManager.init(context); MalAuthManager.init(context, client) }
+        }
+    }
+
     @Test fun explicitAccountDeletionSupersedesOlderAutomaticProgressForOnlyThatLogin() = runBlocking<Unit> {
         com.anilili.data.auth.SecureTokenStore(context).save("fixture-explicit-removal-owner")
         AuthManager.init(context)

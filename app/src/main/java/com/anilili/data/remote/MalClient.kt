@@ -241,7 +241,7 @@ class MalClient(
     private suspend fun authed(url: String): Request.Builder {
         val context = kotlinx.coroutines.currentCoroutineContext()[com.anilili.data.auth.TrackerRequestContext]
         context?.requireCurrent()
-        val origin = if (context != null) context.session else com.anilili.data.auth.AccountService.captureSession()
+        val origin = if (context != null) context.session else com.anilili.data.auth.AccountService.captureSession(com.anilili.data.auth.AccountService.MAL)
         if ((context != null || origin != null) && origin?.service != com.anilili.data.auth.AccountService.MAL) throw com.anilili.data.storage.StaleAccountScopeException()
         origin?.requireCurrent()
         val token = accessTokenProvider() ?: error("Not logged in to MyAnimeList")

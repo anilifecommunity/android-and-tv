@@ -161,6 +161,9 @@ class TrackerReviewStoreTest {
     }
 
     @Test fun retryUsesTheMatchingLoginAndSchedulesOnlyAfterAnExactDurableChange() = runBlocking<Unit> {
+        val consent = org.robolectric.util.ReflectionHelpers.getStaticField<kotlinx.coroutines.flow.MutableStateFlow<Boolean>>(
+            com.anilili.data.settings.SettingsStore::class.java, "_aniListCompletion")
+        val previousConsent = consent.value; consent.value = true
         val sync = org.robolectric.util.ReflectionHelpers.getStaticField<kotlinx.coroutines.flow.MutableStateFlow<Boolean>>(
             com.anilili.data.settings.SettingsStore::class.java, "_autoSyncAniList")
         val previous = sync.value; sync.value = true
@@ -178,7 +181,7 @@ class TrackerReviewStoreTest {
             assertFalse(store.canRetry(item))
             try { store.retry(page, item); fail("Replacement login borrowed old work") } catch (_: IllegalStateException) {}
             assertEquals(1, scheduled)
-        } finally { sync.value = previous; secure.clear(); AuthManager.init(context) }
+        } finally { sync.value = previous; consent.value = previousConsent; secure.clear(); AuthManager.init(context) }
     }
 
     @Test fun ownedAndUnassignedOlderWorkStaySeparateAndDiscardCannotBeRecreatedByAWorkerReplay() = runBlocking<Unit> {

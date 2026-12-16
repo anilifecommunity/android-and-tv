@@ -288,22 +288,22 @@ object BackupManager {
         if (credentials == null) return AppliedCredentials(0, emptyList())
         var applied = 0
         val requested = when {
-            credentials.hasMalHandoff -> AccountService.MAL
             credentials.hasAniList -> AccountService.ANILIST
+            credentials.hasMalHandoff -> AccountService.MAL
             else -> null
         }
-        var approved: TrackerSession? = null
+        val approvedLogins = mutableMapOf<AccountService, TrackerSession>()
         val warnings = mutableListOf<String>()
-        // AniList and MyAnimeList are one-at-a-time, and adopting either drops the other, so a file
-        // should never carry both. If one somehow does, the MyAnimeList hand-off wins: it was
-        // deliberate enough to require a sign-in when the backup was written, and it expires.
+        // Each sealed provider handoff is independent. Only a successfully restored current
+        // primary can authorize this backup's subsequent primary saved/list choices.
         if (credentials.hasMalHandoff) {
             runCatching {
                 AccountAdoption.adoptMalCode(credentials.malCode!!, credentials.malVerifier!!, adoptDeviceLibrary)
             }.onSuccess {
                 applied++
-                approved = AccountService.captureSession()?.takeIf { it.service == AccountService.MAL }
+                AccountService.captureSession(AccountService.MAL)?.let { approvedLogins[AccountService.MAL] = it }
             }.onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 DiagnosticsLog.throwable("MAL hand-off from a backup was refused", error)
                 // The age is the useful part of the explanation: MAL never says whether a code was
                 // spent or simply expired, and "made four days ago" answers it better than either.
@@ -313,12 +313,16 @@ object BackupManager {
                 warnings += "MyAnimeList refused the sign-in in that backup.$age It works once " +
                     "and expires quickly — pair this device from your phone, or sign in here."
             }
-        } else if (credentials.hasAniList) {
+        }
+        if (credentials.hasAniList) {
             // The same path a paired phone's token takes on a television, so a restored login and
             // a paired one leave the device in exactly the same state.
             runCatching { AccountAdoption.adoptAniList(credentials.aniListToken!!, adoptDeviceLibrary) }
-                .onSuccess { applied++; approved = AccountService.captureSession()?.takeIf { it.service == AccountService.ANILIST } }
-                .onFailure { warnings += "AniList sign-in could not finish. Check the linked account before retrying." }
+                .onSuccess { applied++; AccountService.captureSession(AccountService.ANILIST)?.let { approvedLogins[AccountService.ANILIST] = it } }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    warnings += "AniList sign-in could not finish. Check the linked account before retrying."
+                }
         }
         if (credentials.hasOpenSubtitles) {
             runCatching { OpenSubtitlesAuthManager.adoptLogin(
@@ -327,6 +331,7 @@ object BackupManager {
             ) }.onSuccess { applied++ }
                 .onFailure { warnings += "OpenSubtitles sign-in could not finish. Sign in again in Settings." }
         }
+        val approved = requested?.let { approvedLogins[it] }?.takeIf { it == AccountService.captureSession() }
         return AppliedCredentials(applied, warnings, requested, approved)
     }
 

@@ -1311,7 +1311,7 @@ class AniListClient(
         val context = currentCoroutineContext()[com.anilili.data.auth.TrackerRequestContext]
         context?.requireCurrent()
         val origin = if (authenticated || context?.session?.service == AccountService.ANILIST) {
-            val session = if (context != null) context.session else AccountService.captureSession()
+            val session = if (context != null) context.session else AccountService.captureSession(AccountService.ANILIST)
             if (session?.service != AccountService.ANILIST) {
                 AnililiError.ACCOUNT_SESSION_EXPIRED.raise(AccountService.ANILIST.label)
             }

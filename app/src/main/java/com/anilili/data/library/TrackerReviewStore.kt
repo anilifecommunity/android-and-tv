@@ -92,11 +92,12 @@ internal class TrackerReviewStore(private val database: MediaDatabase, private v
 
     fun connectedTarget(service: LegacyProgressService): LegacyTrackerTarget? = if (targetLookup != null) targetLookup.invoke(service) else when (service) {
         LegacyProgressService.SIMKL -> SimklAuthManager.session()?.takeIf { it.profile == currentProfile() }?.let { LegacyTrackerTarget(service, it.key) }
-        else -> AccountService.captureSession()?.takeIf { it.service == service.listService }?.let { LegacyTrackerTarget(service, it.key) }
+        else -> service.listService?.let { AccountService.captureSession(it) }?.let { LegacyTrackerTarget(service, it.key) }
     }
 
     fun canRetry(item: TrackerReviewItem): Boolean = when (item) {
-        is TrackerReviewItem.Episode -> SettingsStore.autoSyncAniList.value && connectedTarget(item.delivery.target.service) == item.delivery.target
+        is TrackerReviewItem.Episode -> (item.delivery.target.service.listService?.let { SettingsStore.completionEnabled(it) }
+            ?: SettingsStore.autoSyncAniList.value) && connectedTarget(item.delivery.target.service) == item.delivery.target
         is TrackerReviewItem.Choice -> item.intent.target.service == LegacyProgressService.SIMKL &&
             item.intent.state != LegacyIntentState.PREPARED && connectedTarget(item.intent.target.service) == item.intent.target &&
             (item.intent.operation != "saved" || SettingsStore.syncSavedToAniList.value)

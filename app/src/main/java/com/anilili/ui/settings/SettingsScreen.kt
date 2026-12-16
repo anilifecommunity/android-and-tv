@@ -2452,7 +2452,7 @@ fun SettingsScreen(
                         title = "AniList",
                         description = when {
                             token != null -> "The active list service"
-                            malLoggedIn -> "Signing in switches list sync to AniList"
+                            malLoggedIn -> "Connect alongside MyAnimeList; choose completion updates below"
                             else -> "Your lists and episode progress, on every device"
                         },
                         connected = token != null,
@@ -2465,7 +2465,8 @@ fun SettingsScreen(
                         title = "MyAnimeList",
                         description = when {
                             malLoggedIn && token == null -> "The active list service"
-                            token != null -> "Signing in switches list sync to MyAnimeList"
+                            malLoggedIn -> "Connected alongside AniList; completion updates are independent"
+                            token != null -> "Connect alongside AniList; choose completion updates below"
                             else -> "Your lists and episode progress, on every device"
                         },
                         connected = malLoggedIn,
@@ -2492,6 +2493,10 @@ fun SettingsScreen(
                         onCheckedChange = SettingsStore::setAutoSyncAniList,
                     )
                 }
+                item(key = "AniList completion destination") { TrackerCompletionSettingRow(AccountService.ANILIST, token != null) }
+                item(key = "MAL completion destination") { TrackerCompletionSettingRow(AccountService.MAL, malLoggedIn) }
+                if (token != null) item(key = "Disconnect AniList") { TrackerDisconnectSettingRow(AccountService.ANILIST) { vm.loadIfLoggedIn() } }
+                if (malLoggedIn) item(key = "Disconnect MAL") { TrackerDisconnectSettingRow(AccountService.MAL) { vm.loadIfLoggedIn() } }
                 item(key = "Sync watchlist with Planning") {
                     MidnightSettingSwitchRow(
                         title = "Sync watchlist with Planning",
@@ -2504,6 +2509,7 @@ fun SettingsScreen(
                 item(key = "Simkl") { SimklSettingRow() }
                 item(key = "Pending tracker updates") { TrackerReviewSettingRow() }
                 item(key = "External-player results") { ExternalResultSettingRow() }
+                item(key = "Upload local watched marks") { LocalWatchedUploadSettingRow() }
                 if (malLoggedIn) {
                     item(key = "MyAnimeList tags as lists") {
                         MidnightSettingRow(

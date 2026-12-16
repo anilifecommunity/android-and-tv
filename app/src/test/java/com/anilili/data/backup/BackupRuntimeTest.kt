@@ -80,6 +80,55 @@ class BackupRuntimeTest {
         customLists = listOf(CustomList("Favourites", listOf(WatchlistEntry(42, "Saved", null)), 1)),
         searchHistory = listOf("saved query"))
 
+    @Test fun bothSealedProvidersRestoreIndependentlyWithoutBorrowingAnOldLoginOrUploadingGuestProgress() = runBlocking<Unit> {
+        val aniStore = com.anilili.data.auth.SecureTokenStore(context)
+        val malStore = com.anilili.data.auth.SecureTokenStore(context, com.anilili.data.auth.SecureTokenStore.KEY_MAL_TOKENS)
+        val originalAni = aniStore.load(); val originalMal = malStore.load()
+        try {
+            for (accepted in listOf(false, true)) {
+                var exchanges = 0
+                val mock = OkHttpClient.Builder().addInterceptor { chain ->
+                    exchanges++
+                    val form = chain.request().body as okhttp3.FormBody
+                    val fields = (0 until form.size).associate { form.name(it) to form.value(it) }
+                    assertEquals("https://localhost/", fields["redirect_uri"])
+                    Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(if (accepted) 200 else 400)
+                        .message("Fixture provider response").body((if (accepted)
+                            """{"access_token":"fixture-restored-mal","refresh_token":"fixture-restored-refresh","expires_in":3600}"""
+                            else """{"error":"invalid_grant"}""").toResponseBody()).build()
+                }.build()
+                try {
+                    runtime.changeTracker(requeueDeviceLists = false) {
+                        aniStore.save("fixture-prior-provider"); malStore.clear()
+                        AuthManager.init(context); MalAuthManager.init(context, mock)
+                    }
+                    val source = document().copy(settings = buildJsonObject {
+                        put("auto_sync_anilist", false); put("sync_saved_to_anilist", false)
+                        put("anilist_completion_enabled", true); put("mal_completion_enabled", true)
+                    })
+                    val sealed = source.copy(credentials = BackupCrypto.seal("K7M4-9QXR", storageJson.encodeToString(
+                        BackupCredentials.serializer(), BackupCredentials(aniListToken = "fixture-restored-anilist",
+                            malCode = "fixture-one-use-code", malVerifier = "v".repeat(64))), source.credentialAssociatedData()))
+                    val summary = withTimeout(15_000) { BackupManager.restore(sealed, "K7M4-9QXR") }
+                    assertEquals(1, exchanges); assertEquals(if (accepted) 2 else 1, summary.logins)
+                    assertEquals("fixture-restored-anilist", AuthManager.current())
+                    assertEquals(accepted, com.anilili.data.auth.AccountService.captureSession(com.anilili.data.auth.AccountService.MAL) != null)
+                    assertTrue(SettingsStore.aniListCompletion.value); assertTrue(SettingsStore.malCompletion.value)
+                    database.transaction(profile) {
+                        assertTrue(animeLocalRoleRows("progress-event").isEmpty())
+                        assertTrue(legacyLibraryState().pendingSavedSync.isEmpty())
+                    }
+                } finally { mock.connectionPool.evictAll(); mock.dispatcher.executorService.shutdownNow() }
+            }
+        } finally {
+            runtime.changeTracker(requeueDeviceLists = false) {
+                if (originalAni == null) aniStore.clear() else aniStore.save(originalAni)
+                if (originalMal == null) malStore.clear() else malStore.save(originalMal)
+                AuthManager.init(context); MalAuthManager.init(context, client)
+            }
+        }
+    }
+
     @Test fun refusedBackupLoginKeepsLocalRestoreButNeverQueuesItToThePreviousAccount() = runBlocking<Unit> {
         val secure = com.anilili.data.auth.SecureTokenStore(context)
         val previous = secure.load()

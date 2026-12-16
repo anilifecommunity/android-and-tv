@@ -34,7 +34,7 @@ internal object TrackerAccountVerifier {
             id = requireNotNull(account.id) { "Simkl did not confirm the signed-in account." }
             name = account.name; target = LegacyTrackerTarget(service, session.key); guard = session::requireCurrent
         } else {
-            val session = requireNotNull(AccountService.captureSession()?.takeIf { it.service == service.listService }) {
+            val session = requireNotNull(service.listService?.let { AccountService.captureSession(it) }) {
                 "Connect the original list service before reviewing this update."
             }
             val viewer = withTrackerSession(session) {

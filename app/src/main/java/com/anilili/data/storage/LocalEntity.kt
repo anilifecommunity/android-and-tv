@@ -102,10 +102,11 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
         if (collection in setOf(LocalCollection.LIST, LocalCollection.GROUP)) require("name" in value)
         if (collection == LocalCollection.PORTABLE_SETTING) validatePortableSetting(key, value.getValue("value"))
         if (collection == LocalCollection.LOCAL_SETTING) {
-            require(key in LOCAL_SETTING_KEYS || READER_FIT_SETTING.matches(key) || READER_MODE_SETTING.matches(key) || LIST_KINDS_SETTING.matches(key) || TRACKER_PROOF_SETTING.matches(key) || PHYSICAL_PROGRESS_SETTING.matches(key) || EXTERNAL_RETURN_SETTING.matches(key))
+            require(key in LOCAL_SETTING_KEYS || READER_FIT_SETTING.matches(key) || READER_MODE_SETTING.matches(key) || LIST_KINDS_SETTING.matches(key) || TRACKER_PROOF_SETTING.matches(key) || PHYSICAL_PROGRESS_SETTING.matches(key) || EXTERNAL_RETURN_SETTING.matches(key) || WATCHED_UPLOAD_SETTING.matches(key))
             if (TRACKER_PROOF_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.let { it.isString && TRACKER_KEY_PATTERN.matches(it.content) })
             if (PHYSICAL_PROGRESS_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.let { it.isString && it.content.toLongOrNull()?.let { generation -> generation >= 0 } == true })
             if (EXTERNAL_RETURN_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.let { it.isString && it.content == "applied" })
+            if (WATCHED_UPLOAD_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.let { it.isString && it.content == "approved" })
             if (key == "hiddenLibraryListIds") {
                 val ids = value.getValue("value").jsonArray
                 ids.forEach { require(it.jsonPrimitive.isString); validateLocalId(it.jsonPrimitive.content) }

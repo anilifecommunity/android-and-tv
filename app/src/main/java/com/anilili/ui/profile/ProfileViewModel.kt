@@ -185,11 +185,12 @@ class ProfileViewModel : ViewModel() {
     }
 
     fun logout() {
+        val service = AccountService.active ?: return
         loadJob?.cancel()
         loadJob = null
         _isRefreshing.value = false
         viewModelScope.launch {
-            try { AccountAdoption.logout(); _profile.value = null }
+            try { AccountAdoption.logout(service); loadIfLoggedIn() }
             catch (error: Exception) {
                 error.rethrowIfCancellation()
                 DiagnosticsLog.throwable("Signed-out library cleanup failed", error)

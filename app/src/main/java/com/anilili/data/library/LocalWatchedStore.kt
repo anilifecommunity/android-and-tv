@@ -139,6 +139,11 @@ object LocalWatchedStore {
 
     internal fun captureWriteTicket(): LibraryWriteTicket? = nativeRuntime?.capture()
 
+    internal fun retryApprovedUploads() {
+        failedThisSession.clear()
+        LibraryStore.refreshRemoteLibrary(force = true)
+    }
+
     suspend fun setWatched(entry: WatchedEntry, watched: Boolean, ticket: LibraryWriteTicket? = null) {
         val runtime = nativeRuntime
         if (runtime == null) return withContext(Dispatchers.IO) { setWatchedLegacy(entry, watched) }
@@ -237,21 +242,31 @@ object LocalWatchedStore {
             val status = entry.status?.uppercase() ?: return@mapNotNull null
             media.id to (status to entry.updatedAt * 1_000L)
         }.toMap()
-        val plan = plannedWatchedDelivery(local, remote)
-        val settled = local.filter { it.anilistId in plan.settled }
-        if (runtime == null && settled.isNotEmpty()) {
-            forgetLegacy(settled)
-            DiagnosticsLog.event("Local watched settled by ${service.label} titles=${plan.settled.size}")
+        val legacyPlan = plannedWatchedDelivery(local, remote)
+        val legacySettled = local.filter { it.anilistId in legacyPlan.settled }
+        if (runtime == null && legacySettled.isNotEmpty()) {
+            forgetLegacy(legacySettled)
+            DiagnosticsLog.event("Local watched settled by ${service.label} titles=${legacyPlan.settled.size}")
         }
-        if (plan.push.isEmpty() && (runtime == null || settled.isEmpty())) return
+        if (runtime == null && legacyPlan.push.isEmpty()) return
         scope.launch {
             // A refresh that lands while the previous batch is still being sent would only send the
             // same titles twice; the batch in flight ends in a refresh of its own.
             if (!pushMutex.tryLock()) return@launch
             try {
+                val tracker = captured?.tracker
+                val target = tracker?.takeIf { it.service == service }?.let { LegacyTrackerTarget(it.service, it.key) }
+                val approved = if (runtime == null) local else {
+                    if (target == null) return@launch
+                    runtime.inspect(requireNotNull(captured)) { approvedLocalWatched(target) }
+                }
+                val plan = plannedWatchedDelivery(approved, remote)
+                val settled = approved.filter { it.anilistId in plan.settled }
                 if (runtime != null) {
                     runtime.awaitReady(requireNotNull(captured))
-                    if (settled.isNotEmpty()) runtime.mutate(requireNotNull(captured)) { account -> settleLegacyWatched(account, settled) }
+                    if (settled.isNotEmpty()) runtime.mutate(requireNotNull(captured)) { account ->
+                        settleApprovedLocalWatched(account, requireNotNull(target), settled)
+                    }
                 }
                 val delivered = mutableListOf<WatchedEntry>()
                 plan.push.filterNot { it.anilistId in failedThisSession }.take(MAX_PUSHES_PER_RUN).forEach { entry ->
@@ -264,7 +279,7 @@ object LocalWatchedStore {
                                 val state = legacyLibraryState()
                                 replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == entry.anilistId } +
                                     RemoteListStatus(entry.anilistId, "COMPLETED"), state.remoteScores)
-                                settleLegacyWatched(account, listOf(entry))
+                                settleApprovedLocalWatched(account, requireNotNull(target), listOf(entry))
                             } else {
                                 LibraryStore.updateRemoteStatus(entry.anilistId, "COMPLETED")
                             }

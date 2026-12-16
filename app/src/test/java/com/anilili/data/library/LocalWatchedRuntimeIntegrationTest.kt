@@ -83,13 +83,33 @@ class LocalWatchedRuntimeIntegrationTest {
     }
 
     @Test fun alreadyConfirmedAccountMarkSettlesOnDiskWhileCatalogueOnlyMarkStaysLocal() = runBlocking<Unit> {
+        val secure = com.anilili.data.auth.SecureTokenStore(context)
+        secure.save("fixture-approved-watched-owner"); AuthManager.init(context)
+        try {
         val native = mark.copy(anilistId = -42, title = "Local catalogue")
         seed(listOf(mark, native))
+        val login = requireNotNull(AuthManager.session())
+        database.transaction(profile) { approveLocalWatchedUpload(accountScope(), LegacyTrackerTarget(login.service, login.key), listOf(mark)) }
         LocalWatchedStore.deliverToAccount(AccountService.ANILIST,
             listOf(MediaListEntry(status = "COMPLETED", updatedAt = 100, media = Media(42))))
         withTimeout(5000) { LocalWatchedStore.entries.first { rows -> rows.none { it.anilistId == 42 } } }
         assertEquals(listOf(native), stored().watched); assertEquals(listOf(native), LocalWatchedStore.entries.value)
         assertEquals(listOf(history), stored().history)
+        } finally { secure.clear(); AuthManager.init(context) }
+    }
+
+    @Test fun anUnapprovedGuestMarkIsNotUploadedOrSettledByAConnectedAccountsRefresh() = runBlocking<Unit> {
+        val secure = com.anilili.data.auth.SecureTokenStore(context)
+        secure.save("fixture-unapproved-watched-owner"); AuthManager.init(context)
+        try {
+            seed(listOf(mark))
+            val before = stored()
+            LocalWatchedStore.deliverToAccount(AccountService.ANILIST,
+                listOf(MediaListEntry(status = "COMPLETED", updatedAt = 100, media = Media(42))))
+            val owner = org.robolectric.util.ReflectionHelpers.getStaticField<CoroutineScope>(LocalWatchedStore::class.java, "scope")
+            withTimeout(5000) { owner.coroutineContext[Job]!!.children.toList().forEach { it.join() } }
+            assertEquals(before, stored()); assertEquals(listOf(mark), LocalWatchedStore.entries.value)
+        } finally { secure.clear(); AuthManager.init(context) }
     }
 
     @Test fun invalidMarkRollsBackEveryRelatedRowAndPublishesNoNewMark() = runBlocking<Unit> {

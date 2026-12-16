@@ -80,7 +80,8 @@ class ListProgressSyncWorker(
             // The original native event is untouched; don't cancel later links in this OS chain.
             return Result.success()
         }
-        val tracker = libraryTicket?.tracker ?: AccountService.captureSession()
+        val requestedService = inputData.getString(KEY_SERVICE)?.let { name -> AccountService.entries.firstOrNull { it.name == name } }
+        val tracker = requestedService?.let { AccountService.captureSession(it) }
         val profile = libraryTicket?.profile ?: (Profiles.activeId.value ?: "default")
         if (!matchesOrigin(inputData.getString(KEY_PROFILE), inputData.getString(KEY_SERVICE), inputData.getString(KEY_IDENTITY),
                 profile, tracker?.service?.name, tracker?.key)) {
@@ -89,14 +90,16 @@ class ListProgressSyncWorker(
             return Result.success()
         }
         val service = requireNotNull(tracker).service
-        if (!SettingsStore.autoSyncAniList.value) return Result.success()
+        if (!SettingsStore.completionEnabled(service)) return Result.success()
         if (eventId != null && !LibraryStore.usesNativeProgress) return Result.retry()
         var delivery: LegacyProgressDelivery? = null
 
         return try {
-            LibraryStore.accountRequest(libraryTicket) {
+            LibraryStore.accountRequest(libraryTicket, targetSession = tracker, deliveryGuard = {
+                if (!SettingsStore.completionEnabled(service)) throw StaleAccountScopeException()
+            }) {
                 if (eventId != null) {
-                    delivery = LibraryStore.queuedProgress(eventId, requireNotNull(libraryTicket)) ?: return@accountRequest
+                    delivery = LibraryStore.queuedProgress(eventId, requireNotNull(libraryTicket), tracker) ?: return@accountRequest
                     if (delivery?.state != LegacyDeliveryState.PENDING) return@accountRequest
                 }
                 val id = delivery?.event?.animeId ?: anilistId
@@ -124,7 +127,7 @@ class ListProgressSyncWorker(
                 val retained = delivery
                 val needsLogin = error.anililiFailure()?.error in setOf(AnililiError.ACCOUNT_SESSION_EXPIRED, AnililiError.ACCOUNT_SIGN_IN_REQUIRED)
                 if (retained != null && libraryTicket != null) {
-                    try { LibraryStore.accountRequest(libraryTicket) {
+                    try { LibraryStore.accountRequest(libraryTicket, targetSession = tracker) {
                         LibraryStore.retainProgress(retained, libraryTicket,
                             if (needsLogin) LegacyDeliveryState.RECONNECT else LegacyDeliveryState.PENDING)
                     } } catch (cancelled: CancellationException) { throw cancelled }

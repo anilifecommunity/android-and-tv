@@ -55,6 +55,63 @@ class TrackerSessionTest {
     private fun response(request: Request) = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
         .body("""{"access_token":"fixture-refreshed","refresh_token":"fixture-rotated","expires_in":3600}""".toResponseBody()).build()
 
+    @Test fun bothConnectedProvidersRetainIndependentSessionsAndActualRequestTokens() = runBlocking<Unit> {
+        aniList("fixture-anilist-destination")
+        mal(MalTokens("fixture-mal-destination", "fixture-mal-refresh", System.currentTimeMillis() + 3_600_000), clients.first())
+        val ani = requireNotNull(AccountService.captureSession(AccountService.ANILIST))
+        val mal = requireNotNull(AccountService.captureSession(AccountService.MAL))
+        assertEquals(ani, AccountService.captureSession())
+        assertEquals(setOf(ani, mal), AccountService.connectedSessions().toSet())
+        ani.requireCurrent(); mal.requireCurrent()
+        server.enqueue(MockResponse().setBody("""{"id":22,"name":"MAL destination"}"""))
+        val malApi = MalClient(client(), json, server.url("/v2").toString())
+        assertEquals(22, withTrackerSession(mal) { malApi.viewer() }.id)
+        assertEquals("Bearer fixture-mal-destination", withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }!!.getHeader("Authorization"))
+        server.enqueue(MockResponse().setBody("""{"data":{"Viewer":{"id":11,"name":"AniList destination"}}}"""))
+        val aniApi = AniListClient(client(), json, server.url("/graphql").toString())
+        assertEquals(11, requireNotNull(withTrackerSession(ani) { aniApi.viewer() }).id)
+        assertEquals("Bearer fixture-anilist-destination", withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }!!.getHeader("Authorization"))
+    }
+
+    @Test fun secondaryReplacementLogoutAndWrongProviderContextCannotBorrowAnotherProvidersCredential() = runBlocking<Unit> {
+        aniList("fixture-anilist-destination")
+        mal(MalTokens("fixture-mal-first", "fixture-mal-refresh", System.currentTimeMillis() + 3_600_000), clients.first())
+        val ani = requireNotNull(AccountService.captureSession(AccountService.ANILIST))
+        val oldMal = requireNotNull(AccountService.captureSession(AccountService.MAL))
+        mal(MalTokens("fixture-mal-replacement", "fixture-mal-next", System.currentTimeMillis() + 3_600_000), clients.first())
+        ani.requireCurrent()
+        try { withTrackerSession(oldMal) { fail("Old secondary login ran") }; fail("Old secondary login accepted") } catch (_: StaleAccountScopeException) {}
+        val currentMal = requireNotNull(AccountService.captureSession(AccountService.MAL))
+        val malApi = MalClient(client(), json, server.url("/v2").toString())
+        try { withTrackerSession(ani) { malApi.viewer() }; fail("MAL borrowed AniList context") } catch (_: StaleAccountScopeException) {}
+        try { withTrackerSession(null) { fail("Guest adopted a linked provider") }; fail("Guest request accepted") } catch (_: StaleAccountScopeException) {}
+        assertEquals(0, server.requestCount)
+        MalAuthManager.logout(); ani.requireCurrent()
+        try { currentMal.requireCurrent(); fail("Disconnected secondary session accepted") } catch (_: StaleAccountScopeException) {}
+        assertEquals(listOf(ani), AccountService.connectedSessions())
+    }
+
+    @Test fun disablingOneDestinationsAdmissionBeforeTransportKeepsItsEventUnsentAndDoesNotBlockTheOtherProvider() = runBlocking<Unit> {
+        aniList("fixture-independent-anilist")
+        mal(MalTokens("fixture-independent-mal", "fixture-independent-refresh", System.currentTimeMillis() + 3_600_000), clients.first())
+        val mal = requireNotNull(AccountService.captureSession(AccountService.MAL))
+        val ani = requireNotNull(AccountService.captureSession(AccountService.ANILIST))
+        val enabled = kotlinx.coroutines.flow.MutableStateFlow(true)
+        val queued = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val malApi = MalClient(client(), json, server.url("/v2").toString())
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { withTrackerSession(mal, admission = { if (!enabled.value) throw StaleAccountScopeException() }) {
+                queued.complete(Unit); release.await(); malApi.viewer()
+            } }
+        }
+        queued.await(); enabled.value = false; release.complete(Unit)
+        assertTrue(pending.await().exceptionOrNull() is StaleAccountScopeException)
+        assertEquals(0, server.requestCount)
+        server.enqueue(MockResponse().setBody("""{"data":{"Viewer":{"id":11,"name":"Unaffected destination"}}}"""))
+        assertEquals(11, requireNotNull(withTrackerSession(ani) { AniListClient(client(), json, server.url("/graphql").toString()).viewer() }).id)
+        assertEquals(1, server.requestCount)
+    }
+
     @Test fun aniListProgressRequiresTheActualMutationResponseBeforeAcknowledgingDelivery() = runBlocking<Unit> {
         aniList("fixture-progress-owner")
         var confirmedProgress = "1"

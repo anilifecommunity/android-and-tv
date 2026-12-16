@@ -71,8 +71,8 @@ sealed interface SimklSignIn {
 /**
  * Simkl sign-in (AUTH V2) for the tracker that runs alongside AniList, MyAnimeList or neither.
  *
- * Simkl is not one of the app's list services — [AccountService] still allows exactly one of
- * those. It only *receives* what the viewer does here: watched episodes, saves and status moves. So
+ * Simkl has its own connection and delivery target alongside the independent list providers.
+ * It receives what the viewer does here: watched episodes, saves and status moves. So
  * nothing about signing in or out of it touches the local library.
  *
  * The app is registered as a "Mobile, desktop & browser" client: there is no secret, and both
