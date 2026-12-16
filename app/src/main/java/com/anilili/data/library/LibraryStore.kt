@@ -169,6 +169,20 @@ object LibraryStore {
 
     internal fun captureWriteTicket(): LibraryWriteTicket? = nativeRuntime?.capture()
 
+    private fun scheduleWatchNext(entries: List<HistoryEntry> = emptyList(), removed: Collection<Int> = emptyList(),
+        clearMissing: Boolean = false, ticket: LibraryWriteTicket? = captureWriteTicket()) {
+        val runtime = nativeRuntime
+        val profile = ticket?.profile ?: com.anilili.data.profiles.Profiles.storageProfileId
+        scope.launch {
+            try {
+                WatchNextManager.reconcile(appContext, profile, entries, removed, clearMissing) {
+                    if (runtime != null) runtime.awaitReady(requireNotNull(ticket))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { DiagnosticsLog.throwable("TV launcher reconciliation did not finish", error) }
+        }
+    }
+
     internal suspend fun requireOriginalAccount(ticket: LibraryWriteTicket) {
         checkNotNull(nativeRuntime).inspect(ticket) { requireAccountScope(requireNotNull(ticket.account)) }
     }
@@ -200,13 +214,7 @@ object LibraryStore {
         if (applied == ExternalReturnApply.APPLIED) {
             if (!reviewed) resumePendingProgress(ticket)
             val row = historyFor(result.animeId)
-            scope.launch {
-                try {
-                    runtime.awaitReady(ticket)
-                    if (row == null) WatchNextManager.remove(appContext, result.animeId) else WatchNextManager.publish(appContext, row)
-                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                catch (error: Exception) { DiagnosticsLog.throwable("External result launcher update did not finish", error) }
-            }
+            scheduleWatchNext(entries = listOfNotNull(row), removed = if (row == null) listOf(result.animeId) else emptyList(), ticket = ticket)
         }
         return applied
     }
@@ -287,7 +295,7 @@ object LibraryStore {
         val seeded = _history.value.filter { it.fromRemote }.map { it.anilistId }
         val result = runtime.changeTracker(requeueDeviceLists, action)
         TasteStore.clearAccount()
-        seeded.filter { historyFor(it) == null }.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
+        scheduleWatchNext(removed = seeded, ticket = runtime.capture())
         return result
     }
 
@@ -336,11 +344,7 @@ object LibraryStore {
             upsertLegacyHistory(account, entry, automatic, privateSession)
         }
         val (captured, changed) = if (automatic && !entry.fromRemote) runtime.withPhysicalTicket(origin, ::write) else write(origin)
-        if (changed) historyFor(entry.anilistId)?.let { committed -> scope.launch {
-            try { runtime.awaitReady(captured); WatchNextManager.publish(appContext, committed) }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (error: Exception) { DiagnosticsLog.throwable("Continue Watching publication failed", error) }
-        } }
+        if (changed) historyFor(entry.anilistId)?.let { scheduleWatchNext(entries = listOf(it), ticket = captured) }
     }
 
     private fun upsertHistoryLegacy(entry: HistoryEntry, automatic: Boolean = false) {
@@ -360,7 +364,7 @@ object LibraryStore {
         persist(KEY_HISTORY, updated, HistoryEntry.serializer())
         // TV launchers surface in-progress titles in their Continue Watching row; publishing is
         // throttled inside the manager and a no-op off Android TV.
-        scope.launch { WatchNextManager.publish(appContext, stamped) }
+        scheduleWatchNext(entries = listOf(stamped))
     }
 
     /**
@@ -379,11 +383,7 @@ object LibraryStore {
             val (captured, changed) = runtime.withPhysicalTicket(origin) { current ->
                 current to runtime.checkpoint(anilistId, episodeNumber, positionMs, durationMs, com.anilili.data.privacy.IncognitoMode.on, current)
             }
-            if (changed) historyFor(anilistId)?.let { row -> scope.launch {
-                try { runtime.awaitReady(captured); WatchNextManager.publish(appContext, row) }
-                catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                catch (error: Exception) { DiagnosticsLog.throwable("Continue Watching position publication failed", error) }
-            } }
+            if (changed) historyFor(anilistId)?.let { scheduleWatchNext(entries = listOf(it), ticket = captured) }
             return
         }
         withContext(Dispatchers.IO) { updateProgressLegacy(anilistId, episodeNumber, positionMs, durationMs) }
@@ -439,7 +439,7 @@ object LibraryStore {
                 scope.launch {
                     try {
                         runtime.awaitReady(captured)
-                        if (row == null) WatchNextManager.remove(appContext, anilistId) else WatchNextManager.publish(appContext, row)
+                        scheduleWatchNext(entries = listOfNotNull(row), removed = if (row == null) listOf(anilistId) else emptyList(), ticket = captured)
                         if (seriesCompleted) { ReleaseSyncScheduler.runNow(appContext); retryPendingSavedSync() }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (error: Exception) { DiagnosticsLog.throwable("Episode completion follow-up failed", error) }
@@ -759,7 +759,7 @@ object LibraryStore {
         val removed = runtime.mutate(ticket ?: runtime.capture()) { account ->
             removeLegacyHistory(account, setOf(anilistId), if (dismiss) mapOf(anilistId to remoteProgress[anilistId]) else emptyMap())
         }
-        removed.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
+        scheduleWatchNext(removed = removed, ticket = ticket ?: runtime.capture())
     }
 
     private fun removeHistoryLegacy(anilistId: Int, dismissRemoteSeed: Boolean) {
@@ -768,7 +768,7 @@ object LibraryStore {
         val dismissals = if (dismissRemoteSeed && AccountService.active != null) dismissedRemoteHistory +
             (anilistId to DismissedRemoteRow(anilistId, remoteProgress[anilistId])) else dismissedRemoteHistory
         commitHistoryAndDismissals(updated, dismissals)
-        scope.launch { WatchNextManager.remove(appContext, anilistId) }
+        scheduleWatchNext(removed = listOf(anilistId))
     }
 
     suspend fun clearHistory(ticket: LibraryWriteTicket? = null) {
@@ -785,7 +785,7 @@ object LibraryStore {
             } else dismissedRemoteHistory
             commitHistoryAndDismissals(emptyList(), dismissals)
         }
-        scope.launch { WatchNextManager.removeAll(appContext) }
+        scheduleWatchNext(clearMissing = true, ticket = ticket ?: captureWriteTicket())
     }
 
     private fun commitHistoryAndDismissals(history: List<HistoryEntry>, dismissals: Map<Int, DismissedRemoteRow>) {
@@ -1151,7 +1151,7 @@ object LibraryStore {
                 try {
                     runtime.awaitReady(captured)
                     CustomListStore.pushAfterHydration()
-                    result.finishedElsewhere.forEach { id -> WatchNextManager.remove(appContext, id) }
+                    scheduleWatchNext(removed = result.finishedElsewhere, ticket = captured)
                     TasteStore.recordAccount(entries)
                     service?.let { LocalWatchedStore.deliverToAccount(it, entries, captured) }
                     if (syncSaves) ReleaseSyncScheduler.runNow(appContext)
@@ -1239,7 +1239,7 @@ object LibraryStore {
             )
             // Not dismissed: a dismissal is for a row the viewer removed, and stamping one here
             // would keep a rewatch begun on the account from ever coming back.
-            result.finishedElsewhere.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
+            scheduleWatchNext(removed = result.finishedElsewhere)
         }
         remoteProgress = result.remoteProgress
         // A row the viewer removed here stays removed until another device moves the account past
@@ -1286,7 +1286,7 @@ object LibraryStore {
                 val row = legacyLibraryState().history.firstOrNull { it.anilistId == anilistId }
                 if (row == null || row.episodeNumber > progress) emptySet() else removeLegacyHistory(account, setOf(anilistId))
             }
-            removed.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
+            scheduleWatchNext(removed = removed, ticket = ticket ?: runtime.capture())
             return
         }
         val row = historyFor(anilistId) ?: return
@@ -1324,11 +1324,7 @@ object LibraryStore {
             if (status == "COMPLETED" && row != null && row.episodeNumber <= progress && ownsContinue)
                 removeLegacyHistory(account, setOf(anilistId)) else emptySet()
         }
-        if (removed.isNotEmpty()) scope.launch {
-            try { runtime.awaitReady(captured); removed.forEach { WatchNextManager.remove(appContext, it) } }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (error: Exception) { DiagnosticsLog.throwable("Confirmed progress publication failed", error) }
-        }
+        if (removed.isNotEmpty()) scheduleWatchNext(removed = removed, ticket = captured)
     }
 
     /** Record a score the account has just confirmed, so every screen shows it before the next read. */
@@ -1430,7 +1426,7 @@ object LibraryStore {
         scope.launch {
             try {
                 runtime.awaitReady(captured)
-                cleanup.first.forEach { WatchNextManager.remove(appContext, it) }
+                scheduleWatchNext(removed = cleanup.first, ticket = captured)
                 if (cleanup.second) {
                     ReleaseSyncScheduler.runNow(appContext)
                 }
@@ -1519,7 +1515,7 @@ object LibraryStore {
                 seeded
             }
             TasteStore.clearAccount()
-            seeded.forEach { id -> scope.launch { WatchNextManager.remove(appContext, id) } }
+            scheduleWatchNext(removed = seeded, ticket = captured)
             return
         }
         withContext(Dispatchers.IO) { clearRemoteLibraryLegacy() }
