@@ -12,10 +12,14 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.anilili.data.AppGraph
 import com.anilili.data.auth.SimklAuthManager
+import com.anilili.data.auth.withSimklSession
+import com.anilili.data.storage.*
 import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.ui.rethrowIfCancellation
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
  * What the Simkl tracker is told, and the one place that decides whether it is told anything.
@@ -65,7 +69,8 @@ object SimklTracker {
  * Each title has one serial chain, so a save, a status move and an episode reach Simkl in the order
  * they happened. Different titles may run side by side; [SimklClient] spaces their writes.
  *
- * A Simkl sign-out while work is queued drops it rather than holding it for a later account.
+ * An old or blocked scheduling signal is acknowledged only after its safe operation and original
+ * ownership have a durable review receipt. It is never assigned to the login that happens to run it.
  */
 class SimklSyncWorker(
     context: Context,
@@ -74,23 +79,50 @@ class SimklSyncWorker(
 
     override suspend fun doWork(): Result {
         if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
+        return try { runOwnedWork() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            DiagnosticsLog.throwable("Simkl work could not settle; retaining its scheduling signal", error)
+            Result.retry()
+        }
+    }
+
+    private suspend fun runOwnedWork(): Result {
+        // Includes discard tombstones: a process death before WorkManager's ACK cannot resurrect it.
+        if (AppGraph.mediaDatabase.trackerWorkReceipt(id.toString()) != null) return Result.success()
         val anilistId = inputData.getInt(KEY_ANILIST_ID, 0)
         val op = inputData.getString(KEY_OP).orEmpty()
         val value = inputData.getString(KEY_VALUE).orEmpty()
-        if (anilistId <= 0 || op.isEmpty()) return Result.failure()
-        if (!SimklAuthManager.isLoggedIn) {
-            log("abandoned", anilistId, op, value, "signed_out")
+        val origin = runCatching {
+            SimklWorkOrigin(requireNotNull(inputData.getString(KEY_PROFILE)),
+                requireNotNull(inputData.getString(KEY_SCOPE)), requireNotNull(inputData.getString(KEY_LOGIN)))
+        }.getOrNull()
+        val valid = validOperation(anilistId, op, value)
+        val receipt = TrackerWorkReceipt(id.toString(), origin?.profile, origin?.scopeKey, origin?.loginKey, buildJsonObject {
+            put("service", "SIMKL"); put("animeId", anilistId)
+            // Invalid arbitrary strings are not diagnostic or recovery payloads.
+            put("op", op.takeIf { it in setOf(OP_PROGRESS, OP_STATUS, OP_SAVED, OP_REMOVE) } ?: "unknown")
+            put("value", if (valid) value else ""); put("valid", valid)
+        })
+        suspend fun retain(reason: TrackerWorkReason): Result {
+            AppGraph.mediaDatabase.retainTrackerWork(receipt, reason)
+            log("review", anilistId, if (valid) op else "invalid", "", reason.name)
             return Result.success()
         }
+        if (!valid) return retain(TrackerWorkReason.INVALID_INPUT)
+        if (origin == null) return retain(TrackerWorkReason.UNKNOWN_ORIGIN)
+        val session = SimklAuthManager.session() ?: return retain(TrackerWorkReason.SIGNED_OUT)
+        if (origin != SimklWorkOrigin.capture()) return retain(TrackerWorkReason.ORIGIN_CHANGED)
         return try {
-            val outcome = deliver(anilistId, op, value)
-            log(outcome, anilistId, op, value)
-            Result.success()
+            val outcome = withSimklSession(session, origin::requireCurrent) { deliver(anilistId, op, value) }
+            if (outcome.startsWith("not_found")) retain(TrackerWorkReason.UNMAPPED)
+            else { log(outcome, anilistId, op, ""); Result.success() }
         } catch (error: CancellationException) {
             throw error
+        } catch (_: StaleAccountScopeException) {
+            retain(TrackerWorkReason.ORIGIN_CHANGED)
         } catch (error: SimklSignedOutException) {
-            log("abandoned", anilistId, op, value, "signed_out")
-            Result.success()
+            retain(TrackerWorkReason.SIGNED_OUT)
         } catch (error: Exception) {
             val retryable = (error as? SimklHttpException)?.retryable ?: true
             DiagnosticsLog.throwable(
@@ -100,10 +132,8 @@ class SimklSyncWorker(
             if (retryable && runAttemptCount + 1 < MAX_ATTEMPTS) {
                 Result.retry()
             } else {
-                // Consumed, not failed: a failed link would cancel everything queued behind it for
-                // this title, and a later episode carries the earlier ones anyway.
-                log("exhausted", anilistId, op, value)
-                Result.success()
+                // Keep APPEND chains moving only after the operation is durably accounted for.
+                retain(if (retryable) TrackerWorkReason.RETRY_LIMIT else TrackerWorkReason.REJECTED)
             }
         }
     }
@@ -163,18 +193,25 @@ class SimklSyncWorker(
         private const val KEY_ANILIST_ID = "anilist_id"
         private const val KEY_OP = "op"
         private const val KEY_VALUE = "value"
+        private const val KEY_PROFILE = "profile"
+        private const val KEY_SCOPE = "scope_key"
+        private const val KEY_LOGIN = "login_key"
         private const val MAX_ATTEMPTS = 6
         private const val TAG = "simkl-sync"
 
         internal fun enqueue(context: Context, anilistId: Int, op: String, value: String) {
+            require(validOperation(anilistId, op, value))
+            val origin = SimklWorkOrigin.capture() ?: return
             val request = OneTimeWorkRequestBuilder<SimklSyncWorker>()
-                .setInputData(workDataOf(KEY_ANILIST_ID to anilistId, KEY_OP to op, KEY_VALUE to value))
+                .setInputData(workDataOf(KEY_ANILIST_ID to anilistId, KEY_OP to op, KEY_VALUE to value,
+                    KEY_PROFILE to origin.profile, KEY_SCOPE to origin.scopeKey, KEY_LOGIN to origin.loginKey))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .addTag(TAG)
+                .addTag(profileTag(origin.profile))
                 .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-                "simkl:$anilistId",
+                "simkl:${origin.profile}:${origin.scopeKey}:${origin.loginKey}:$anilistId",
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
                 request,
             )
@@ -185,9 +222,20 @@ class SimklSyncWorker(
             )
         }
 
-        /** Drops every queued update; used when the person signed in is about to change. */
-        fun cancelAll(context: Context) {
-            WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag(TAG).result.get()
+        internal fun validOperation(anilistId: Int, op: String, value: String): Boolean = anilistId > 0 && when (op) {
+            OP_PROGRESS -> value.toIntOrNull()?.let { it > 0 } == true
+            OP_STATUS -> value in setOf("CURRENT", "REPEATING", "PLANNING", "PAUSED", "DROPPED", "COMPLETED")
+            OP_SAVED -> value == "true" || value == "false"
+            OP_REMOVE -> value.isEmpty()
+            else -> false
+        }
+
+        private fun profileTag(profile: String) = "$TAG-profile:$profile"
+
+        /** Explicit profile deletion only. Switching and disconnecting do not discard queued work. */
+        internal fun cancelProfile(context: Context, profile: String) {
+            validateLocalId(profile)
+            WorkManager.getInstance(context.applicationContext).cancelAllWorkByTag(profileTag(profile)).result.get()
         }
     }
 }

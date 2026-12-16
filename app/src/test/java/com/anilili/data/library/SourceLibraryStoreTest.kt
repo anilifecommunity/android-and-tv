@@ -468,9 +468,10 @@ class SourceLibraryStoreTest {
         VideoProgressStore(database).save(account, ref, "unit", 1234, 9999, false)
         database.writableDatabase.execSQL("DROP TABLE source_bindings")
         database.writableDatabase.execSQL("DROP TABLE anime_local")
+        database.writableDatabase.execSQL("DROP TABLE tracker_work_review")
         database.writableDatabase.version = 6
         database.close(); database = MediaDatabase(context, "source-library.db"); store = SourceLibraryStore(context, database)
-        assertEquals(11, database.readableDatabase.version)
+        assertEquals(12, database.readableDatabase.version)
         assertEquals(1234L, VideoProgressStore(database).get(account, ref, "unit")!!.positionMs)
         database.transaction("profile") {
             assertEquals(row, entity(LocalCollection.LIBRARY, row.key))

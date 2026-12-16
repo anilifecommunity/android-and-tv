@@ -53,12 +53,12 @@ internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 
 private val ORDERED_COLLECTIONS = setOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER, LocalCollection.LIST, LocalCollection.LIST_MEMBER)
 private class AtomicChange<T>(val value: T, val changed: Boolean, val library: Boolean = false,
-    val legacyProfile: String? = null, val forgetLegacyProfile: Boolean = false)
+    val legacyProfile: String? = null, val forgetLegacyProfile: Boolean = false, val trackerReview: Boolean = false)
 internal class LibraryMembershipRow(val key: String, val parentId: String, val target: MediaTarget)
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
 internal class MediaDatabase(context: Context, name: String = "anilife-media.db") : SQLiteOpenHelper(
-    context, name, null, 11,
+    context, name, null, 12,
     { throw SQLiteDatabaseCorruptException("Corrupt media database preserved for recovery") },
 ) {
     private val mutex = Mutex()
@@ -70,6 +70,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     internal val legacyChanges = _legacyChanges.asStateFlow()
     private val _registryChanges = MutableStateFlow(0L)
     internal val registryChanges = _registryChanges.asStateFlow()
+    private val _trackerReviewChanges = MutableStateFlow(0L)
+    internal val trackerReviewChanges = _trackerReviewChanges.asStateFlow()
 
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -86,10 +88,11 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         db.execSQL("CREATE TABLE migration_state (profile_id TEXT NOT NULL, name TEXT NOT NULL, source_sha256 TEXT NOT NULL, completed_at INTEGER NOT NULL, PRIMARY KEY(profile_id, name))")
         createExtensionTables(db)
         createExtensionInstallationTables(db)
+        createTrackerWorkReviewTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..10 && newVersion == 11) { "Unsupported media database upgrade $oldVersion to $newVersion" }
+        check(oldVersion in 1..11 && newVersion == 12) { "Unsupported media database upgrade $oldVersion to $newVersion" }
         if (oldVersion < 2) createExtensionTables(db)
         if (oldVersion < 3) createExtensionInstallationTables(db)
         if (oldVersion < 4) createCollection(db, LocalCollection.READING_POSITION)
@@ -128,7 +131,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             createCollectionOrderIndex(db, collection)
         }
         if (oldVersion < 10) createCollection(db, LocalCollection.ANIME_LOCAL)
-        else {
+        else if (oldVersion < 11) {
             db.execSQL("ALTER TABLE anime_local ADD COLUMN resume_ordinal REAL")
             db.query("anime_local", arrayOf("profile_id", "scope", "entity_key", "payload"), null, null, null, null, null).use { rows ->
                 while (rows.moveToNext()) {
@@ -140,6 +143,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
             createAnimeResumeIndex(db)
         }
+        createTrackerWorkReviewTable(db)
     }
 
     private fun createCollection(db: SQLiteDatabase, collection: LocalCollection) {
@@ -234,7 +238,9 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 removed += db.delete(table, "profile_id=?", arrayOf(profileId))
             }
             check((activeProfile() ?: "default") != profileId) { "Profile became active" }
-            AtomicChange(removed, removed > 0, removed > 0, profileId, forgetLegacyProfile = true)
+            val reviewRemoved = db.delete("tracker_work_review", "profile_id=?", arrayOf(profileId))
+            AtomicChange(removed + reviewRemoved, removed > 0, removed > 0, profileId,
+                forgetLegacyProfile = true, trackerReview = reviewRemoved > 0)
         }
     }
 
@@ -254,6 +260,10 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     internal suspend fun <T> registryTransaction(write: Boolean = false, block: SQLiteDatabase.() -> T): T =
         atomic(registryWrite = write) { db -> AtomicChange(db.block(), write) }
 
+    /** Recovery receipts are device-local, not library, cloud or extension-registry mutations. */
+    internal suspend fun <T> trackerReviewTransaction(block: SQLiteDatabase.() -> TrackerReviewChange<T>): T =
+        atomic { db -> block(db).let { AtomicChange(it.value, false, trackerReview = it.changed) } }
+
     private suspend fun <T> atomic(registryWrite: Boolean = false, block: (SQLiteDatabase) -> AtomicChange<T>): T = withContext(Dispatchers.IO) {
         mutex.withLock {
             val db = writableDatabase
@@ -263,6 +273,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             var libraryChanged = false
             var legacyProfile: String? = null
             var forgetLegacyProfile = false
+            var trackerReviewChanged = false
             var failure: Throwable? = null
             try {
                 val result = block(db)
@@ -270,6 +281,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 libraryChanged = result.library
                 legacyProfile = result.legacyProfile
                 forgetLegacyProfile = result.forgetLegacyProfile
+                trackerReviewChanged = result.trackerReview
                 db.setTransactionSuccessful()
                 committed = true
                 result.value
@@ -292,6 +304,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                     }
                     if (registryWrite) _registryChanges.value += 1
                 }
+                if (committed && trackerReviewChanged) _trackerReviewChanges.value += 1
             }
         }
     }

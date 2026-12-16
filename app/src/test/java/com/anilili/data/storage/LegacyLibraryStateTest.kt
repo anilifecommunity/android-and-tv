@@ -145,10 +145,11 @@ class LegacyLibraryStateTest {
         database.writableDatabase.apply {
             execSQL("DROP TABLE anime_local")
             delete("migration_state", "name=?", arrayOf(LEGACY_RICH_MIGRATION))
+            execSQL("DROP TABLE tracker_work_review")
             version = 9
         }
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
-        assertEquals(11, database.readableDatabase.version)
+        assertEquals(12, database.readableDatabase.version)
     }
 
     @Test fun schemaNineCompletionRequiresVerifiedRichUpgradeAndPreservesOriginalDigest() = runBlocking<Unit> {

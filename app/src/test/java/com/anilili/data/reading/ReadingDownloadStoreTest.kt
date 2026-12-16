@@ -180,12 +180,13 @@ class ReadingDownloadStoreTest {
         database.writableDatabase.execSQL("DROP TABLE reading_downloads")
         database.writableDatabase.execSQL("DROP TABLE source_bindings")
         database.writableDatabase.execSQL("DROP TABLE anime_local")
+        database.writableDatabase.execSQL("DROP TABLE tracker_work_review")
         database.writableDatabase.version = 4
         database.close(); database = MediaDatabase(context, "reading-downloads.db"); store = ReadingDownloadStore(database)
         assertEquals(account, database.accountScope("profile"))
         assertEquals(5, ReadingProgressStore(database).get("profile", ref(), "chapter")!!.position)
         store.putMany(account, listOf(record()))
-        assertEquals(1L, store.count(account)); assertEquals(11, database.writableDatabase.version)
+        assertEquals(1L, store.count(account)); assertEquals(12, database.writableDatabase.version)
     }
 
     @Test fun cleanupAttemptsAreAccountScopedAndNeverOverwriteDeletedOrReplacedRecords() = runBlocking<Unit> {
@@ -228,6 +229,7 @@ class ReadingDownloadStoreTest {
             execSQL("CREATE INDEX reading_downloads_status ON reading_downloads(profile_id, scope, download_status, kind)")
             execSQL("DROP TABLE source_bindings")
             execSQL("DROP TABLE anime_local")
+            execSQL("DROP TABLE tracker_work_review")
             version = 5
         }
         database.close(); database = MediaDatabase(context, "reading-downloads.db"); store = ReadingDownloadStore(database)
@@ -238,7 +240,7 @@ class ReadingDownloadStoreTest {
         database.readableDatabase.rawQuery("EXPLAIN QUERY PLAN SELECT payload FROM reading_downloads WHERE profile_id=? AND scope=? AND download_status='done' AND cleanup_pending=1 ORDER BY cleanup_attempted_at, created_at, entity_key LIMIT 100", arrayOf("profile", account.binding!!.scope)).use {
             assertTrue(it.moveToFirst()); assertTrue(it.getString(3).contains("reading_downloads_cleanup"))
         }
-        assertEquals(11, database.readableDatabase.version)
+        assertEquals(12, database.readableDatabase.version)
     }
 
     @Test fun malformedModesCountersPathsCredentialsAndRemoteWritesAreRejected() = runBlocking<Unit> {

@@ -180,6 +180,7 @@ class LegacyPlaybackCheckpointTest {
             execSQL("CREATE INDEX anime_local_media ON anime_local(profile_id,scope,kind,media_key)")
             for (row in rows) execSQL("INSERT INTO anime_local VALUES(?,?,?,?,?,?,?,?)",
                 arrayOf<Any?>("profile", "guest", row.key, row.ref?.kind?.name, row.ref?.mediaKey, row.parentId, row.value.toString(), 1L))
+            execSQL("DROP TABLE tracker_work_review")
             version = 10
         }
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name)
@@ -190,7 +191,7 @@ class LegacyPlaybackCheckpointTest {
         val before = database.transaction("profile") { legacyLibraryState() }
         val rows = database.transaction("profile") { animeLocalRows(null) }
         schemaTen()
-        assertEquals(11, database.readableDatabase.version)
+        assertEquals(12, database.readableDatabase.version)
         database.transaction("profile") {
             assertEquals(before, legacyLibraryState()); assertEquals(rows.toSet(), animeLocalRows(null).toSet())
             assertEquals(listOf("10", "2"), animeResumeRows(ref).map { it.value.getValue("resumeKey").jsonPrimitive.content })

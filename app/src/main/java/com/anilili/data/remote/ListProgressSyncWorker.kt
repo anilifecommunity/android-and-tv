@@ -22,6 +22,8 @@ import com.anilili.errors.anililiFailure
 import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.ui.rethrowIfCancellation
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.concurrent.TimeUnit
 
 /**
@@ -55,19 +57,35 @@ class ListProgressSyncWorker(
         val progress = inputData.getInt(KEY_PROGRESS, 0)
         val storedTotal = inputData.getInt(KEY_TOTAL_EPISODES, UNKNOWN_TOTAL)
         val totalEpisodes = storedTotal.takeIf { it > 0 }
+        val eventId = inputData.getString(KEY_EVENT_ID)
+        if (eventId == null) {
+            // Historical OS jobs are not native completion events. A profile/login hint without
+            // the original native scope cannot authorize delivery into today's library/account.
+            return try {
+                val valid = anilistId > 0 && progress > 0
+                AppGraph.mediaDatabase.retainTrackerWork(TrackerWorkReceipt(id.toString(), null, null, null, buildJsonObject {
+                    put("service", inputData.getString(KEY_SERVICE)?.takeIf { it == "ANILIST" || it == "MAL" } ?: "LIST_UNKNOWN")
+                    put("animeId", anilistId); put("op", "progress"); put("value", progress.toString())
+                    put("totalEpisodes", totalEpisodes); put("valid", valid)
+                }), if (valid) TrackerWorkReason.UNKNOWN_ORIGIN else TrackerWorkReason.INVALID_INPUT)
+                Result.success()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                DiagnosticsLog.throwable("Legacy progress work could not be retained for review", error)
+                Result.retry()
+            }
+        }
         if (anilistId <= 0 || progress <= 0) {
             DiagnosticsLog.event("List progress work rejected invalid id=$anilistId progress=$progress")
-            return Result.failure()
+            // The original native event is untouched; don't cancel later links in this OS chain.
+            return Result.success()
         }
         val tracker = libraryTicket?.tracker ?: AccountService.captureSession()
         val profile = libraryTicket?.profile ?: (Profiles.activeId.value ?: "default")
-        val eventId = inputData.getString(KEY_EVENT_ID)
         if (!matchesOrigin(inputData.getString(KEY_PROFILE), inputData.getString(KEY_SERVICE), inputData.getString(KEY_IDENTITY),
                 profile, tracker?.service?.name, tracker?.key)) {
-            // Native events remain on disk for their owner. Unscoped legacy work must not be
-            // rebound to the next account; C05's migration review owns recovery of old work.
+            // Native events remain on disk for their owner. Legacy jobs were durably harvested above.
             DiagnosticsLog.event("List progress work retained for original-account review id=$anilistId")
-            if (inputData.getString(KEY_PROFILE) == null) return Result.failure()
             return Result.success()
         }
         val service = requireNotNull(tracker).service

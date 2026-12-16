@@ -338,6 +338,7 @@ object Profiles {
         scopes = { id -> com.anilili.data.AppGraph.mediaDatabase.profileStorageScopes(id) { _activeId.value } },
         removeFiles = { id, scopes ->
             ListProgressSyncWorker.cancelProfile(appContext, id)
+            com.anilili.data.remote.SimklSyncWorker.cancelProfile(appContext, id)
             com.anilili.data.reading.ReadingProfileFiles.remove(appContext.filesDir, id, scopes) { _activeId.value }
             removeSavedProfileFiles(id)
         },
@@ -565,10 +566,9 @@ object Profiles {
             SettingsStore.quiesceForProfileSwitch()
             settingsPaused = true
             withContext(Dispatchers.IO) {
-                // Durable native progress stays with its original profile. The remaining legacy
-                // Simkl worker cancellation is replaced by scoped delivery in the C04 audit.
+                // Native progress stays with its original profile. Simkl signals carry their
+                // original owner; ambiguous old work is retained, never reassigned or cancelled.
                 ListProgressSyncWorker.cancelProfile(appContext, storageProfileId)
-                com.anilili.data.remote.SimklSyncWorker.cancelAll(appContext)
                 WatchNextManager.removeAll(appContext)
                 // An empty commit also awaits older apply() writes to each outgoing file.
                 PROFILE_PREFS.forEach { name ->

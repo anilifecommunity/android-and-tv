@@ -21,6 +21,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
@@ -118,7 +119,7 @@ class SimklSessionTest {
         val polls = AtomicInteger()
         val http = client(Interceptor {
             when {
-                it.request().url.encodedPath.endsWith("/code") -> response(it.request(), """{"device_code":"private-device-code","user_code":"TEST-CODE","expires_in":900,"interval":5}""")
+                it.request().url.encodedPath.endsWith("/device") -> response(it.request(), """{"device_code":"private-device-code","user_code":"TEST-CODE","expires_in":900,"interval":5}""")
                 it.request().url.encodedPath.endsWith("/token") -> { polls.incrementAndGet(); response(it.request(), refreshed) }
                 else -> response(it.request(), "{}")
             }
@@ -165,6 +166,33 @@ class SimklSessionTest {
             assertTrue(first.await().exceptionOrNull() is StaleAccountScopeException)
             assertTrue(withTimeout(5000) { queued.await() }.exceptionOrNull() is StaleAccountScopeException)
             assertEquals(1, writes.get())
+        } finally { release.countDown() }
+    }
+
+    @Test fun theSameLoginCannotSendQueuedWorkAfterItsLibraryScopeHasChanged() = runBlocking<Unit> {
+        val entered = CountDownLatch(1); val release = CountDownLatch(1); val writes = AtomicInteger()
+        val ownsLibrary = AtomicBoolean(true)
+        val http = client(Interceptor {
+            if (it.request().url.encodedPath.startsWith("/sync/")) {
+                writes.incrementAndGet(); entered.countDown(); check(release.await(5, TimeUnit.SECONDS))
+            }
+            response(it.request(), "{}")
+        })
+        seed(http)
+        ReflectionHelpers.setStaticField(AppGraph::class.java, "httpClient", http)
+        val login = requireNotNull(SimklAuthManager.session())
+        val verify = { if (!ownsLibrary.get()) throw StaleAccountScopeException() }
+        val first = async(Dispatchers.IO) { runCatching { withSimklSession(login, verify) { SimklClient.addToHistory(buildJsonObject {}) } } }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val queued = async(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                runCatching { withSimklSession(login, verify) { SimklClient.addToHistory(buildJsonObject {}) } }
+            }
+            assertFalse(queued.isCompleted)
+            ownsLibrary.set(false); release.countDown()
+            assertTrue(first.await().exceptionOrNull() is StaleAccountScopeException)
+            assertTrue(withTimeout(5000) { queued.await() }.exceptionOrNull() is StaleAccountScopeException)
+            assertEquals(login, SimklAuthManager.session()); assertEquals(1, writes.get())
         } finally { release.countDown() }
     }
 }

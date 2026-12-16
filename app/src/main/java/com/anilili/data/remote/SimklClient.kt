@@ -4,7 +4,6 @@ import com.anilili.BuildConfig
 import com.anilili.data.AppGraph
 import com.anilili.data.auth.SimklAuthManager
 import com.anilili.data.auth.SimklRequestContext
-import com.anilili.data.auth.SimklSession
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,8 +33,7 @@ class SimklSignedOutException : IllegalStateException("Simkl is not signed in")
  * Simkl answered with a status worth acting on. [retryable] covers 429 and 5xx — Simkl's own advice
  * is to back off and retry those — and nothing else: a 4xx will fail the same way next time.
  */
-class SimklHttpException(val status: Int, body: String) :
-    IOException("Simkl HTTP $status: ${body.take(200)}") {
+class SimklHttpException(val status: Int) : IOException("Simkl HTTP $status") {
     val retryable: Boolean get() = status == 429 || status >= 500
 }
 
@@ -111,28 +109,30 @@ object SimklClient {
     }
 
     private suspend fun request(method: String, path: String, body: JsonElement?): JsonElement? {
-        val expected = currentCoroutineContext()[SimklRequestContext]?.session ?: SimklAuthManager.session() ?: throw SimklSignedOutException()
-        expected.requireCurrent()
+        val authority = currentCoroutineContext()[SimklRequestContext]
+            ?: SimklRequestContext(SimklAuthManager.session() ?: throw SimklSignedOutException())
+        val expected = authority.session
+        authority.requireCurrent()
         val token = SimklAuthManager.freshAccessToken(expected) ?: throw SimklSignedOutException()
-        expected.requireCurrent()
-        val first = send(method, path, body, token, expected)
+        authority.requireCurrent()
+        val first = send(method, path, body, token, authority)
         if (first.first != 401) return parsed(first)
         // A 401 is either an expired token or another refresh having replaced it. One refresh and
         // one retry; a second 401 means the grant itself is gone, and the refresh has signed out.
-        expected.requireCurrent()
+        authority.requireCurrent()
         val renewed = SimklAuthManager.refreshAfterRejection(token, expected) ?: throw SimklSignedOutException()
-        expected.requireCurrent()
-        return parsed(send(method, path, body, renewed, expected))
+        authority.requireCurrent()
+        return parsed(send(method, path, body, renewed, authority))
     }
 
     private fun parsed(response: Pair<Int, String>): JsonElement? {
         val (status, text) = response
-        if (status !in 200..299) throw SimklHttpException(status, text)
+        if (status !in 200..299) throw SimklHttpException(status)
         if (text.isBlank() || text == "null") return null
         return json.parseToJsonElement(text)
     }
 
-    private suspend fun send(method: String, path: String, body: JsonElement?, token: String, expected: SimklSession): Pair<Int, String> {
+    private suspend fun send(method: String, path: String, body: JsonElement?, token: String, authority: SimklRequestContext): Pair<Int, String> {
         val url = "$BASE$path".toHttpUrl().newBuilder()
             .addQueryParameter("client_id", SimklAuthManager.CLIENT_ID)
             .addQueryParameter("app-name", SimklAuthManager.APP_NAME)
@@ -147,16 +147,16 @@ object SimklClient {
             builder.post(json.encodeToString(JsonElement.serializer(), body ?: JsonNull).toRequestBody(jsonMedia))
         }
         val call = {
-            expected.requireCurrent()
+            authority.requireCurrent()
             val response = AppGraph.httpClient.newCall(builder.build()).execute().use { it.code to it.body?.string().orEmpty() }
-            expected.requireCurrent()
+            authority.requireCurrent()
             response
         }
         if (method != "POST") return withContext(Dispatchers.IO) { call() }
         return postGate.withLock {
             val wait = lastPostAtMs + MIN_POST_GAP_MS - System.currentTimeMillis()
             if (wait > 0) delay(wait)
-            expected.requireCurrent()
+            authority.requireCurrent()
             currentCoroutineContext().ensureActive()
             try {
                 withContext(Dispatchers.IO) { call() }

@@ -38,7 +38,6 @@ import com.anilili.data.auth.SimklAuthManager
 import com.anilili.data.auth.SimklCodeExpiredException
 import com.anilili.data.auth.SimklDeviceCode
 import com.anilili.data.auth.SimklSignIn
-import com.anilili.data.remote.SimklSyncWorker
 import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.errors.AnililiError
 import com.anilili.errors.AnililiFailure
@@ -80,12 +79,15 @@ internal fun SimklSettingRow() {
     var deviceSignInVisible by remember { mutableStateOf(false) }
     var disconnectVisible by remember { mutableStateOf(false) }
     var disconnected by remember { mutableStateOf(false) }
+    var disconnecting by remember { mutableStateOf(false) }
+    var disconnectFailure by remember { mutableStateOf<AnililiFailure?>(null) }
     // The sign-in's outcome is held process-wide so a browser return can land with no screen up;
     // once it has been seen here, leaving Settings retires it.
     DisposableEffect(Unit) { onDispose { SimklAuthManager.acknowledgeSignIn() } }
 
     fun connect() {
         disconnected = false
+        disconnectFailure = null
         SimklAuthManager.acknowledgeSignIn()
         if (!device.isTv) {
             val opened = runCatching {
@@ -108,11 +110,12 @@ internal fun SimklSettingRow() {
             } else {
                 "Also track what you watch on Simkl"
             },
-            busy = signIn is SimklSignIn.Working,
+            busy = disconnecting || signIn is SimklSignIn.Working,
             connected = loggedIn,
             connectedText = if (loggedIn) username?.takeIf { it.isNotBlank() } ?: "Connected" else "Connect",
-            onClick = { if (loggedIn) disconnectVisible = true else connect() },
+            onClick = { if (!disconnecting) { if (loggedIn) disconnectVisible = true else connect() } },
         )
+        disconnectFailure?.let { MidnightInlineNotice(it.withCode(), tone = MidnightNoticeTone.ERROR) }
         when (val state = signIn) {
             is SimklSignIn.Connected -> MidnightInlineNotice(
                 state.username?.let { "Simkl connected as $it" } ?: "Simkl connected",
@@ -133,15 +136,21 @@ internal fun SimklSettingRow() {
         MidnightConfirmDialog(
             kicker = "Simkl",
             title = "Disconnect Simkl?",
-            body = "Nothing more is sent to Simkl from this device, and its access is revoked with " +
-                "Simkl. Everything already on your Simkl account stays there.",
+            body = "This device will stop sending updates to Simkl. Everything already on your " +
+                "Simkl account stays there. Unsent changes stay on this device for review.",
             confirmText = "Disconnect",
             onConfirm = {
-                disconnectVisible = false
-                scope.launch {
-                    runCatching { SimklSyncWorker.cancelAll(context) }
-                    SimklAuthManager.logout()
-                    disconnected = true
+                if (!disconnecting) {
+                    disconnectVisible = false
+                    disconnecting = true
+                    disconnectFailure = null
+                    scope.launch {
+                        try { SimklAuthManager.logout(); disconnected = true }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (error: Exception) {
+                            disconnectFailure = error.toFailure(AnililiError.ACCOUNT_TRACKER_CONNECT_FAILED, "Simkl")
+                        } finally { disconnecting = false }
+                    }
                 }
             },
             onDismiss = { disconnectVisible = false },

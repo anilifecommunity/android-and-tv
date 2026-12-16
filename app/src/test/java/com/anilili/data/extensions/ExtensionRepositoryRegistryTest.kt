@@ -299,6 +299,7 @@ class ExtensionRepositoryRegistryTest {
         database.transaction("profile-one") { activateBinding(CloudBinding("account-one", "remote-one")); put(item) }
         dropInstallationTables()
         database.writableDatabase.apply {
+            execSQL("DROP TABLE tracker_work_review")
             execSQL("DROP TABLE extension_cache"); execSQL("DROP TABLE extension_repositories"); version = 1
         }
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name); connect()
@@ -307,7 +308,7 @@ class ExtensionRepositoryRegistryTest {
             assertEquals(item, entity(LocalCollection.LIBRARY, item.key)); assertEquals(1, outbox().size)
             assertTrue(readingDownloads(1).isEmpty())
         }
-        assertEquals(11, database.readableDatabase.version)
+        assertEquals(12, database.readableDatabase.version)
         assertTrue(registry.installedSources().isEmpty())
     }
 
@@ -315,9 +316,10 @@ class ExtensionRepositoryRegistryTest {
         val first = initial()
         registry.rename(base, "My sources")
         dropInstallationTables()
+        database.writableDatabase.execSQL("DROP TABLE tracker_work_review")
         database.writableDatabase.version = 2
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name); connect()
-        assertEquals(11, database.readableDatabase.version)
+        assertEquals(12, database.readableDatabase.version)
         assertEquals(first.feed.state, registry.cached(base)!!.feed.state)
         assertEquals("My sources", registry.repositories().single().displayName)
         assertTrue(registry.installedSources().isEmpty())

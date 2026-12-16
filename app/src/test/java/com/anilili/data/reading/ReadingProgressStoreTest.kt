@@ -240,9 +240,9 @@ class ReadingProgressStoreTest {
         database.transaction("profile1") { activateBinding(CloudBinding("account1", "remote1")) }
         store.save("profile1", ref(), "chapter", 3, 20, false)
         val before = database.transaction("profile1") { outbox().single() }
-        database.writableDatabase.apply { execSQL("DROP TABLE anime_local"); execSQL("DROP TABLE source_bindings"); execSQL("DROP TABLE reading_downloads"); execSQL("DROP TABLE reading_positions"); version = 3 }
+        database.writableDatabase.apply { execSQL("DROP TABLE tracker_work_review"); execSQL("DROP TABLE anime_local"); execSQL("DROP TABLE source_bindings"); execSQL("DROP TABLE reading_downloads"); execSQL("DROP TABLE reading_positions"); version = 3 }
         database.close(); database = MediaDatabase(context, "reading.db"); store = ReadingProgressStore(database)
-        assertEquals(11, database.readableDatabase.version)
+        assertEquals(12, database.readableDatabase.version)
         assertNull(store.get("profile1", ref(), "chapter"))
         database.transaction("profile1") { assertEquals(before, outbox().single()); assertTrue(readingDownloads(1).isEmpty()) }
         store.save("profile1", ref(), "chapter", 4, 20, false)

@@ -252,9 +252,10 @@ class SourceListStoreTest {
         }
         for (row in listOf(parent, other) + members) db.execSQL("INSERT INTO ${row.collection.table}(profile_id,scope,entity_key,kind,media_key,parent_id,payload,updated_at) VALUES(?,?,?,?,?,?,?,?)",
             arrayOf<Any?>("profile", account.binding!!.scope, row.key, row.ref?.kind?.name, row.ref?.mediaKey, row.parentId, row.value.toString(), if (row.key == other.key) 2L else 1L))
+        db.execSQL("DROP TABLE tracker_work_review")
         db.version = 8
         database.close(); database = MediaDatabase(context, "source-lists.db"); store = SourceListStore(database)
-        assertEquals(11, database.readableDatabase.version)
+        assertEquals(12, database.readableDatabase.version)
         assertEquals(listOf(ref("second"), ref("first")), store.members(account, parent.key))
         assertEquals(2L, store.count(account, parent.key)); assertEquals("Existing", store.get(account, parent.key)!!.name)
         database.transaction("profile") {
