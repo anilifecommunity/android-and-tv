@@ -3,6 +3,8 @@ package com.anilili.data.recs
 import android.content.SharedPreferences
 import com.anilili.data.model.MediaListEntry
 import com.anilili.data.storage.LegacyLibraryState
+import com.anilili.data.library.RemoteListStatus
+import com.anilili.data.library.RemoteListScore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
@@ -35,6 +37,8 @@ object TasteStore {
     private val json = Json { ignoreUnknownKeys = true }
     private lateinit var prefs: SharedPreferences
     private var persistAccountRatings = true
+    private var nativeStatuses: List<RemoteListStatus>? = null
+    private var nativeScores: List<RemoteListScore>? = null
 
     private val _ratings = MutableStateFlow<List<ListRating>>(emptyList())
     val ratings = _ratings.asStateFlow()
@@ -45,6 +49,7 @@ object TasteStore {
     fun init(libraryPrefs: SharedPreferences, persistAccountRatings: Boolean = true) {
         prefs = libraryPrefs
         this.persistAccountRatings = persistAccountRatings
+        nativeStatuses = null; nativeScores = null
         // Native snapshots publish their derived account ratings under the library owner fence.
         // The old unassigned cache is recovery input, never a second signed-in authority.
         _ratings.value = if (!persistAccountRatings) emptyList() else decode(KEY_RATINGS, StoredRating.serializer())
@@ -72,6 +77,8 @@ object TasteStore {
     /** Offline ratings come from the committed native snapshot, with no duplicate preference cache. */
     internal fun acceptCommitted(state: LegacyLibraryState) {
         check(!persistAccountRatings)
+        if (nativeStatuses == state.remoteStatuses && nativeScores == state.remoteScores) return
+        nativeStatuses = state.remoteStatuses; nativeScores = state.remoteScores
         val previousDates = _ratings.value.associate { it.anilistId to it.updatedAtMs }
         val scores = state.remoteScores.associate { it.anilistId to it.score }
         _ratings.value = state.remoteStatuses.map { row ->
@@ -81,6 +88,7 @@ object TasteStore {
 
     /** Signing out, or into another account: its taste is not this viewer's. */
     fun clearAccount() {
+        nativeStatuses = null; nativeScores = null
         _ratings.value = emptyList()
         if (persistAccountRatings && ::prefs.isInitialized) prefs.edit().remove(KEY_RATINGS).apply()
     }

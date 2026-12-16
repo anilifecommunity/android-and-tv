@@ -313,6 +313,9 @@ class LibraryHistoryRuntimeIntegrationTest {
         assertEquals(state.remoteStatuses.associate { it.anilistId to it.status }, LibraryStore.remoteStatuses.value)
         assertEquals(listOf(42), TasteStore.ratings.value.map { it.anilistId })
         assertFalse(prefs.contains("taste_ratings"))
+        val ratings = TasteStore.ratings.value
+        LibraryStore.updateProgress(42, LibraryStore.historyFor(42)!!.episodeNumber, 20, 100)
+        assertSame("A playback tick rebuilt unrelated account recommendations", ratings, TasteStore.ratings.value)
         assertNull(LibraryStore.historyFor(42)!!.resumeFor(2.5))
         database.transaction("profile") {
             assertEquals(40L, entity(LocalCollection.PROGRESS, "ANIME:al-42:unit:legacy-episode:2.5")!!.value.getValue("positionMs").jsonPrimitive.long)
