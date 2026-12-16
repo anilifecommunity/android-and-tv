@@ -3,8 +3,12 @@ package com.anilili.data.remote
 import com.anilili.BuildConfig
 import com.anilili.data.AppGraph
 import com.anilili.data.auth.SimklAuthManager
+import com.anilili.data.auth.SimklRequestContext
+import com.anilili.data.auth.SimklSession
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +24,7 @@ import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.CacheControl
 import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Simkl is not signed in (any more): there is nobody to send this to. */
@@ -106,13 +111,18 @@ object SimklClient {
     }
 
     private suspend fun request(method: String, path: String, body: JsonElement?): JsonElement? {
-        val token = SimklAuthManager.freshAccessToken() ?: throw SimklSignedOutException()
-        val first = send(method, path, body, token)
+        val expected = currentCoroutineContext()[SimklRequestContext]?.session ?: SimklAuthManager.session() ?: throw SimklSignedOutException()
+        expected.requireCurrent()
+        val token = SimklAuthManager.freshAccessToken(expected) ?: throw SimklSignedOutException()
+        expected.requireCurrent()
+        val first = send(method, path, body, token, expected)
         if (first.first != 401) return parsed(first)
         // A 401 is either an expired token or another refresh having replaced it. One refresh and
         // one retry; a second 401 means the grant itself is gone, and the refresh has signed out.
-        val renewed = SimklAuthManager.refreshAfterRejection(token) ?: throw SimklSignedOutException()
-        return parsed(send(method, path, body, renewed))
+        expected.requireCurrent()
+        val renewed = SimklAuthManager.refreshAfterRejection(token, expected) ?: throw SimklSignedOutException()
+        expected.requireCurrent()
+        return parsed(send(method, path, body, renewed, expected))
     }
 
     private fun parsed(response: Pair<Int, String>): JsonElement? {
@@ -122,7 +132,7 @@ object SimklClient {
         return json.parseToJsonElement(text)
     }
 
-    private suspend fun send(method: String, path: String, body: JsonElement?, token: String): Pair<Int, String> {
+    private suspend fun send(method: String, path: String, body: JsonElement?, token: String, expected: SimklSession): Pair<Int, String> {
         val url = "$BASE$path".toHttpUrl().newBuilder()
             .addQueryParameter("client_id", SimklAuthManager.CLIENT_ID)
             .addQueryParameter("app-name", SimklAuthManager.APP_NAME)
@@ -130,16 +140,24 @@ object SimklClient {
             .build()
         val builder = Request.Builder()
             .url(url)
+            .cacheControl(CacheControl.Builder().noStore().build())
             .header("User-Agent", SimklAuthManager.userAgent)
             .header("Authorization", "Bearer $token")
         if (method == "POST") {
             builder.post(json.encodeToString(JsonElement.serializer(), body ?: JsonNull).toRequestBody(jsonMedia))
         }
-        val call = { AppGraph.httpClient.newCall(builder.build()).execute().use { it.code to it.body?.string().orEmpty() } }
+        val call = {
+            expected.requireCurrent()
+            val response = AppGraph.httpClient.newCall(builder.build()).execute().use { it.code to it.body?.string().orEmpty() }
+            expected.requireCurrent()
+            response
+        }
         if (method != "POST") return withContext(Dispatchers.IO) { call() }
         return postGate.withLock {
             val wait = lastPostAtMs + MIN_POST_GAP_MS - System.currentTimeMillis()
             if (wait > 0) delay(wait)
+            expected.requireCurrent()
+            currentCoroutineContext().ensureActive()
             try {
                 withContext(Dispatchers.IO) { call() }
             } finally {
