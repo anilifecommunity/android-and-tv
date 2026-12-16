@@ -365,6 +365,7 @@ fun DownloadedEpisodeScreen(
                                 totalEpisodes = currentSeriesLength,
                                 nextEpisode = nextMeta?.episodeNumber?.trim()?.toDoubleOrNull(),
                                 nextEpisodeTitle = nextMeta?.episodeTitle,
+                                origin = com.anilili.playback.externalPlaybackOrigin(historyWriter.originTicket),
                             )
                         }
                     },

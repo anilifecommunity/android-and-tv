@@ -2503,6 +2503,7 @@ fun SettingsScreen(
                 // Beside the list service rather than one of them: see SimklSettingRow.
                 item(key = "Simkl") { SimklSettingRow() }
                 item(key = "Pending tracker updates") { TrackerReviewSettingRow() }
+                item(key = "External-player results") { ExternalResultSettingRow() }
                 if (malLoggedIn) {
                     item(key = "MyAnimeList tags as lists") {
                         MidnightSettingRow(

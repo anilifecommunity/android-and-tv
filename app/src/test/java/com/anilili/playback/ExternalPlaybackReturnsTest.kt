@@ -7,6 +7,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExternalPlaybackReturnsTest {
+    @Test fun callbacksCannotAttachToAReplacementHandoffOrUnknownLegacySession() {
+        val old = ExternalPlaybackSession(21, 1.0, launchId = "old")
+        val replacement = old.copy(episodeNumber = 2.0, launchId = "new")
+        assertTrue(externalCallbackMatches("old", null, old))
+        assertFalse(externalCallbackMatches("old", null, replacement))
+        assertFalse(externalCallbackMatches("old", null, null))
+        assertFalse(externalCallbackMatches(null, null, old))
+        val legacy = old.copy(launchId = null)
+        assertTrue(externalCallbackMatches(null, legacy, legacy))
+        assertFalse(externalCallbackMatches(null, legacy, legacy.copy(episodeNumber = 3.0)))
+        assertFalse(externalCallbackMatches(null, legacy, replacement))
+    }
+
+    @Test fun explicitLaunchRetainsTheScreenPhysicalOwnerButUsesOnlyTheCurrentTracker() {
+        val account = com.anilili.data.storage.AccountScope("one", null)
+        fun ticket(key: String, generation: Long) = com.anilili.data.library.LibraryWriteTicket("one", 2, account,
+            com.anilili.data.auth.TrackerSession(com.anilili.data.auth.AccountService.ANILIST, key, 1),
+            com.anilili.data.storage.PhysicalProgressOrigin(account, generation))
+        val origin = externalPlaybackOrigin(ticket("old", 1))
+        val current = ticket("new", 4)
+        assertNull(externalPlaybackReturnTicket(origin, current))
+        val launch = requireNotNull(externalPlaybackLaunchTicket(origin, current))
+        assertEquals(current.tracker, launch.tracker)
+        assertEquals(1L, launch.physical!!.generation)
+        assertNull(externalPlaybackLaunchTicket(origin.copy(profileId = "two"), current))
+        assertNull(externalPlaybackLaunchTicket(origin.copy(cloudKey = "changed"), current))
+        assertNull(externalPlaybackLaunchTicket(origin.copy(physicalGeneration = null), current))
+    }
+
     @Test fun coldReturnsKeepTheirLaunchGenerationAndUnknownHistoricalEpochsRemainUnassigned() {
         val account = com.anilili.data.storage.AccountScope("one", null)
         fun ticket(epoch: Long) = com.anilili.data.library.LibraryWriteTicket("one", 2, account, null,

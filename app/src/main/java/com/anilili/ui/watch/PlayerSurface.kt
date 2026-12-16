@@ -350,6 +350,8 @@ fun PlayerSurface(
     var openSubtitlesVisible by remember(animeId, episode) { mutableStateOf(false) }
     var translatingSubtitles by remember(animeId, episode) { mutableStateOf(false) }
     var sourcesPanelExpanded by remember(animeId, episode) { mutableStateOf(false) }
+    var externalLaunching by remember { mutableStateOf(false) }
+    val externalLaunchScope = rememberCoroutineScope()
     val allSubtitles = remember(subtitles, attachedSubtitles) {
         (subtitles + attachedSubtitles).distinctBy(SubtitleItem::url)
     }
@@ -2436,6 +2438,7 @@ fun PlayerSurface(
                 skipReport = skipReport,
                 onReportSkipTiming = onReportSkipTiming,
                 onOpenInExternalPlayer = if (sourceProxyKey != null) null else fun() {
+                    if (externalLaunching) return
                     settingsExpanded = false
                     // The other player fetches the stream itself, so this one must let go of it
                     // first: two readers on the same short-lived CDN token is how a source that
@@ -2447,18 +2450,16 @@ fun PlayerSurface(
                         positionMs,
                         activeController.duration.coerceAtLeast(0L),
                     )
-                    launchExternalPlayer(
+                    val handoff = externalPlaybackSession?.invoke(activeController.duration.coerceAtLeast(0L))
+                    val externalRequest = externalPlaybackRequest(stream = activeStream, seriesTitle = seriesTitle,
+                        episodeTitle = episodeTitle, resumePositionMs = positionMs, subtitles = allSubtitles)
+                    externalLaunching = true
+                    externalLaunchScope.launch { try { launchExternalPlayer(
                         context = context,
-                        request = externalPlaybackRequest(
-                            stream = activeStream,
-                            seriesTitle = seriesTitle,
-                            episodeTitle = episodeTitle,
-                            resumePositionMs = positionMs,
-                            subtitles = allSubtitles,
-                        ),
+                        request = externalRequest,
                         preferredPackage = SettingsStore.externalPlayerPackage.value,
-                        session = externalPlaybackSession?.invoke(activeController.duration.coerceAtLeast(0L)),
-                    )
+                        session = handoff,
+                    ) } finally { externalLaunching = false } }
                 },
             )
         }

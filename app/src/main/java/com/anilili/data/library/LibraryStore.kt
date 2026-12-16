@@ -173,6 +173,48 @@ object LibraryStore {
         checkNotNull(nativeRuntime).inspect(ticket) { requireAccountScope(requireNotNull(ticket.account)) }
     }
 
+    internal suspend fun requireExternalLaunch(ticket: LibraryWriteTicket, animeId: Int) {
+        checkNotNull(nativeRuntime).inspect(ticket) { requirePhysicalProgress(ticket.physical, com.anilili.data.model.legacyAndroidAnimeRef(animeId).target) }
+    }
+
+    internal suspend fun externalLaunchBaseline(ticket: LibraryWriteTicket, animeId: Int, episode: Double): ExternalProgressBaseline =
+        checkNotNull(nativeRuntime).inspect(ticket) {
+            requirePhysicalProgress(ticket.physical, com.anilili.data.model.legacyAndroidAnimeRef(animeId).target)
+            externalReturnSnapshot(animeId, episode).baseline()
+        }
+
+    internal suspend fun inspectExternalReturn(id: Int, episode: Double, receiptId: String, ticket: LibraryWriteTicket): Pair<LegacyExternalSnapshot, Boolean> =
+        checkNotNull(nativeRuntime).inspect(ticket) { externalReturnSnapshot(id, episode) to externalReturnApplied(receiptId) }
+
+    internal suspend fun applyExternalReturn(result: LegacyExternalReturn, ticket: LibraryWriteTicket,
+        reviewed: Boolean = false, expected: LegacyExternalSnapshot? = null): ExternalReturnApply {
+        val runtime = checkNotNull(nativeRuntime)
+        val targets = if (reviewed) emptyList() else progressTargets(ticket)
+        val service = ticket.tracker?.service
+        val applied = runtime.mutate(ticket, onCommitted = { runtime.publishPhysicalProgress(it.second) }) { account ->
+            applyLegacyExternalReturn(account, result, ticket.physical, reviewed, expected, markLocally = reviewed || service == null,
+                dismissal = if (service == null) null else DismissedRemoteRow(result.animeId, remoteProgress[result.animeId]),
+                queueSavedSync = !reviewed && service != null && SettingsStore.syncSavedToAniList.value,
+                targets = targets, threshold = SettingsStore.watchedThresholdPercent.value, preferDub = SettingsStore.preferDub.value) to physicalProgressOrigin()
+        }.first
+        if (applied == ExternalReturnApply.APPLIED) {
+            if (!reviewed) resumePendingProgress(ticket)
+            val row = historyFor(result.animeId)
+            scope.launch {
+                try {
+                    runtime.awaitReady(ticket)
+                    if (row == null) WatchNextManager.remove(appContext, result.animeId) else WatchNextManager.publish(appContext, row)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (error: Exception) { DiagnosticsLog.throwable("External result launcher update did not finish", error) }
+            }
+        }
+        return applied
+    }
+
+    internal suspend fun forgetExternalReturn(receiptId: String, ticket: LibraryWriteTicket) {
+        checkNotNull(nativeRuntime).mutate(ticket) { account -> forgetExternalReturn(account, receiptId) }
+    }
+
     internal suspend fun exportBackup(ticket: LibraryWriteTicket): MediaBackup =
         checkNotNull(nativeRuntime).inspect(ticket) { exportMediaBackup(accountScope()) }
 

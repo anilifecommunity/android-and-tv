@@ -2117,6 +2117,7 @@ class WatchViewModel : ViewModel() {
             totalEpisodes = totalEpisodes?.takeIf { it > 0 },
             nextEpisode = next?.number,
             nextEpisodeTitle = next?.distinctTitle,
+            origin = com.anilili.playback.externalPlaybackOrigin(historyWriter.originTicket),
         )
     }
 

@@ -266,7 +266,7 @@ internal fun externalPlayerResultCompleted(result: Intent?): Boolean =
  * this episode — falls back to the chooser rather than failing, because on a device with three
  * players "no other video player is installed" would simply be untrue.
  */
-internal fun launchExternalPlayer(
+internal suspend fun launchExternalPlayer(
     context: Context,
     request: ExternalPlaybackRequest,
     preferredPackage: String = "",
@@ -283,10 +283,12 @@ internal fun launchExternalPlayer(
                 "subtitles=${request.subtitles.size} resumeMs=${request.resumePositionMs} " +
                 "target=${chosen ?: "chooser"}",
         )
-        val forResult = session != null && ExternalPlaybackReturns.launch(intent, session)
-        if (!forResult) context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val result = session?.let { ExternalPlaybackReturns.launch(intent, it) }
+        if (result == ExternalLaunch.BLOCKED) return@runCatching false
+        if (result != ExternalLaunch.STARTED) context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
     }.getOrElse { error ->
+        if (error is kotlinx.coroutines.CancellationException) throw error
         val failure = if (error is ActivityNotFoundException) {
             AnililiError.EXTERNAL_PLAYER_MISSING.report(cause = error)
         } else {

@@ -339,6 +339,7 @@ object Profiles {
         removeFiles = { id, scopes ->
             ListProgressSyncWorker.cancelProfile(appContext, id)
             com.anilili.data.remote.SimklSyncWorker.cancelProfile(appContext, id)
+            com.anilili.playback.ExternalPlaybackReturns.removeProfile(appContext, id)
             com.anilili.data.reminder.EpisodeAlertLedger.deleteProfile(appContext, id)
             com.anilili.data.reminder.AniListNotificationPushManager.clearDelivered(appContext, id)
             com.anilili.data.reading.ReadingProfileFiles.remove(appContext.filesDir, id, scopes) { _activeId.value }

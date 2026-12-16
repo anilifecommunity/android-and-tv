@@ -10,6 +10,7 @@ import java.io.IOException
 internal class LibraryPlaybackWriter(private val scope: CoroutineScope, private val ticket: LibraryWriteTicket?,
     private val privateSession: () -> Boolean, private val failed: (Exception) -> Unit,
     private val settled: (LibraryPlaybackWriter) -> Unit = {}) {
+    internal val originTicket: LibraryWriteTicket? get() = ticket
     private class Write(val action: suspend (LibraryWriteTicket?) -> Unit, val done: CompletableDeferred<Unit>,
         val hidden: Boolean, val barrier: Boolean = false)
     private val _saveFailed = MutableStateFlow(false)
