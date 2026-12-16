@@ -34,13 +34,23 @@ data class ExternalPlaybackSession(
 )
 
 @Serializable
-data class ExternalPlaybackOrigin(val profileId: String, val cloudKey: String?, val trackerKey: String?)
+data class ExternalPlaybackOrigin(val profileId: String, val cloudKey: String?, val trackerKey: String?, val physicalGeneration: Long? = null)
 
 internal fun externalPlaybackOrigin(ticket: LibraryWriteTicket?): ExternalPlaybackOrigin = ExternalPlaybackOrigin(
     ticket?.profile ?: Profiles.storageProfileId,
     ticket?.account?.binding?.scope?.let(::trackerSessionKey),
     ticket?.tracker?.let { "${it.service.name}:${it.key}" },
+    ticket?.physical?.generation,
 )
+
+/** A cold return retains the launch's clock authority; it never borrows a freshly captured epoch. */
+internal fun externalPlaybackReturnTicket(origin: ExternalPlaybackOrigin?, current: LibraryWriteTicket?): LibraryWriteTicket? {
+    if (origin == null || origin.physicalGeneration == null || origin.physicalGeneration < 0 || current?.account == null || current.physical == null) return null
+    val now = externalPlaybackOrigin(current)
+    if (origin.copy(physicalGeneration = now.physicalGeneration) != now) return null
+    return LibraryWriteTicket(current.profile, current.generation, current.account, current.tracker,
+        com.anilili.data.storage.PhysicalProgressOrigin(current.account, origin.physicalGeneration))
+}
 
 @Serializable
 internal data class PendingExternalPlaybackResult(
@@ -174,9 +184,8 @@ internal object ExternalPlaybackReturns {
                         check(prefs().edit().putString(KEY_RESULT, json.encodeToString(PendingExternalPlaybackResult.serializer(), pending)).commit())
                     }
                     Profiles.withActiveProfile(Profiles.storageProfileId) {
-                        val ticket = LibraryStore.captureWriteTicket()
                         val session = pending.session
-                        if (session.origin == null || session.origin != externalPlaybackOrigin(ticket)) return@withActiveProfile
+                        val ticket = externalPlaybackReturnTicket(session.origin, LibraryStore.captureWriteTicket()) ?: return@withActiveProfile
                         val outcome = externalPlaybackOutcome(session, pending.positionMs, pending.durationMs, pending.completed)
                         if (outcome != null) {
                             if (outcome.durationMs > 0) LibraryStore.updateProgress(session.anilistId, session.episodeNumber,

@@ -8,18 +8,38 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
+
+/** Inventory of the existing actors, including offline reader view models; never owns their lifetime. */
+internal class ReadingProgressWriters {
+    private val writers = mutableListOf<WeakReference<ReadingProgressWriter<*>>>()
+    @Synchronized fun register(writer: ReadingProgressWriter<*>) {
+        writers.removeAll { it.get() == null }
+        writers += WeakReference(writer)
+    }
+    @Synchronized private fun snapshot(): List<ReadingProgressWriter<*>> {
+        writers.removeAll { it.get() == null }
+        return writers.mapNotNull { it.get() }
+    }
+    /** Called from the same Main dispatcher as position/flush; enqueue every barrier before awaiting. */
+    suspend fun flushAll() { snapshot().mapNotNull { it.flush() }.awaitAll() }
+
+    companion object { val process = ReadingProgressWriters() }
+}
 
 internal data class NovelProgressMark(val profileId: String, val media: MediaRef, val unitId: String, val revision: String,
     val offset: Int, val permille: Int, val stamp: Pair<String?, Long>, val account: AccountScope? = null, val imageAnchor: String? = null,
-    val privateSession: Boolean = false, val history: SourceHistoryWrite? = null)
+    val privateSession: Boolean = false, val history: SourceHistoryWrite? = null,
+    val origin: com.anilili.data.storage.PhysicalProgressOrigin? = null)
 
 internal data class ImageProgressMark(val profileId: String, val media: MediaRef, val unitId: String, val page: Int,
     val total: Int, val pageId: String, val fraction: Double, val stamp: Pair<String?, Long>, val account: AccountScope,
-    val privateSession: Boolean = false, val history: SourceHistoryWrite? = null)
+    val privateSession: Boolean = false, val history: SourceHistoryWrite? = null,
+    val origin: com.anilili.data.storage.PhysicalProgressOrigin? = null)
 
 /** Coalesce one chapter's scroll ticks; await flush before admitting the next chapter's ticks. */
 internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope, accept: (T) -> Boolean,
-    save: suspend (T) -> Unit, failed: () -> Unit) {
+    save: suspend (T) -> Unit, failed: () -> Unit, inventory: ReadingProgressWriters = ReadingProgressWriters.process) {
     private class Write<T>(val mark: T, val completion: CompletableDeferred<Unit>? = null)
     private val queue = Channel<Write<T>>(Channel.CONFLATED, onUndeliveredElement = {
         it.completion?.completeExceptionally(CancellationException("Reader progress writer is closed"))
@@ -30,7 +50,7 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
     private val _saveFailed = MutableStateFlow(false)
     val saveFailed = _saveFailed.asStateFlow()
 
-    init { scope.launch {
+    init { inventory.register(this); scope.launch {
         for (write in queue) {
             try {
                 if (accept(write.mark)) save(write.mark)

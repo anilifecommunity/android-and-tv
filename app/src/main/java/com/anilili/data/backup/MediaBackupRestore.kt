@@ -15,6 +15,7 @@ data class MediaRestorePreview(val newTitles: Int, val existingTitles: Int, val 
 internal class PreparedMediaRestore internal constructor(
     internal val account: AccountScope, internal val revision: Long, val preview: MediaRestorePreview,
     internal val removals: Set<Pair<LocalCollection, String>>, internal val upserts: List<LocalEntity>,
+    internal val adoptedTitles: Set<MediaTarget>,
 ) {
     override fun toString() = "PreparedMediaRestore"
 }
@@ -112,13 +113,14 @@ internal fun MediaDatabase.Transaction.prepareMediaRestore(account: AccountScope
     return PreparedMediaRestore(account, revision + if (changed) 1 else 0,
         MediaRestorePreview((incomingTitles - existingTitles).size, incomingTitles.intersect(existingTitles).size,
             removals.size + upserts.size, incoming.sourceTitles.size, renamed.toList()),
-        removals.toSet(), upserts.sortedBy { it.collection.ordinal })
+        removals.toSet(), upserts.sortedBy { it.collection.ordinal }, adopt)
 }
 
 /** All media, list/filter controls and the ordinary outbox commit or roll back together. */
 internal fun MediaDatabase.Transaction.applyMediaRestore(plan: PreparedMediaRestore): Int {
     requireLocalMutation(); requireAccountScope(plan.account)
     check(revision == plan.revision) { "The library changed after the backup preview. Review it again before restoring." }
+    adoptPhysicalProgress(plan.adoptedTitles)
     var changed = 0
     for ((collection, key) in plan.removals) if (remove(collection, key)) changed++
     for (row in plan.upserts) if (put(row)) changed++

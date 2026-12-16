@@ -107,7 +107,7 @@ class TrackerReviewStoreTest {
         database.transaction("another") { assertNull(verifiedTrackerAccount(target)) }
         database.transaction(profile) {
             assertEquals(oldHash, verifiedTrackerAccount(target))
-            assertFalse(exportMediaBackup(accountScope()).toString().contains("trackerAccount-"))
+            assertFalse(storageJson.encodeToString(com.anilili.data.backup.MediaBackup.serializer(), exportMediaBackup(accountScope())).contains("trackerAccount-"))
             assertTrue(outbox().isEmpty())
         }
         try { database.transaction(profile) { recordVerifiedTrackerAccount(accountScope(), target, "f".repeat(64)) }; fail("Login identity changed") }

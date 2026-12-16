@@ -17,7 +17,8 @@ import kotlinx.serialization.json.long
 
 /** Ephemeral permission for one originating profile/session, never persisted or sent to a provider. */
 class LibraryWriteTicket internal constructor(internal val profile: String, internal val generation: Long,
-    internal val account: AccountScope?, internal val tracker: com.anilili.data.auth.TrackerSession? = com.anilili.data.auth.AccountService.captureSession()) {
+    internal val account: AccountScope?, internal val tracker: com.anilili.data.auth.TrackerSession? = com.anilili.data.auth.AccountService.captureSession(),
+    internal val physical: PhysicalProgressOrigin? = null) {
     override fun toString() = "LibraryWriteTicket"
 }
 
@@ -49,7 +50,8 @@ internal class LegacyLibraryRuntime(
     fun capture(): LibraryWriteTicket {
         val profile = activeProfile()
         val ready = (_readiness.value as? LegacyLibraryReadiness.Ready)?.ticket
-        return LibraryWriteTicket(profile, generation, ready?.account?.takeIf { ready.profile == profile }, activeTracker())
+        return LibraryWriteTicket(profile, generation, ready?.account?.takeIf { ready.profile == profile }, activeTracker(),
+            ready?.physical?.takeIf { ready.profile == profile })
     }
 
     suspend fun initialize(snapshot: LegacyMediaSnapshot, deferReadiness: Boolean = false) = initialize(deferReadiness) { snapshot }
@@ -65,7 +67,7 @@ internal class LegacyLibraryRuntime(
                 if (needsImport) database.importLegacyProfile(ticket.profile, loadSnapshot())
                 val loaded = database.transaction(ticket.profile) {
                     val account = accountScope()
-                    val session = LibraryWriteTicket(ticket.profile, ticket.generation, account, ticket.tracker)
+                    val session = LibraryWriteTicket(ticket.profile, ticket.generation, account, ticket.tracker, physicalProgressOrigin())
                     verify(ticket, session)
                     synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket), retainOriginalSnapshot = needsImport)
                     val state = readState()
@@ -93,7 +95,7 @@ internal class LegacyLibraryRuntime(
             val ticket = prepared.ticket
             withContext(NonCancellable) {
                 val loaded = database.transaction(ticket.profile) {
-                    val current = LibraryWriteTicket(ticket.profile, ticket.generation, accountScope(), ticket.tracker)
+                    val current = LibraryWriteTicket(ticket.profile, ticket.generation, accountScope(), ticket.tracker, physicalProgressOrigin())
                     verify(ticket, current)
                     val state = if (legacyRevision == prepared.revision) prepared.state else readState()
                     verify(ticket, current)
@@ -120,7 +122,7 @@ internal class LegacyLibraryRuntime(
         return when (val state = readiness.first { it !is LegacyLibraryReadiness.Loading }) {
             is LegacyLibraryReadiness.Ready -> state.ticket.let {
                 verify(ticket, it)
-                LibraryWriteTicket(it.profile, it.generation, it.account, ticket.tracker)
+                LibraryWriteTicket(it.profile, it.generation, it.account, ticket.tracker, ticket.physical ?: it.physical)
             }
             is LegacyLibraryReadiness.Failed -> throw state.cause
             LegacyLibraryReadiness.Loading -> error("Unreachable library readiness")
@@ -147,9 +149,10 @@ internal class LegacyLibraryRuntime(
             if (origin.account == null || origin.profile != activeProfile() || origin.profile != ready.profile || origin.account != ready.account) {
                 throw StaleAccountScopeException()
             }
-            val current = LibraryWriteTicket(ready.profile, ready.generation, ready.account, activeTracker())
+            val current = LibraryWriteTicket(ready.profile, ready.generation, ready.account, activeTracker(), origin.physical)
             try { return action(current) }
             catch (stale: StaleAccountScopeException) {
+                if (stale is StalePhysicalProgressException) throw stale
                 if (origin.profile != activeProfile() || database.accountScope(origin.profile) != origin.account) throw stale
             }
         }
@@ -168,9 +171,9 @@ internal class LegacyLibraryRuntime(
             val result = runCatching { action() }
             try {
                 withContext(NonCancellable) {
-                    val ticket = LibraryWriteTicket(origin.profile, generation, origin.account, activeTracker())
+                    val ticket = LibraryWriteTicket(origin.profile, generation, origin.account, activeTracker(), origin.physical)
                     val loaded = database.transaction(ticket.profile) {
-                        val current = LibraryWriteTicket(ticket.profile, ticket.generation, accountScope(), ticket.tracker)
+                        val current = LibraryWriteTicket(ticket.profile, ticket.generation, accountScope(), ticket.tracker, physicalProgressOrigin())
                         verify(ticket, current)
                         synchronizeLegacyTrackerOwner(requireNotNull(current.account), trackerIdentity(ticket))
                         val state = readState()
@@ -194,9 +197,18 @@ internal class LegacyLibraryRuntime(
         if (ready is LegacyLibraryReadiness.Failed) throw ready.cause
         check(ready is LegacyLibraryReadiness.Ready) { "Local library is not ready" }
         verify(ticket, ready.ticket)
-        val current = LibraryWriteTicket(ready.ticket.profile, ready.ticket.generation, ready.ticket.account, ticket.tracker)
-        if (current.tracker != ready.ticket.tracker) _readiness.value = LegacyLibraryReadiness.Ready(current)
+        val current = LibraryWriteTicket(ready.ticket.profile, ready.ticket.generation, ready.ticket.account, ticket.tracker, ticket.physical)
+        if (current.tracker != ready.ticket.tracker) _readiness.value = LegacyLibraryReadiness.Ready(
+            LibraryWriteTicket(current.profile, current.generation, current.account, current.tracker, ready.ticket.physical))
         return current
+    }
+
+    /** Memory-only publication, called from restore's onCommitted while this runtime fence is held. */
+    internal fun publishPhysicalProgress(origin: PhysicalProgressOrigin) {
+        val ready = _readiness.value as? LegacyLibraryReadiness.Ready ?: error("Library is not ready")
+        check(ready.ticket.account == origin.account)
+        _readiness.value = LegacyLibraryReadiness.Ready(LibraryWriteTicket(ready.ticket.profile, ready.ticket.generation,
+            ready.ticket.account, ready.ticket.tracker, origin))
     }
 
     suspend fun <T> mutate(ticket: LibraryWriteTicket = capture(), onCommitted: (T) -> Unit = {},
@@ -238,6 +250,7 @@ internal class LegacyLibraryRuntime(
                     requireAccountScope(account)
                     val ownerChanged = synchronizeLegacyTrackerOwner(account, trackerIdentity(ticket))
                     val before = if (!ownerChanged && publishedLegacyRevision == legacyRevision) requireNotNull(cache) else readState()
+                    requirePhysicalProgress(ticket.physical, com.anilili.data.model.legacyAndroidAnimeRef(animeId).target)
                     val edited = checkpointLegacyEpisode(account, animeId, episode, positionMs, durationMs, privateSession)
                     val after = if (!edited) before else {
                         val metadata = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "history:$animeId"))

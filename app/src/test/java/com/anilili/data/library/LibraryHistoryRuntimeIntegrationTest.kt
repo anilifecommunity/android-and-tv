@@ -5,6 +5,7 @@ import android.content.Context
 import com.anilili.data.auth.AuthManager
 import com.anilili.data.auth.AccountService
 import com.anilili.data.auth.MalAuthManager
+import com.anilili.data.backup.prepare
 import com.anilili.data.model.*
 import com.anilili.data.storage.*
 import kotlinx.coroutines.*
@@ -61,6 +62,26 @@ class LibraryHistoryRuntimeIntegrationTest {
         client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown()
     }
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
+
+    @Test fun restorePublishesFreshClockAuthorityAndOldPhysicalTicketsCannotOverwriteAdoptedTitlesAcrossReconnect() = runBlocking<Unit> {
+        runtime.initialize(source)
+        val old = runtime.capture()
+        val backup = LibraryStore.exportBackup(old)
+        val plan = LibraryStore.previewBackup(backup.prepare(), com.anilili.data.backup.BackupTitlePolicy.USE_BACKUP, old)
+        LibraryStore.restoreBackup(plan, old)
+        val fresh = runtime.capture()
+        assertTrue(requireNotNull(fresh.physical).generation > requireNotNull(old.physical).generation)
+        runtime.changeTracker { }
+        try { LibraryStore.updateProgress(42, 3.0, 80, 100, old); fail("Old clock borrowed restore/reconnect authority") }
+        catch (_: StalePhysicalProgressException) {}
+        assertEquals(30L, stored().history.single().positionMs)
+        val current = runtime.capture()
+        LibraryStore.updateProgress(42, 3.0, 45, 100, current)
+        assertEquals(45L, stored().history.single().positionMs)
+        val reopened = LegacyLibraryRuntime(database, { profile }, {})
+        reopened.initialize(LegacyMediaSnapshot(emptyMap()))
+        assertEquals(current.physical!!.generation, reopened.capture().physical!!.generation)
+    }
 
     @Test fun aReviewedHistoricalCountCannotRemoveTheCurrentPhysicalContinueRow() = runBlocking<Unit> {
         val tracker = com.anilili.data.auth.TrackerSession(AccountService.ANILIST, "a".repeat(64), 1)

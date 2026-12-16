@@ -39,6 +39,7 @@ import com.anilili.data.model.withoutCleanupReceipt
 import com.anilili.data.model.ReadingDownloadFailure
 import com.anilili.data.model.MediaKind
 import com.anilili.data.storage.AccountScope
+import com.anilili.data.storage.requirePhysicalProgress
 import com.anilili.playback.PlaybackStatus
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -123,14 +124,14 @@ object AppGraph {
         accept = { sourceProgressStamp() == it.stamp }, save = {
             it.account?.let { account -> requireReadingAccount(account) }
             readingProgress.save(it.profileId, it.media, it.unitId, it.permille, 1000, it.privateSession,
-                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor, history = it.history)
+                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor, history = it.history, origin = it.origin)
         }, failed = {}) }
     internal val sourceNovelProgress by sourceNovelProgressHolder
     private val sourceImageProgressHolder = lazy { ReadingProgressWriter<ImageProgressMark>(sourceProgressScope,
         accept = { sourceProgressStamp() == it.stamp }, save = {
             requireReadingAccount(it.account)
             readingProgress.save(it.profileId, it.media, it.unitId, it.page, it.total, it.privateSession,
-                pageFraction = it.fraction, pageId = it.pageId, account = it.account, history = it.history)
+                pageFraction = it.fraction, pageId = it.pageId, account = it.account, history = it.history, origin = it.origin)
         }, failed = {}) }
     internal val sourceImageProgress by sourceImageProgressHolder
     private val sourceVideoPlaybackHolder = lazy { com.anilili.playback.SourceVideoPlayback(
@@ -139,18 +140,21 @@ object AppGraph {
         verify = { video -> withContext(Dispatchers.Default) {
             sourceSessions.requireCurrent(video.result.authority)
             requireReadingAccount(video.account)
+            mediaDatabase.transaction(video.account.profileId) {
+                requireAccountScope(video.account)
+                requirePhysicalProgress(video.origin, video.unit.media.target)
+            }
             com.anilili.playback.LocalStreamProxy.checkSourceSession(video.media.session.key)
         } },
         save = { video, position, duration, privateSession ->
             requireReadingAccount(video.account)
-            videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession, history = video.history)
+            videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession, history = video.history, origin = video.origin)
         }, incognito = { com.anilili.data.privacy.IncognitoMode.on }) }
     internal val sourceVideoPlayback by sourceVideoPlaybackHolder
 
     internal suspend fun quiesceSourceProgressForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
-        if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.run { capture(); flush()?.await() }
-        if (sourceNovelProgressHolder.isInitialized()) sourceNovelProgress.flush()?.await()
-        if (sourceImageProgressHolder.isInitialized()) sourceImageProgress.flush()?.await()
+        if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.capture()
+        com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
     }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }

@@ -175,8 +175,12 @@ object LibraryStore {
     internal suspend fun previewBackup(media: PreparedMediaBackup, policy: BackupTitlePolicy, ticket: LibraryWriteTicket): PreparedMediaRestore =
         checkNotNull(nativeRuntime).inspect(ticket) { prepareMediaRestore(accountScope(), media, policy) }
 
-    internal suspend fun restoreBackup(plan: PreparedMediaRestore, ticket: LibraryWriteTicket): Int =
-        checkNotNull(nativeRuntime).mutate(ticket) { applyMediaRestore(plan) }
+    internal suspend fun restoreBackup(plan: PreparedMediaRestore, ticket: LibraryWriteTicket): Int {
+        val runtime = checkNotNull(nativeRuntime)
+        return runtime.mutate(ticket, onCommitted = { runtime.publishPhysicalProgress(it.second) }) {
+            applyMediaRestore(plan) to physicalProgressOrigin()
+        }.first
+    }
 
     internal suspend fun <T> accountRequest(ticket: LibraryWriteTicket? = captureWriteTicket(), action: suspend () -> T): T {
         val runtime = nativeRuntime
@@ -253,6 +257,7 @@ object LibraryStore {
         val origin = ticket ?: runtime.capture()
         val privateSession = com.anilili.data.privacy.IncognitoMode.on
         suspend fun write(captured: LibraryWriteTicket) = captured to runtime.mutate(captured) { account ->
+            if (automatic && !entry.fromRemote) requirePhysicalProgress(captured.physical, com.anilili.data.model.legacyAndroidAnimeRef(entry.anilistId).target)
             upsertLegacyHistory(account, entry, automatic, privateSession)
         }
         val (captured, changed) = if (automatic && !entry.fromRemote) runtime.withPhysicalTicket(origin, ::write) else write(origin)
@@ -345,7 +350,9 @@ object LibraryStore {
             val privateSession = com.anilili.data.privacy.IncognitoMode.on
             val targets = progressTargets(captured)
             val threshold = SettingsStore.watchedThresholdPercent.value
-            val result = runtime.mutate(captured) { account -> completeLegacyEpisode(account, anilistId, watchedEpisode,
+            val result = runtime.mutate(captured) { account ->
+                requirePhysicalProgress(captured.physical, com.anilili.data.model.legacyAndroidAnimeRef(anilistId).target)
+                completeLegacyEpisode(account, anilistId, watchedEpisode,
                 nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes, privateSession, service == null,
                 if (service == null) null else DismissedRemoteRow(anilistId, remoteProgress[anilistId]), queueSaved,
                 deliveryTargets = targets, deliveryThresholdPercent = threshold) }

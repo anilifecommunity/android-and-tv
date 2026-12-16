@@ -20,6 +20,13 @@ internal data class ReadingPosition(val position: Int, val total: Int, val marke
 
 /** Exact local positions and existing portable progress commit together; no source locators are stored. */
 internal class ReadingProgressStore(private val database: MediaDatabase) {
+    suspend fun captureProgressOrigin(account: AccountScope): PhysicalProgressOrigin = database.transaction(account.profileId) {
+        requireAccountScope(account); physicalProgressOrigin()
+    }
+
+    suspend fun isProgressCurrent(profileId: String, ref: MediaRef, origin: PhysicalProgressOrigin?): Boolean =
+        try { database.transaction(profileId) { requirePhysicalProgress(origin, ref.target) }; true }
+        catch (_: StalePhysicalProgressException) { false }
     private fun record(ref: MediaRef, unitId: String, position: ReadingPosition) =
         LocalEntity(LocalCollection.READING_POSITION, buildJsonObject {
             put("ref", storageJson.encodeToJsonElement(ref)); put("unitId", unitId)
@@ -104,7 +111,8 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
 
     suspend fun save(profileId: String, ref: MediaRef, unitId: String, position: Int, total: Int, privateSession: Boolean,
         textOffset: Int? = null, textRevision: String? = null, pageFraction: Double? = null, pageId: String? = null,
-        account: AccountScope? = null, novelImageAnchor: String? = null, history: SourceHistoryWrite? = null) {
+        account: AccountScope? = null, novelImageAnchor: String? = null, history: SourceHistoryWrite? = null,
+        origin: PhysicalProgressOrigin? = null) {
         if (privateSession || com.anilili.data.privacy.IncognitoMode.on) return
         history?.requireMatches(profileId, ref, unitId)
         require(history == null || history.account == account)
@@ -118,6 +126,7 @@ internal class ReadingProgressStore(private val database: MediaDatabase) {
         database.transaction(profileId) {
             if (account != null) requireAccountScope(account)
             if (com.anilili.data.privacy.IncognitoMode.on) return@transaction
+            requirePhysicalProgress(origin, ref.target)
             val previous = entity(LocalCollection.READING_POSITION, next.key)?.position()
             persist(ref, unitId, next.position().copy(markedRead = previous?.markedRead == true),
                 textOffset = textOffset, textRevision = textRevision, pageId = pageId)

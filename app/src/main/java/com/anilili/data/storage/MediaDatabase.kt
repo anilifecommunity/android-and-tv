@@ -30,7 +30,7 @@ internal class AccountScope internal constructor(internal val profileId: String,
     override fun toString() = "AccountScope"
 }
 
-internal class StaleAccountScopeException : IllegalStateException("Reading account is no longer active")
+internal open class StaleAccountScopeException : IllegalStateException("Reading account is no longer active")
 
 internal data class CloudBinding(val accountId: String, val remoteProfileId: String) {
     init { validateLocalId(accountId); validateLocalId(remoteProfileId) }
@@ -54,7 +54,7 @@ internal enum class MutationOrigin { LOCAL, REMOTE, MIGRATION }
 private val ORDERED_COLLECTIONS = setOf(LocalCollection.GROUP, LocalCollection.GROUP_MEMBER, LocalCollection.LIST, LocalCollection.LIST_MEMBER)
 private class AtomicChange<T>(val value: T, val changed: Boolean, val library: Boolean = false,
     val legacyProfile: String? = null, val forgetLegacyProfile: Boolean = false, val trackerReview: Boolean = false,
-    val trackerDelivery: Boolean = false)
+    val trackerDelivery: Boolean = false, val physicalRestore: Boolean = false)
 internal class LibraryMembershipRow(val key: String, val parentId: String, val target: MediaTarget)
 
 /** One transaction owns the local entity, its original sync revision, and the pending intent. */
@@ -75,6 +75,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
     internal val trackerReviewChanges = _trackerReviewChanges.asStateFlow()
     private val _trackerDeliveryChanges = MutableStateFlow(0L)
     internal val trackerDeliveryChanges = _trackerDeliveryChanges.asStateFlow()
+    private val _physicalProgressChanges = MutableStateFlow(0L)
+    internal val physicalProgressChanges = _physicalProgressChanges.asStateFlow()
 
     init { setWriteAheadLoggingEnabled(true) }
 
@@ -211,7 +213,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             val tx = Transaction(db, profileId, origin, expectedBinding)
             val value = tx.block()
             AtomicChange(value, tx.changed, tx.libraryChanged, profileId.takeIf { tx.legacyChanged },
-                trackerReview = tx.trackerReviewChanged, trackerDelivery = tx.trackerDeliveryChanged)
+                trackerReview = tx.trackerReviewChanged, trackerDelivery = tx.trackerDeliveryChanged, physicalRestore = tx.physicalRestoreChanged)
         }
     }
 
@@ -279,6 +281,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             var forgetLegacyProfile = false
             var trackerReviewChanged = false
             var trackerDeliveryChanged = false
+            var physicalRestoreChanged = false
             var failure: Throwable? = null
             try {
                 val result = block(db)
@@ -288,6 +291,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 forgetLegacyProfile = result.forgetLegacyProfile
                 trackerReviewChanged = result.trackerReview
                 trackerDeliveryChanged = result.trackerDelivery
+                physicalRestoreChanged = result.physicalRestore
                 db.setTransactionSuccessful()
                 committed = true
                 result.value
@@ -312,6 +316,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
                 }
                 if (committed && trackerReviewChanged) _trackerReviewChanges.value += 1
                 if (committed && trackerDeliveryChanged) _trackerDeliveryChanges.value += 1
+                if (committed && physicalRestoreChanged) _physicalProgressChanges.value += 1
             }
         }
     }
@@ -327,6 +332,7 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         internal var legacyChanged = false
         internal var trackerDeliveryChanged = false
         internal var trackerReviewChanged = false
+        internal var physicalRestoreChanged = false
 
         internal fun transferTrackerWork(expected: TrackerWorkReview): Boolean {
             requireLocalMutation()

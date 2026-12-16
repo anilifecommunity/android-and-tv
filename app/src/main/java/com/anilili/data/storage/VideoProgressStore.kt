@@ -12,6 +12,9 @@ internal data class VideoPosition(val positionMs: Long, val durationMs: Long, va
 
 /** Typed video positions share the portable transaction/outbox, without inventing tracker identities. */
 internal class VideoProgressStore(private val database: MediaDatabase) {
+    suspend fun captureProgressOrigin(account: AccountScope): PhysicalProgressOrigin = database.transaction(account.profileId) {
+        requireAccountScope(account); physicalProgressOrigin()
+    }
     private fun record(ref: MediaRef, unitId: String) = LocalEntity(LocalCollection.PROGRESS, buildJsonObject {
         require(ref.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV))
         put("ref", storageJson.encodeToJsonElement(ref)); put("unitId", unitId)
@@ -29,7 +32,8 @@ internal class VideoProgressStore(private val database: MediaDatabase) {
     }
 
     suspend fun save(account: AccountScope, ref: MediaRef, unitId: String, positionMs: Long, durationMs: Long,
-        privateSession: Boolean, thresholdPercent: Int = SettingsStore.watchedThresholdPercent.value, history: SourceHistoryWrite? = null) {
+        privateSession: Boolean, thresholdPercent: Int = SettingsStore.watchedThresholdPercent.value, history: SourceHistoryWrite? = null,
+        origin: PhysicalProgressOrigin? = null) {
         require(positionMs >= 0 && durationMs >= 0)
         val base = record(ref, unitId)
         history?.requireMatches(account.profileId, ref, unitId)
@@ -39,6 +43,7 @@ internal class VideoProgressStore(private val database: MediaDatabase) {
         database.transaction(account.profileId) {
             requireAccountScope(account)
             if (privateSession || IncognitoMode.on) return@transaction
+            requirePhysicalProgress(origin, ref.target)
             val previous = entity(base.collection, base.key)?.value.orEmpty()
             val duration = durationMs.takeIf { it > 0 } ?: previous["durationMs"]?.jsonPrimitive?.longOrNull ?: 0
             val position = if (duration > 0) positionMs.coerceAtMost(duration) else positionMs

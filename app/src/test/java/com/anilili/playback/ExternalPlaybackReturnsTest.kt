@@ -7,6 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExternalPlaybackReturnsTest {
+    @Test fun coldReturnsKeepTheirLaunchGenerationAndUnknownHistoricalEpochsRemainUnassigned() {
+        val account = com.anilili.data.storage.AccountScope("one", null)
+        fun ticket(epoch: Long) = com.anilili.data.library.LibraryWriteTicket("one", 2, account, null,
+            com.anilili.data.storage.PhysicalProgressOrigin(account, epoch))
+        val launch = externalPlaybackOrigin(ticket(1))
+        val json = kotlinx.serialization.json.Json
+        val persisted = json.decodeFromString(ExternalPlaybackOrigin.serializer(), json.encodeToString(ExternalPlaybackOrigin.serializer(), launch))
+        val returned = requireNotNull(externalPlaybackReturnTicket(persisted, ticket(4)))
+        assertEquals(1L, returned.physical!!.generation)
+        assertNull(externalPlaybackReturnTicket(persisted.copy(physicalGeneration = null), ticket(4)))
+        assertNull(externalPlaybackReturnTicket(persisted.copy(profileId = "another"), ticket(4)))
+    }
     @org.junit.Test fun savedOriginsSeparatePhysicalProfileCloudBindingAndTrackerIdentity() {
         fun origin(profile: String, binding: com.anilili.data.storage.CloudBinding?, tracker: String?) =
             externalPlaybackOrigin(com.anilili.data.library.LibraryWriteTicket(profile, 1,
