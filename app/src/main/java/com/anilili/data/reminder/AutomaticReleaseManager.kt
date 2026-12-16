@@ -26,11 +26,14 @@ import com.anilili.R
 import com.anilili.data.AppGraph
 import com.anilili.data.auth.AuthManager
 import com.anilili.data.library.LibraryStore
+import com.anilili.data.library.LibraryWriteTicket
+import com.anilili.data.profiles.Profiles
 import com.anilili.data.model.Media
 import com.anilili.data.settings.SettingsStore
 import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.ui.nav.Routes
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -277,7 +280,7 @@ object ReleaseSyncScheduler {
         if (!SettingsStore.releaseNotifications.value) return
         val app = context.applicationContext
         val lastSuccess = app.getSharedPreferences(SYNC_STATE_PREFERENCES, Context.MODE_PRIVATE)
-            .getLong(LAST_SUCCESS_UTC_MS, 0L)
+            .getLong(successKey(Profiles.storageProfileId), 0L)
         if (!shouldRunStartupReleaseSync(nowUtcMs, lastSuccess)) {
             DiagnosticsLog.event(
                 "release_sync",
@@ -289,12 +292,14 @@ object ReleaseSyncScheduler {
         enqueueNow(app, ExistingWorkPolicy.KEEP, "startup_stale")
     }
 
-    internal fun markSuccessful(context: Context, nowUtcMs: Long = System.currentTimeMillis()) {
+    internal fun markSuccessful(context: Context, nowUtcMs: Long = System.currentTimeMillis(), profile: String = Profiles.storageProfileId) {
         context.applicationContext.getSharedPreferences(SYNC_STATE_PREFERENCES, Context.MODE_PRIVATE)
             .edit()
-            .putLong(LAST_SUCCESS_UTC_MS, nowUtcMs)
+            .putLong(successKey(profile), nowUtcMs)
             .apply()
     }
+
+    internal fun successKey(profile: String) = LAST_SUCCESS_UTC_MS + ":" + com.anilili.data.auth.trackerSessionKey(profile)
 
     private fun enqueueNow(context: Context, policy: ExistingWorkPolicy, reason: String) {
         val request = OneTimeWorkRequestBuilder<ReleaseSyncWorker>()
@@ -316,56 +321,89 @@ internal fun shouldRunStartupReleaseSync(nowUtcMs: Long, lastSuccessUtcMs: Long)
 internal fun releaseSyncMediaIds(ids: Iterable<Int>): List<Int> =
     ids.filter { it > 0 }.distinct().sorted()
 
+/** A slow metadata/account read cannot schedule alarms for a replacement profile or saved list. */
+internal suspend fun reconcileOwnedReleaseAlerts(ticket: LibraryWriteTicket, requestedIds: List<Int>,
+    fetch: suspend () -> Collection<Media>, onSuccess: () -> Unit) {
+    val aniList = AuthManager.session()
+    suspend fun verify() {
+        LibraryStore.requireOriginalAccount(ticket)
+        check(SettingsStore.releaseNotifications.value)
+        check(AuthManager.session() == aniList)
+        check(releaseSyncMediaIds(LibraryStore.watchlist.value.map { it.anilistId }) == requestedIds)
+    }
+    val media = LibraryStore.accountRequest(ticket) {
+        verify()
+        fetch()
+    }
+    // Restore/switch owns the profile gate before provider admission. Never wait for that
+    // gate while retaining a network request's provider mutex.
+    Profiles.withActiveProfile(ticket.profile) {
+        LibraryStore.accountRequest(ticket) {
+            verify()
+            AutomaticReleaseManager.sync(media)
+            onSuccess()
+        }
+    }
+}
+
 class ReleaseSyncWorker(
     context: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         if (!AppGraph.readyForBackgroundWork(applicationContext)) return Result.retry()
-        if (!SettingsStore.releaseNotifications.value) {
-            AutomaticReleaseManager.cancelAll()
-            return Result.success()
-        }
+        val ticket = LibraryStore.captureWriteTicket() ?: return Result.retry()
         return try {
+            if (!SettingsStore.releaseNotifications.value) {
+                Profiles.withActiveProfile(ticket.profile) {
+                    LibraryStore.requireOriginalAccount(ticket)
+                    if (!SettingsStore.releaseNotifications.value) AutomaticReleaseManager.cancelAll()
+                }
+                return Result.success()
+            }
             val repo = AppGraph.repository
             val requestedIds = releaseSyncMediaIds(LibraryStore.watchlist.value.map { it.anilistId })
             // Do not swallow a failed batch and mark the sync successful: WorkManager should retry
             // after a network/rate-limit outage, while previously fetched batches remain cached.
-            val localSaved = repo.mediaByIds(requestedIds)
-            if (AuthManager.isLoggedIn) {
-                // The notification feed itself is polled by AiringPollWorker on a much tighter
-                // cadence — this worker only decides which shows still need a local alarm.
-                val aniListTracked = anilistTrackedMedia(repo)
-                val aniListIds = aniListTracked.mapTo(hashSetOf()) { it.id }
-                // AniList notifications are now the canonical push source for logged-in users.
-                // Keep local alarms only for device-only saves that AniList cannot notify about.
-                AutomaticReleaseManager.sync(localSaved.filterNot { it.id in aniListIds })
-            } else {
-                AutomaticReleaseManager.sync(localSaved.distinctBy { it.id })
-            }
-            ReleaseSyncScheduler.markSuccessful(applicationContext)
+            var savedItems = 0
+            reconcileOwnedReleaseAlerts(ticket, requestedIds, fetch = {
+                val localSaved = repo.mediaByIds(requestedIds).also { savedItems = it.size }
+                if (AuthManager.isLoggedIn) {
+                    // The notification feed itself is polled by AiringPollWorker on a much tighter
+                    // cadence; this worker only decides which shows still need a local alarm.
+                    val aniListTracked = anilistTrackedMedia(repo)
+                    val aniListIds = aniListTracked.mapTo(hashSetOf()) { it.id }
+                    // AniList notifications are now the canonical push source for logged-in users.
+                    // Keep local alarms only for device-only saves that AniList cannot notify about.
+                    localSaved.filterNot { it.id in aniListIds }
+                } else {
+                    localSaved.distinctBy { it.id }
+                }
+            }, onSuccess = { ReleaseSyncScheduler.markSuccessful(applicationContext, profile = ticket.profile) })
             DiagnosticsLog.event(
                 "release_sync",
                 "work.succeeded",
                 mapOf(
                     "requestedItems" to requestedIds.size,
-                    "savedItems" to localSaved.size,
-                    "missingItems" to (requestedIds.size - localSaved.size).coerceAtLeast(0),
+                    "savedItems" to savedItems,
+                    "missingItems" to (requestedIds.size - savedItems).coerceAtLeast(0),
                 ),
             )
             Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             Result.retry()
         }
     }
 
     private suspend fun anilistTrackedMedia(repo: com.anilili.data.MiruroRepository): List<Media> {
-        val viewerId = AuthManager.viewerId() ?: runCatching { repo.viewer() }.getOrNull()?.id ?: return emptyList()
+        val viewerId = AuthManager.viewerId() ?: repo.viewer()?.id ?: error("Could not load the original AniList account")
         // AniList's airing pushes cover shows the user is actively watching/rewatching. Planning,
         // paused, and favourite-only titles still need the app's local release alarm.
         val activeStatuses = setOf("CURRENT", "REPEATING")
-        val listMedia = runCatching { repo.userAnimeList(viewerId) }.getOrNull()
-            ?.lists.orEmpty()
+        val listMedia = requireNotNull(repo.userAnimeList(viewerId)) { "Could not load the original AniList library" }
+            .lists
             .flatMap { it.entries }
             .distinctBy { it.id }
             .filter { it.status in activeStatuses }
