@@ -11,6 +11,9 @@ import kotlinx.serialization.Serializable
 
 const val PLUGIN_TAG = "PluginInstance"
 
+internal enum class PluginRegistrationKind { PROVIDER, EXTRACTOR }
+internal expect fun withPluginRegistration(plugin: BasePlugin, kind: PluginRegistrationKind, action: () -> Unit)
+
 abstract class BasePlugin {
 
     /**
@@ -18,10 +21,12 @@ abstract class BasePlugin {
      * @param element MainAPI provider you want to register
      */
     fun registerMainAPI(element: MainAPI) {
-        Log.i(PLUGIN_TAG, "Adding ${element.name} (${element.mainUrl}) MainAPI")
-        element.sourcePlugin = this.filename
-        APIHolder.allProviders.add(element)
-        APIHolder.addPluginMapping(element)
+        withPluginRegistration(this, PluginRegistrationKind.PROVIDER) {
+            Log.i(PLUGIN_TAG, "Adding ${element.name} (${element.mainUrl}) MainAPI")
+            element.sourcePlugin = this.filename
+            APIHolder.allProviders.add(element)
+            APIHolder.addPluginMapping(element)
+        }
     }
 
     /**
@@ -29,9 +34,11 @@ abstract class BasePlugin {
      * @param element ExtractorApi provider you want to register
      */
     fun registerExtractorAPI(element: ExtractorApi) {
-        Log.i(PLUGIN_TAG, "Adding ${element.name} (${element.mainUrl}) ExtractorApi")
-        element.sourcePlugin = this.filename
-        extractorApis.add(element)
+        withPluginRegistration(this, PluginRegistrationKind.EXTRACTOR) {
+            Log.i(PLUGIN_TAG, "Adding ${element.name} (${element.mainUrl}) ExtractorApi")
+            element.sourcePlugin = this.filename
+            extractorApis.add(element)
+        }
     }
 
     /**

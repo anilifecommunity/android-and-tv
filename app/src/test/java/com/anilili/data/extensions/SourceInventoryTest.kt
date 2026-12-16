@@ -21,6 +21,39 @@ class SourceInventoryTest {
             AcceptedExtensionFeed("fixture-key", "Fixture repository", 1000, sources, state), stale)
     }
 
+    private fun native(id: String, kind: MediaKind, language: String = "en", visibility: String = "general"): NativeInstalledPackage {
+        val key = cloudStreamPackageKey(first, id)
+        val description = NativeSourceDescription(key, null, NativeCloudStreamSelector("fixture.$id", "Sample source", "a".repeat(64)),
+            1, setOf(kind), listOf(language), setOf("search", "detail"), visibility)
+        val installed = InstalledExtensionSource(description.ownerKey, first, description.identity, description.name, "1", 1,
+            "b".repeat(64), 1, true, null)
+        return NativeInstalledPackage(installed, description, NativeParentState(key, first, id, true, 1, null, null), "viewer", 0, "c".repeat(64))
+    }
+
+    @Test fun nativeInventoryUsesApprovedMetadataForModesLanguagesAndAdultFilteringWithoutMergingNames() {
+        val anime = native("AnimeFilm", MediaKind.ANIME, "ja")
+        val film = native("Film", MediaKind.MOVIE)
+        val series = native("Series", MediaKind.TV)
+        val adult = native("Adult", MediaKind.ANIME, visibility = "adult")
+        val rows = sourceInventory(listOf(repository(first, listOf(source()))), emptyList(), emptyMap(), true,
+            listOf(anime, film, series, adult)).filter { it.builtIn == null }
+        assertEquals(4, rows.size) // A matching script name is not evidence of equivalence.
+        val animeRow = rows.single { it.native === anime }
+        assertTrue(animeRow.matches(SourceCategory.STREAMING, "first-fixture", true, "ja"))
+        assertFalse(animeRow.matches(SourceCategory.MANGA, "", true, ""))
+        assertTrue(animeRow.supportsContent(ContentSelection()))
+        assertFalse(animeRow.supportsContent(ContentSelection(ContentMode.MOVIE_TV)))
+        assertEquals(setOf(film.installation.ownerKey, series.installation.ownerKey), rows.filter {
+            it.supportsContent(ContentSelection(ContentMode.MOVIE_TV))
+        }.map { it.key }.toSet())
+        assertEquals(listOf(series.installation.ownerKey), rows.filter {
+            it.supportsContent(ContentSelection(ContentMode.MOVIE_TV, MediaKind.TV))
+        }.map { it.key })
+        assertTrue(rows.none { it.native === adult })
+        assertEquals(listOf(adult.installation.ownerKey), sourceInventory(emptyList(), emptyList(), emptyMap(), false, listOf(adult))
+            .filter { it.native != null }.map { it.key })
+    }
+
     @Test fun modeInventoryUsesDeclaredKindsAndDoesNotGuessTitleClassificationFromLanguage() {
         val packages = listOf(source("anime", MediaKind.ANIME), source("film", MediaKind.MOVIE), source("series", MediaKind.TV),
             source("korean", MediaKind.MANGA, "ko"), source("english", MediaKind.MANGA, "en"), source("comic", MediaKind.COMIC), source("novel"))

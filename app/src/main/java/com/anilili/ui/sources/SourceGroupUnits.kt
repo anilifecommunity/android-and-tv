@@ -56,7 +56,7 @@ internal class SourceGroupUnitCache(private val read: suspend (MediaRef) -> List
 internal suspend fun sourceGroupUnitRows(account: AccountScope, ref: MediaRef, dub: Boolean, hideAdult: Boolean): List<GroupUnitRow> {
     AppGraph.requireReadingAccount(account)
     val saved = requireNotNull(AppGraph.sourceLibrary.open(account, ref))
-    val installed = AppGraph.sourceRegistry.installedSources().firstOrNull { it.ownerKey == saved.ownerKey && it.active }
+    val installed = AppGraph.sourceSessions.installedSources(account.profileId).firstOrNull { it.ownerKey == saved.ownerKey && it.active }
     checkNotNull(installed)
     val category = if (dub) "dub" else "sub"
     val route = "group-units:${ref.mediaKey}"

@@ -14,8 +14,9 @@ internal class SourceResourceAuthority(val installation: InstalledExtensionSourc
     override fun toString(): String = "SourceResourceAuthority"
 }
 
-internal class SourceCallResult(val installation: InstalledExtensionSource, val source: ExtensionPackage,
-    val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement) {
+internal class SourceCallResult(val installation: InstalledExtensionSource, val source: SourceDescriptor,
+    val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement,
+    val nativeVideo: List<SourceVideoSource>? = null) {
     val resources = SourceResourceAuthority(installation, profileId, authoritySha256, configurationSha256)
     override fun toString(): String = "SourceCallResult"
 }
@@ -34,6 +35,8 @@ internal class SourceSessionController(
     private val playing: StateFlow<Boolean>,
     private val bootstrap: suspend () -> String,
     private val host: (ExtensionPackage) -> QuickJsSourceHost = { QuickJsHostBroker(it.sourceId) },
+    private val sessionFactory: SourceSessionFactory? = null,
+    private val nativeRuntime: NativeSourceRuntime? = null,
 ) {
     private val limit = if (conservativeMemory) 1 else 2
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -43,16 +46,28 @@ internal class SourceSessionController(
     val foregroundBusy = _foregroundBusy.asStateFlow()
     private val entries = linkedMapOf<Pair<String, String>, Entry>()
     private val requests = linkedMapOf<Job, Request>()
-    private var closed = false
+    @Volatile private var closed = false
+    @Volatile private var paused = false
+    @Volatile private var settingsOwner: Any? = null
+
+    private fun requireAvailable() {
+        check(!closed && !paused) { "Source controller is unavailable during profile handoff" }
+        check(settingsOwner == null) { "Close source settings before browsing or playback" }
+    }
 
     private class Entry(val key: Pair<String, String>) {
         val use = Mutex()
         var references = 0
         var retiring = false
-        @Volatile var session: QuickJsSourceSession? = null
+        @Volatile var session: SourceSession? = null
         @Volatile var binding: Binding? = null
     }
     private data class Binding(val installation: InstalledExtensionSource, val authority: String, val configuration: String)
+    private class Execution(val signed: InstalledExtensionPackage?, val native: NativeInstalledPackage?) {
+        val installation get() = signed?.installation ?: requireNotNull(native).installation
+        val source: SourceDescriptor get() = signed?.artifacts?.source ?: requireNotNull(native).source
+        val authoritySha256 get() = signed?.authoritySha256 ?: requireNotNull(native).authoritySha256
+    }
     private class Request(val job: Job, val key: Pair<String, String>, val route: String, val background: Boolean) {
         var entry: Entry? = null
     }
@@ -67,14 +82,15 @@ internal class SourceSessionController(
             }
         }
         scope.launch {
-            combine(registry.changes, preferenceChanges) { _, _ -> Unit }.collect {
+            val settingsChanges = merge(preferenceChanges.map { Unit }, nativeRuntime?.configurationChanges?.map { Unit } ?: emptyFlow())
+            combine(registry.changes, settingsChanges) { _, _ -> Unit }.collect {
                 val active = mutex.withLock { entries.values.filter { !it.retiring && it.binding != null } }
                 for (entry in active) {
                     val before = entry.binding ?: continue
                     val valid = try {
                         entry.key.first == profileId() && isEnabled(entry.key.second)
-                            && registry.installedAuthority(entry.key.second) == before.authority
-                            && configuration(settings(before.installation)) == before.configuration
+                            && installedAuthority(entry.key.second) == before.authority
+                            && configuration(configurationValues(before.installation)) == before.configuration
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { false }
                     if (!valid) invalidate(entry, before)
@@ -87,27 +103,70 @@ internal class SourceSessionController(
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000): JsonElement =
         callWithReceipt(ownerKey, route, method, arguments, background, timeoutMillis).value
 
+    suspend fun observeVideoWithReceipt(ownerKey: String, route: String, arguments: JsonArray,
+        expectedMedia: com.anilili.data.model.MediaRef, expectedProfile: String, expectedConfiguration: String,
+        onUpdate: suspend (SourceCallResult) -> Unit) {
+        callWithReceipt(ownerKey, route, SourceMethod.STREAMS, arguments, timeoutMillis = 60_000,
+            expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration, onVideo = onUpdate)
+    }
+
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
 
+    /** Public inventory only. Saved titles retain their exact owner across engine types. */
+    suspend fun installedSources(expectedProfile: String): List<InstalledExtensionSource> {
+        check(expectedProfile == profileId()) { "Source inventory profile changed" }
+        val installed = registry.installedSources() + nativeRuntime?.installedSources(expectedProfile).orEmpty()
+        check(expectedProfile == profileId()) { "Source inventory profile changed" }
+        return installed
+    }
+
+    suspend fun resourceAuthority(installation: InstalledExtensionSource, expectedProfile: String,
+        expectedConfiguration: String): SourceResourceAuthority {
+        requireAvailable()
+        check(expectedProfile == profileId() && installedSources(expectedProfile).any { it == installation }) {
+            "Source installation changed"
+        }
+        return SourceResourceAuthority(installation, expectedProfile, installedAuthority(installation.ownerKey),
+            expectedConfiguration).also { requireCurrent(it) }
+    }
+
+    /** Streaming gets a fresh private native lease; SDK discovery/resolve handles have already closed. */
+    suspend fun videoTransport(result: SourceVideoResult, index: Int, verifyAccount: suspend () -> Unit): SourceVideoTransport {
+        requireCurrent(result.authority); verifyAccount()
+        val source = result.sources[index]
+        val privateContext = nativeRuntime?.playback(result.authority)
+        try {
+            requireCurrent(result.authority); verifyAccount()
+            return SourceVideoTransport(source, { requireCurrent(result.authority); verifyAccount() }, privateContext = privateContext)
+        } catch (failure: Throwable) {
+            try { privateContext?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
+    }
+
     suspend fun requireCurrent(result: SourceResourceAuthority) {
+        requireAvailable()
         check(result.profileId == profileId() && isEnabled(result.installation.ownerKey)
-            && registry.installedAuthority(result.installation.ownerKey) == result.authoritySha256
-            && configuration(settings(result.installation)) == result.configurationSha256) { "Source result is no longer current" }
+            && installedAuthority(result.installation.ownerKey) == result.authoritySha256
+            && configuration(configurationValues(result.installation)) == result.configurationSha256) { "Source result is no longer current" }
+        requireAvailable()
     }
 
     suspend fun callWithReceipt(ownerKey: String, route: String, method: SourceMethod,
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000,
-        expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null): SourceCallResult =
+        expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
+        onVideo: (suspend (SourceCallResult) -> Unit)? = null): SourceCallResult =
         withContext(Dispatchers.Default) {
             require(EXTENSION_HASH.matches(ownerKey) && route.length in 1..128 && route.none { it < ' ' })
             require(timeoutMillis in 1..60_000)
+            require(onVideo == null || method == SourceMethod.STREAMS)
             // Bound caller-owned payloads before admitting a waiting request.
             require(extensionCanonical(arguments).size <= 1024 * 1024)
             coroutineScope {
                 val request = Request(currentCoroutineContext().job, profileId() to ownerKey, route, background)
                 check(expectedProfile == null || request.key.first == expectedProfile) { "Source request profile changed" }
                 mutex.withLock {
-                    check(!closed) { "Source controller is closed" }
+                    requireAvailable()
                     if (background && playing.value) throw SourceWorkCancelled()
                     if (requests.size >= limit + 8) throw SourceQueueFull()
                     requests[request.job] = request
@@ -120,32 +179,43 @@ internal class SourceSessionController(
                         entry.use.withLock {
                             ensureActive()
                             check(request.key.first == profileId() && isEnabled(ownerKey)) { "Source is disabled or profile changed" }
-                            val installed = registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi)
-                            expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.artifacts.source).requireOwned(it) }
-                            val values = settings(installed.installation)
+                            val native = nativeRuntime?.load(request.key.first, ownerKey)
+                            val installed = if (native != null) Execution(null, native)
+                                else Execution(registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi), null)
+                            expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.source).requireOwned(it) }
+                            val values = configurationValues(installed.installation)
                             check(expectedConfiguration == null || configuration(values) == expectedConfiguration) { "Source request configuration changed" }
                             val binding = Binding(installed.installation, installed.authoritySha256, configuration(values))
                             if (entry.binding != binding) {
                                 entry.session?.close()
                                 entry.session = null
-                                val sourceHost = host(installed.artifacts.source)
-                                try {
-                                    entry.session = QuickJsSourceSession(installed.artifacts.source, installed.artifacts.codeBytes(), bootstrap(), values, sourceHost)
-                                } catch (failure: Throwable) { sourceHost.close(); throw failure }
+                                entry.session = prepare(installed, values)
                                 entry.binding = binding
                             }
                             // A settings/approval change during preparation cannot start stale source code.
                             check(request.key.first == profileId() && isEnabled(ownerKey)
-                                && registry.installedAuthority(ownerKey) == binding.authority
-                                && configuration(settings(installed.installation)) == binding.configuration) { "Source changed during preparation" }
+                                && installedAuthority(ownerKey) == binding.authority
+                                && configuration(configurationValues(installed.installation)) == binding.configuration) { "Source changed during preparation" }
                             ensureActive()
                             if (background && playing.value) throw SourceWorkCancelled()
-                            val value = requireNotNull(entry.session).call(method, arguments, timeoutMillis)
-                            val result = SourceCallResult(installed.installation, installed.artifacts.source, request.key.first,
-                                installed.authoritySha256, binding.configuration, value)
-                            requireCurrent(result)
-                            ensureActive()
-                            result
+                            suspend fun accept(invocation: SourceInvocation): SourceCallResult {
+                                check(invocation !is SourceInvocation.NativeVideo || installed.native != null && method == SourceMethod.STREAMS) {
+                                    "Typed native resources require installed native execution"
+                                }
+                                val result = SourceCallResult(installed.installation, installed.source, request.key.first,
+                                    installed.authoritySha256, binding.configuration, (invocation as? SourceInvocation.Json)?.value ?: JsonNull,
+                                    (invocation as? SourceInvocation.NativeVideo)?.sources)
+                                requireCurrent(result); ensureActive()
+                                onVideo?.invoke(result)
+                                ensureActive()
+                                return result
+                            }
+                            val session = requireNotNull(entry.session)
+                            if (onVideo == null) accept(session.invoke(method, arguments, timeoutMillis)) else {
+                                var last: SourceCallResult? = null
+                                session.observeVideo(arguments, timeoutMillis).collect { last = accept(it) }
+                                requireNotNull(last) { "Source resolver returned no snapshot" }
+                            }
                         }
                     }
                 } finally { release(request) }
@@ -156,6 +226,23 @@ internal class SourceSessionController(
         mutex.withLock { requests.values.filter { it.route == route }.forEach { it.job.cancel(SourceWorkCancelled()) } }
     }
 
+    private suspend fun installedAuthority(owner: String): String = nativeRuntime?.load(profileId(), owner)?.authoritySha256
+        ?: registry.installedAuthority(owner)
+
+    private suspend fun configurationValues(installation: InstalledExtensionSource): JsonObject =
+        if (installation.identity.startsWith("cloudstream:")) requireNotNull(nativeRuntime).configuration(profileId(), installation.ownerKey)
+        else settings(installation)
+
+    private suspend fun prepare(installed: Execution, values: JsonObject): SourceSession {
+        installed.native?.let { return requireNotNull(nativeRuntime).prepare(it) }
+        val signed = requireNotNull(installed.signed)
+        sessionFactory?.let { return it.create(signed, values) }
+        val sourceHost = host(signed.artifacts.source)
+        try {
+            return QuickJsSourceSession(signed.artifacts.source, signed.artifacts.codeBytes(), bootstrap(), values, sourceHost)
+        } catch (failure: Throwable) { sourceHost.close(); throw failure }
+    }
+
     suspend fun close() = withContext(NonCancellable) {
         val jobs = mutex.withLock {
             closed = true
@@ -163,6 +250,42 @@ internal class SourceSessionController(
         }
         jobs.joinAll()
         scope.coroutineContext.job.cancelAndJoin()
+    }
+
+    /** Freeze admission and await owned cleanup before profile credentials/settings can move. */
+    suspend fun pauseForProfileSwitch(revokePrivateContexts: () -> Unit = {}) = withContext(NonCancellable) {
+        val jobs = mutex.withLock {
+            paused = true
+            requests.keys.toList().also { list -> list.forEach { it.cancel(SourceWorkCancelled()) }; signal() }
+        }
+        try { revokePrivateContexts() } finally { jobs.joinAll() }
+    }
+
+    suspend fun resumeAfterFailedProfileSwitch() = mutex.withLock {
+        if (!closed) { paused = false; signal() }
+    }
+
+    /** Separate from the profile barrier: releasing settings never resumes a paused/closed profile.
+     * The product owner captures and flushes playback before freezing, then holds this through
+     * actual UI process death; changed configuration still requires same-code rediscovery before
+     * the native runtime accepts another source call. Cancellation drains before release too.
+     */
+    suspend fun freezeForSettings(): NativeSettingsAdmission {
+        val token = Any()
+        val jobs = mutex.withLock {
+            requireAvailable(); settingsOwner = token
+            requests.keys.toList().also { list -> list.forEach { it.cancel(SourceWorkCancelled()) }; signal() }
+        }
+        suspend fun releaseOwner() = withContext(NonCancellable) { mutex.withLock {
+            if (settingsOwner === token) { settingsOwner = null; signal() }
+        } }
+        try {
+            jobs.joinAll(); currentCoroutineContext().ensureActive()
+            return NativeSettingsAdmission { releaseOwner() }
+        } catch (failure: Throwable) {
+            withContext(NonCancellable) { try { jobs.joinAll() } finally { releaseOwner() } }
+            throw failure
+        }
     }
 
     private fun configuration(value: JsonObject): String = extensionSha256(extensionCanonical(value).also {
@@ -179,7 +302,7 @@ internal class SourceSessionController(
             currentCoroutineContext().ensureActive()
             var granted: Entry? = null
             val version = mutex.withLock {
-                check(!closed) { "Source controller is closed" }
+                requireAvailable()
                 val foreground = requests.values.any { !it.background && it.job.isActive }
                 if (!request.background || !foreground && !playing.value) {
                     val existing = entries[request.key]

@@ -27,6 +27,7 @@ internal fun subtitleReprepareState(
     requestedStartPositionMs: Long,
     playOnOpen: Boolean,
     autoAdvanced: Boolean = false,
+    requestedPlayWhenReady: Boolean? = null,
 ): SubtitleReprepareState = if (replacingCurrentItem) {
     SubtitleReprepareState(
         positionMs = currentPositionMs.coerceAtLeast(0L),
@@ -35,6 +36,6 @@ internal fun subtitleReprepareState(
 } else {
     SubtitleReprepareState(
         positionMs = requestedStartPositionMs.coerceAtLeast(0L),
-        playWhenReady = playOnOpen || autoAdvanced || currentPlayWhenReady,
+        playWhenReady = requestedPlayWhenReady ?: (playOnOpen || autoAdvanced || currentPlayWhenReady),
     )
 }

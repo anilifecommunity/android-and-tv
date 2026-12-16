@@ -471,7 +471,7 @@ class SourceLibraryStoreTest {
         database.writableDatabase.execSQL("DROP TABLE tracker_work_review")
         database.writableDatabase.version = 6
         database.close(); database = MediaDatabase(context, "source-library.db"); store = SourceLibraryStore(context, database)
-        assertEquals(12, database.readableDatabase.version)
+        assertEquals(com.anilili.data.storage.MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         assertEquals(1234L, VideoProgressStore(database).get(account, ref, "unit")!!.positionMs)
         database.transaction("profile") {
             assertEquals(row, entity(LocalCollection.LIBRARY, row.key))

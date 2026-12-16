@@ -67,9 +67,7 @@ internal fun SourceLibraryControl(source: InstalledExtensionSource, item: Source
                 check(expectedAccount == null || expectedAccount == captured)
                 if (status == null) AppGraph.sourceLibrary.remove(captured, item.ref)
                 else {
-                    check(AppGraph.sourceRegistry.installedSources().any { it == source })
-                    AppGraph.sourceSessions.requireCurrent(SourceResourceAuthority(source, item.profileId,
-                        AppGraph.sourceRegistry.installedAuthority(source.ownerKey), requireNotNull(item.configurationSha256)))
+                    AppGraph.sourceSessions.resourceAuthority(source, item.profileId, requireNotNull(item.configurationSha256))
                     AppGraph.sourceLibrary.save(captured, source, item, status)
                 }
                 AppGraph.requireReadingAccount(captured)

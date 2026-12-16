@@ -191,7 +191,7 @@ class LegacyPlaybackCheckpointTest {
         val before = database.transaction("profile") { legacyLibraryState() }
         val rows = database.transaction("profile") { animeLocalRows(null) }
         schemaTen()
-        assertEquals(12, database.readableDatabase.version)
+        assertEquals(MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         database.transaction("profile") {
             assertEquals(before, legacyLibraryState()); assertEquals(rows.toSet(), animeLocalRows(null).toSet())
             assertEquals(listOf("10", "2"), animeResumeRows(ref).map { it.value.getValue("resumeKey").jsonPrimitive.content })

@@ -117,6 +117,13 @@ class SubtitleDelayRenderersFactory(context: Context) : DefaultRenderersFactory(
             extensionRendererMode,
             out,
         )
-        for (i in first until out.size) out[i] = SubtitleDelayRenderer(out[i])
+        for (i in first until out.size) out[i] = sourceCompatibleTextRenderer(out[i])
     }
+}
+
+/** Accept sidecar samples used by composed native sources alongside Media3's modern cue tracks. */
+@UnstableApi
+internal fun sourceCompatibleTextRenderer(renderer: Renderer): Renderer {
+    (renderer as? androidx.media3.exoplayer.text.TextRenderer)?.experimentalSetLegacyDecodingEnabled(true)
+    return SubtitleDelayRenderer(renderer)
 }

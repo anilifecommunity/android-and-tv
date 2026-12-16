@@ -6,6 +6,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SubtitleAttachmentPolicyTest {
+    @Test fun mirrorReplacementPreservesPauseDespitePlayOnOpenOrAutoAdvance() {
+        val state = subtitleReprepareState(false, 9000L, true, 4500L, true, true, requestedPlayWhenReady = false)
+        assertEquals(4500L, state.positionMs)
+        assertFalse(state.playWhenReady)
+        assertTrue(subtitleReprepareState(false, 0, false, 4500, false, requestedPlayWhenReady = true).playWhenReady)
+        assertFalse(subtitleReprepareState(true, 4500, false, 0, true, requestedPlayWhenReady = true).playWhenReady)
+    }
     @Test
     fun attachingSubtitleKeepsPositionAndPausedState() {
         val state = subtitleReprepareState(

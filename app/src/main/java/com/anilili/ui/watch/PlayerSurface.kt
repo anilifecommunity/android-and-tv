@@ -338,6 +338,8 @@ fun PlayerSurface(
     fillerSkip: PlayerFillerSkip? = null,
     sourceProxyKey: String? = null,
     onShowEpisodePicker: (() -> Unit)? = null,
+    /** Preserve explicit play/pause intent when a source mirror changes within one episode. */
+    initialPlayWhenReady: Boolean? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
@@ -983,6 +985,7 @@ fun PlayerSurface(
             // item on screen, only decide how the next one opens.
             playOnOpen = SettingsStore.playOnOpen.value,
             autoAdvanced = autoAdvanced,
+            requestedPlayWhenReady = initialPlayWhenReady,
         )
         // A fresh surface meeting an item the service still holds: the viewer has come back to an
         // episode they left, not attached subtitles to one already on screen. Only this case may
@@ -1034,6 +1037,9 @@ fun PlayerSurface(
             .setMediaId(activeStream.url)
             .setUri(activeStream.url)
             .setMediaMetadata(metadata)
+            .apply {
+                sourceProxyKey?.let { key -> com.anilili.playback.LocalStreamProxy.sourceDrmConfiguration(key, activeStream.url)?.let { setDrmConfiguration(it) } }
+            }
             // Media3 1.8.x's Cast converter requires a MIME type for every item. Omitting it for
             // direct MP4s makes the local-to-Cast hand-off throw before the receiver can load.
             .setMimeType(videoMimeType(activeStream.type, activeStream.url))

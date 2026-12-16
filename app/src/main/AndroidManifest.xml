@@ -168,6 +168,18 @@
             android:theme="@style/Theme.MiruroNative" />
 
         <service
+            android:name=".data.extensions.NativeSettingsOwnerService"
+            android:exported="false" />
+
+        <activity
+            android:name=".data.extensions.NativeSettingsActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:process=":native_settings"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|locale|layoutDirection|density|fontScale"
+            android:theme="@style/Theme.MiruroNative" />
+
+        <service
             android:name=".playback.PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback">

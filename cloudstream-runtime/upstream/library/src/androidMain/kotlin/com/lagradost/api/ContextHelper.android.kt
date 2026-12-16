@@ -2,8 +2,13 @@ package com.lagradost.api
 
 import android.content.Context
 import java.lang.ref.WeakReference
+import com.lagradost.cloudstream3.currentPluginContext
+import com.lagradost.cloudstream3.requireMatchingPluginContext
 
-var ctx: WeakReference<Context>? = null
+private var defaultContext: WeakReference<Context>? = null
+var ctx: WeakReference<Context>?
+    get() = currentPluginContext()?.let(::WeakReference) ?: defaultContext
+    set(value) { if (!requireMatchingPluginContext(value?.get())) defaultContext = value }
 
 /**
  * Helper function for Android specific context. Not usable in JVM.

@@ -342,6 +342,7 @@ object Profiles {
             com.anilili.playback.ExternalPlaybackReturns.removeProfile(appContext, id)
             com.anilili.data.reminder.EpisodeAlertLedger.deleteProfile(appContext, id)
             com.anilili.data.reminder.AniListNotificationPushManager.clearDelivered(appContext, id)
+            com.anilili.data.AppGraph.nativeSettingsBroker.removeInactiveBrowserData(id) { _activeId.value ?: "default" }
             com.anilili.data.reading.ReadingProfileFiles.remove(appContext.filesDir, id, scopes) { _activeId.value }
             removeSavedProfileFiles(id)
         },
@@ -604,6 +605,7 @@ object Profiles {
                 }
                 if (originalStillOwnsFiles) {
                     if (settingsPaused) SettingsStore.resumeAfterFailedProfileSwitch()
+                    com.anilili.data.AppGraph.resumeSourceWorkAfterFailedProfileSwitch()
                     com.anilili.data.library.LibraryStore.resumePlaybackAfterFailedProfileSwitch()
                 } else {
                     _restartRequired.value = true

@@ -47,6 +47,7 @@ internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Bo
 
 internal data class SourceBrowseState(
     val query: String = "", val submittedQuery: String = "", val items: List<SourceMediaItem> = emptyList(),
+    val homeSections: List<SourceHomeSection> = emptyList(), val homeSection: SourceHomeSection? = null,
     val page: Int = 0, val more: Boolean = false, val busy: Boolean = false,
     val detailsOpen: Boolean = false, val detail: SourceMediaDetail? = null, val units: List<SourceMediaUnit>? = null,
     val reader: SourceNovelReaderState? = null,
@@ -145,7 +146,9 @@ internal class SourceBrowseViewModel(private val owner: String,
                 _state.update { before ->
                     val video = before.video
                     if (video == null) before
-                    else if (playback?.video !== video) before.copy(video = null, busy = false)
+                    else if (playback?.video !== video) before.copy(video = playback?.video?.takeIf {
+                        it.result === video.result && it.unit.ref == video.unit.ref && it.account == video.account && it.stamp == video.stamp
+                    }, busy = false)
                     else before.copy(saveFailed = failed, message = if (failed)
                         "Playback position could not be saved. Check available storage and try again." else null)
                 }
@@ -181,13 +184,14 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
     private suspend fun prepareHistory(unit: SourceMediaUnit, account: AccountScope, privateSession: Boolean): SourceHistoryWrite? {
         val item = _state.value.detail?.item?.takeIf { it.ref.target == unit.media.target } ?: return null
-        val source = AppGraph.sourceRegistry.installedSources().firstOrNull { it.ownerKey == owner } ?: return null
+        val source = AppGraph.sourceSessions.installedSources(account.profileId).firstOrNull { it.ownerKey == owner } ?: return null
         AppGraph.requireReadingAccount(account)
         return AppGraph.sourceLibrary.prepareHistory(account, source, item, unit, privateSession)
     }
     fun show() { visible.value = true }
     fun retryVideo() { if (visible.value && !_state.value.busy) restoreOrRefresh() }
     fun stop(keepVideo: Boolean = false) {
+        videoProgress.cancelResolution(owner, route)
         captureVideoPosition()
         flushProgress()
         if (!keepVideo) _state.value.video?.let { videoProgress.release(it) }
@@ -198,10 +202,11 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
     fun query(value: String) { _state.update { it.copy(query = value.take(512)) } }
 
-    private fun launch(failure: String, operation: suspend (Long, Pair<String?, Long>) -> Unit) {
+    private fun launch(failure: String, keepVideoResolution: Boolean = false, operation: suspend (Long, Pair<String?, Long>) -> Unit) {
         if (!visible.value) return
         val number = ++generation
         val snapshot = stamp()
+        if (!keepVideoResolution) videoProgress.cancelResolution(owner, route)
         work?.cancel()
         _state.update { it.copy(busy = true, message = null) }
         work = viewModelScope.launch {
@@ -215,25 +220,37 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun current(number: Long, snapshot: Pair<String?, Long>) = visible.value && generation == number && stamp() == snapshot
 
     fun refresh() { load(1, _state.value.query.trim()) }
+    fun homeSection(id: String) {
+        if (_state.value.busy || _state.value.homeSections.none { it.id == id }) return
+        _state.update { it.copy(query = "") }
+        load(1, "", id)
+    }
     fun more() {
         val before = _state.value
         if (!before.busy && before.more) load(before.page + 1, before.submittedQuery)
     }
-    private fun load(page: Int, query: String) {
+    private fun load(page: Int, query: String, sectionId: String? = _state.value.homeSection?.id) {
         val number = if (page > 1 && resultStamp != stamp()) 1 else page
-        if (number == 1) {
-            captureVideoPosition()
-            flushProgress()
-            _state.value.video?.let { videoProgress.release(it) }
-            _state.value.imageReader?.close()
-            _state.value.reader?.images?.close()
-            _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
-                reader = null, imageReader = null, video = null, submittedQuery = query) }
-        }
+        if (number == 1) captureVideoPosition()
         launch("The catalogue could not be loaded. Refresh or return to Sources to review this package and its settings.") { epoch, snapshot ->
+            if (number == 1) {
+                if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+                _state.value.video?.let { videoProgress.release(it) }
+                _state.value.imageReader?.close()
+                _state.value.reader?.images?.close()
+                _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
+                    reader = null, imageReader = null, video = null, submittedQuery = query) }
+            }
             val category = if (SettingsStore.preferDub.value) "dub" else "sub"
             val result = if (query.isNotEmpty()) catalogue.search(owner, route, query, number, category) else {
-                try { catalogue.popular(owner, route, number, category) }
+                val sections = if (number == 1) {
+                    try { catalogue.homeSections(owner, route) }
+                    catch (_: SourceMethodUnavailable) { emptyList() }
+                } else _state.value.homeSections
+                if (!current(epoch, snapshot)) return@launch
+                val section = sections.firstOrNull { it.id == sectionId } ?: sections.firstOrNull()
+                _state.update { it.copy(homeSections = sections, homeSection = section) }
+                try { catalogue.popular(owner, route, number, category, section) }
                 catch (_: SourceMethodUnavailable) { catalogue.search(owner, route, "", number, category) }
             }
             if (current(epoch, snapshot)) {
@@ -352,12 +369,16 @@ internal class SourceBrowseViewModel(private val owner: String,
         if (before.busy || unit.media.kind !in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) ||
             unit.unavailable != null || unit !in before.units.orEmpty() || resultStamp != stamp()) return
         val prior = before.video?.takeIf { it.unit === unit }
+        if (selected != null) prior?.selectManually()
+        val quality = prior?.requestedQuality ?: SettingsStore.defaultQuality.value
+        val preferDub = prior?.preferredDub ?: SettingsStore.preferDub.value
         val privateSession = prior?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on
+        val playWhenReady = prior?.let { PlaybackService.sourcePlayIntent(it.media.session.key) }
         val position = captureVideoPosition()
-        launch("This video source could not be opened. Choose another available source or return to the episode list.") { epoch, snapshot ->
+        launch("This video source could not be opened. Choose another available source or return to the episode list.", keepVideoResolution = prior != null) { epoch, snapshot ->
             if (!saveBeforeNavigation(epoch, snapshot)) return@launch
-            val result = prior?.result ?: catalogue.streams(owner, route, unit, if (SettingsStore.preferDub.value) "dub" else "sub")
-            val choice = selected ?: initialSourceVideo(result.sources, SettingsStore.defaultQuality.value, SettingsStore.preferDub.value)
+            val result = prior?.result ?: videoProgress.resolve(catalogue, owner, route, unit, if (preferDub) "dub" else "sub", snapshot)
+            val choice = selected ?: initialSourceVideo(result.sources, quality, preferDub)
                 ?: error("Unsupported source video")
             val source = result.sources.getOrNull(choice)?.takeIf(::sourceVideoSupported) ?: error("Unsupported source video")
             val account = prior?.account ?: sourceAccount(unit.profileId)
@@ -368,10 +389,9 @@ internal class SourceBrowseViewModel(private val owner: String,
             var prepared: SourceVideoMedia? = null
             try {
                 val media = withContext(Dispatchers.IO) {
-                    sourceVideoMedia(source, SourceVideoTransport(source, {
-                        AppGraph.sourceSessions.requireCurrent(result.authority)
+                    sourceVideoMedia(source, AppGraph.sourceSessions.videoTransport(result, choice) {
                         AppGraph.requireReadingAccount(account)
-                    })).also { prepared = it }
+                    }).also { prepared = it }
                 }
                 if (!current(epoch, snapshot)) return@launch
                 AppGraph.requireReadingAccount(account)
@@ -384,7 +404,8 @@ internal class SourceBrowseViewModel(private val owner: String,
                 if (!current(epoch, snapshot)) return@launch
                 val video = SourceVideoState(unit, result, choice, media, account, snapshot, start,
                     before.detail?.item?.title ?: unit.title, privateSession,
-                    neighbours.first, neighbours.second, autoAdvanced, history, origin)
+                    neighbours.first, neighbours.second, autoAdvanced, history, origin, quality, preferDub,
+                    selected != null || prior?.manualSource == true, playWhenReady)
                 videoProgress.adopt(video, before.detail, before.units.orEmpty())
                 _state.update { it.copy(video = video, reader = null, imageReader = null) }
                 prepared = null
@@ -510,5 +531,8 @@ internal class SourceBrowseViewModel(private val owner: String,
 
     suspend fun flushImagePosition() { imageProgress.flush()?.await() }
 
-    override fun onCleared() { _state.value.imageReader?.close(); _state.value.reader?.images?.close() }
+    override fun onCleared() {
+        videoProgress.cancelResolution(owner, route)
+        _state.value.imageReader?.close(); _state.value.reader?.images?.close()
+    }
 }

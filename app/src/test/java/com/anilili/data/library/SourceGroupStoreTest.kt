@@ -289,7 +289,7 @@ class SourceGroupStoreTest {
         db.execSQL("DROP TABLE tracker_work_review")
         db.version = 7
         database.close(); database = MediaDatabase(context, "source-groups.db"); store = SourceGroupStore(database)
-        assertEquals(12, database.readableDatabase.version)
+        assertEquals(com.anilili.data.storage.MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         assertEquals(listOf(ref("second"), ref("first")), store.members(account, parent.key))
         assertEquals("Existing", store.get(account, parent.key)!!.name)
         database.transaction("profile") { assertEquals(before, outbox()); assertEquals(2, entities(LocalCollection.LIBRARY).size) }

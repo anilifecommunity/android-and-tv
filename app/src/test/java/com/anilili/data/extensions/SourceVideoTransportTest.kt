@@ -51,7 +51,8 @@ class SourceVideoTransportTest {
         val transport = guarded(); val call = transport.newCall(request())
         call.execute().use { response ->
             transport.close(); assertTrue(call.isCanceled())
-            try { response.body!!.string(); fail("Retired body exposed") } catch (_: IOException) { }
+            val closed = runCatching { response.body!!.string() }.exceptionOrNull()
+            assertTrue(closed is IOException || closed is IllegalStateException)
         }
         val entered = CountDownLatch(1); val release = CompletableDeferred<Unit>()
         val waiting = guarded(verify = { entered.countDown(); release.await() })

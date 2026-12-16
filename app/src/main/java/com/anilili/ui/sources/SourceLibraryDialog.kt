@@ -171,7 +171,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
                 val saved = AppGraph.sourceLibrary.open(account, row.ref)
                 if (saved == null) message = "Reconnect this title from its original source on this device."
                 else {
-                    val installed = AppGraph.sourceRegistry.installedSources().firstOrNull { it.ownerKey == saved.ownerKey && it.active }
+                    val installed = AppGraph.sourceSessions.installedSources(account.profileId).firstOrNull { it.ownerKey == saved.ownerKey && it.active }
                     AppGraph.requireReadingAccount(account)
                     if (installed == null) message = "The saved source is not installed. Return to Sources to restore it."
                     else selected = LibrarySelection(installed, saved, account, if (resume) saved.unitId else unitId)

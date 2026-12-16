@@ -12,27 +12,6 @@ import kotlinx.serialization.json.*
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal enum class SourceMethod(val function: String, val fallback: String? = null) {
-    INFO("getInfo"), SETTINGS("getSettings"), HOME("getHome"), HOME_PAGE("getHomePage"),
-    POPULAR("popular"), SEARCH("search"), DETAIL("getDetail"), EPISODES("getEpisodes", "getChapters"),
-    STREAMS("getVideoSources"), PAGES("getPages"), CHAPTERS("getChapters", "getEpisodes"),
-    TEXT("getText", "getChapterContent");
-
-    val capability: String? get() = when (this) {
-        INFO -> null
-        SETTINGS -> "settings"
-        HOME, HOME_PAGE, POPULAR, SEARCH -> "search"
-        DETAIL -> "detail"
-        EPISODES -> "episodes"
-        STREAMS -> "streams"
-        PAGES -> "pages"
-        CHAPTERS -> "chapters"
-        TEXT -> "text"
-    }
-}
-
-internal class SourceMethodUnavailable(val method: SourceMethod) : IllegalStateException("Source method unavailable: ${method.function}")
-
 internal fun interface QuickJsSourceHost : java.io.Closeable {
     suspend operator fun invoke(method: String, arguments: JsonElement): JsonElement
     override fun close() = Unit
@@ -45,7 +24,7 @@ internal class QuickJsSourceSession(
     private val bootstrap: String,
     settings: JsonObject = JsonObject(emptyMap()),
     private val host: QuickJsSourceHost,
-) {
+) : SourceSession {
     private val script: String
     private val settingsText = settings.toString()
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "AnilifeSource").apply { isDaemon = true } }
@@ -64,7 +43,7 @@ internal class QuickJsSourceSession(
         require(Charsets.UTF_8.newEncoder().canEncode(settingsText) && settingsText.toByteArray(Charsets.UTF_8).size <= 32768)
     }
 
-    suspend fun call(method: SourceMethod, arguments: JsonArray = JsonArray(emptyList()), timeoutMillis: Int = 15_000): JsonElement =
+    override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement =
         withContext(Dispatchers.Default) {
             require(timeoutMillis in 1..60_000)
             mutex.withLock {
@@ -97,7 +76,7 @@ internal class QuickJsSourceSession(
             }
         }
 
-    suspend fun close() {
+    override suspend fun close() {
         closed = true
         operation?.cancel()
         vm?.interrupt()

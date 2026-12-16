@@ -3,6 +3,7 @@ package com.anilili.data.extensions
 import com.anilili.data.model.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Source-owned locators and headers are ephemeral, never portable library or route payloads. */
 internal class SourceMediaItem(val profileId: String, val configurationSha256: String?, val ref: MediaRef, val locator: String, val title: String, val englishTitle: String?,
@@ -25,11 +26,21 @@ internal class SourceMediaUnit(val profileId: String, val configurationSha256: S
     override fun toString(): String = "SourceMediaUnit"
 }
 
-internal class SourceCatalogOrigin(val baseUrl: String, val source: ExtensionPackage, val profileId: String = "default", val configurationSha256: String? = null,
+internal class SourceCatalogOrigin(val baseUrl: String, val source: SourceDescriptor, val profileId: String = "default", val configurationSha256: String? = null,
     val resourceAuthority: SourceResourceAuthority? = null) {
-    init { require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl) }
+    init {
+        require(EXTENSION_ID.matches(source.sourceId) && source.identity == "${source.engine}:${source.sourceId}")
+        if (source.engine == "quickjs") require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl)
+        else {
+            require(source.engine in setOf("cloudstream", "aniyomi", "mihon", "stremio", "lnreader", "mangayomi"))
+            val address = baseUrl.toHttpUrl()
+            require(baseUrl.length <= 512 && baseUrl == address.toString() && address.query == null
+                && baseUrl.none { it <= ' ' || it == '\\' || it == '\u007f' }) { "Invalid source repository identity" }
+            requireSourceUrl(address)
+        }
+    }
     private val repository = "origin-" + extensionSha256(baseUrl.toByteArray(Charsets.UTF_8))
-    private val evidence = IdentityProvenance("signed-extension-package")
+    private val evidence = IdentityProvenance(if (source.engine == "quickjs") "signed-extension-package" else "extension-source-contract")
     fun ref(id: String, kind: MediaKind, format: String?): MediaRef {
         require(kind in source.contentKinds)
         val bound = MediaSourceRef(source.engine, repository, source.sourceId, extensionSha256(id.toByteArray(Charsets.UTF_8)), evidence)

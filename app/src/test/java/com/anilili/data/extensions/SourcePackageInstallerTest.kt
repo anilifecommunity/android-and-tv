@@ -144,4 +144,61 @@ class SourcePackageInstallerTest {
         gate.countDown()
         assertTrue(install().active)
     }
+
+    @Test fun nativeAndSignedPackagesShareTheSameAdmissionAndForegroundPriority() = runBlocking<Unit> {
+        val signed = async { install() }
+        assertTrue(withContext(Dispatchers.IO) { requested.await(5, TimeUnit.SECONDS) })
+        val entered = CompletableDeferred<Unit>()
+        val native = async { installer.nativeWork("a".repeat(64)) { entered.complete(Unit); "native-result" } }
+        withTimeout(5000) { installer.active.first { it.size == 2 } }
+        assertFalse(entered.isCompleted)
+        gate.countDown(); assertTrue(signed.await().active)
+        assertEquals("native-result", withTimeout(5000) { native.await() })
+        val backgroundEntered = CompletableDeferred<Unit>()
+        val background = async {
+            installer.nativeWork("b".repeat(64), background = true) { backgroundEntered.complete(Unit); awaitCancellation() }
+        }
+        backgroundEntered.await(); assertFalse(installer.foregroundBusy.value)
+        assertTrue(install().active)
+        withTimeout(5000) { background.join() }; assertTrue(background.isCancelled)
+    }
+
+    @Test fun profilePauseCancelsActiveAndQueuedWorkBeforeRevocationAndDrainsCleanup() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); val revoked = CompletableDeferred<Unit>()
+        var ownedJob: Job? = null; var cleaned = false; var queuedRan = false
+        val active = async {
+            installer.nativeWork("a".repeat(64)) {
+                ownedJob = currentCoroutineContext().job
+                try { entered.complete(Unit); awaitCancellation() }
+                finally { withContext(NonCancellable) { revoked.await(); cleaned = true } }
+            }
+        }
+        entered.await()
+        val queued = async { installer.nativeWork("b".repeat(64)) { queuedRan = true } }
+        withTimeout(5000) { installer.active.first { it.size == 2 } }
+        withTimeout(5000) { installer.pauseForProfileSwitch {
+            assertFalse(requireNotNull(ownedJob).isActive)
+            assertFalse(cleaned); revoked.complete(Unit)
+        } }
+        assertTrue(cleaned); assertFalse(queuedRan); assertTrue(active.isCancelled); assertTrue(queued.isCancelled)
+        assertTrue(installer.active.value.isEmpty()); assertFalse(installer.foregroundBusy.value)
+        assertTrue(runCatching { installer.nativeWork("a".repeat(64)) {} }.isFailure)
+        assertTrue(runCatching { install() }.isFailure)
+        installer.resumeAfterFailedProfileSwitch()
+        assertEquals("fresh", installer.nativeWork("a".repeat(64)) { "fresh" })
+        gate.countDown(); assertTrue(install().active)
+    }
+
+    @Test fun failedRevocationStillDrainsInstallationBeforeFailedSwitchRecovery() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); var cleaned = false
+        val active = async { installer.nativeWork("a".repeat(64)) {
+            try { entered.complete(Unit); awaitCancellation() } finally { cleaned = true }
+        } }
+        entered.await()
+        assertTrue(runCatching { installer.pauseForProfileSwitch { error("fixture revoke failure") } }.isFailure)
+        assertTrue(cleaned); assertTrue(active.isCancelled); assertTrue(installer.active.value.isEmpty())
+        assertTrue(runCatching { installer.nativeWork("a".repeat(64)) {} }.isFailure)
+        installer.resumeAfterFailedProfileSwitch()
+        assertEquals(1, installer.nativeWork("a".repeat(64)) { 1 })
+    }
 }

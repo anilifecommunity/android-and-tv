@@ -60,27 +60,27 @@ enum class ExtensionCompatibility(val wireName: String) {
     HOST_API("host-api"), APP_VERSION("app-version"), ANDROID_API("android-api"), ABI("abi"),
 }
 data class ExtensionPackage(
-    val sourceId: String,
-    val name: String,
-    val version: String,
-    val versionCode: Long,
+    override val sourceId: String,
+    override val name: String,
+    override val version: String,
+    override val versionCode: Long,
     val hostApi: Long,
     val minAppVersionCode: Long,
     val minAndroidApi: Int,
     val abis: Set<String>,
-    val capabilities: Set<String>,
-    val contentKinds: Set<MediaKind>,
-    val humanLanguages: List<String>,
-    val visibility: String,
+    override val capabilities: Set<String>,
+    override val contentKinds: Set<MediaKind>,
+    override val humanLanguages: List<String>,
+    override val visibility: String,
     val code: ExtensionArtifact,
     val licenceId: String,
     val licence: ExtensionArtifact,
     val provenance: ExtensionArtifact,
     val sourceRevision: String,
     val entrySha256: String,
-) {
-    val engine: String get() = "quickjs"
-    val identity: String get() = "$engine:$sourceId"
+) : SourceDescriptor {
+    override val engine: String get() = "quickjs"
+    override val identity: String get() = "$engine:$sourceId"
 
     fun compatibility(appVersionCode: Long, androidApi: Int, abi: String, hostApi: Long = 1): ExtensionCompatibility? {
         require(appVersionCode in 1..MAX_EXTENSION_INTEGER && androidApi > 0 && hostApi in 1..MAX_EXTENSION_INTEGER)

@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -42,6 +43,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     val language by com.anilili.data.settings.SettingsStore.menuLanguage.collectAsState()
     val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
+    var homePicker by remember { mutableStateOf(false) }
     val resultsScroll = rememberLazyListState()
     val detailsScroll = key(state.detail?.item?.ref?.target) { rememberLazyListState() }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
@@ -95,6 +97,19 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         return
     }
     if (downloadPicker) ReadingDownloadDialog(source.ownerKey, state.units.orEmpty(), vm::downloadChapters, { downloadPicker = false })
+    if (homePicker && !state.detailsOpen) MidnightModal(onDismiss = { homePicker = false }) {
+        MidnightModalTitle(source.name, "Catalogue", null)
+        val scroll = rememberLazyListState(initialFirstVisibleItemIndex = state.homeSections.indexOfFirst { it.id == state.homeSection?.id }.coerceAtLeast(0))
+        val labels = remember(state.homeSections) { state.homeSections.groupingBy { it.label }.eachCount() }
+        LazyColumn(Modifier.weight(1f, fill = false), state = scroll) {
+            itemsIndexed(state.homeSections, key = { _, section -> section.id }) { index, section ->
+                MidnightChoiceRow(section.label, selected = section.id == state.homeSection?.id,
+                    trailing = (index + 1).toString().takeIf { labels.getValue(section.label) > 1 },
+                    onSelect = { homePicker = false; vm.homeSection(section.id) }, enabled = !state.busy)
+            }
+        }
+        MidnightFilledAction("Done", { homePicker = false })
+    }
     val back = { if (state.detailsOpen) vm.back() else onDismiss() }
     MidnightPage(onDismiss = back) {
         Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
@@ -110,6 +125,8 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                             Text("This view uses declared classifications. Unclassified reading titles remain available in Comics with All selected.")
                     }
                     PageSearch(state.query, vm::query, "Search this source", "Clear catalogue search", resultSummary = "${state.items.size} results")
+                    if (state.homeSections.size > 1) MidnightQuietAction("Catalogue: ${state.homeSection?.label ?: "Choose"}",
+                        { homePicker = true }, enabled = !state.busy)
                     MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
                 }
                 items(state.items, key = { "${it.ref.kind.name}:${it.ref.mediaKey}" }) { item ->

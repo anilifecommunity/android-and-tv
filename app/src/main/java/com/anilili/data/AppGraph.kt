@@ -25,6 +25,14 @@ import com.anilili.data.extensions.SourceSessionController
 import com.anilili.data.extensions.SourceCatalogRepository
 import com.anilili.data.extensions.SourceImageRepository
 import com.anilili.data.extensions.SourcePackageInstaller
+import com.anilili.data.extensions.NativeSourcePreferences
+import com.anilili.data.extensions.NativeExtensionFiles
+import com.anilili.data.extensions.NativeRuntimeRecovery
+import com.anilili.data.extensions.NativePackageClient
+import com.anilili.data.extensions.NativePackageInstaller
+import com.anilili.data.extensions.CloudStreamPluginLoader
+import com.anilili.data.extensions.NativeSettingsBroker
+import com.anilili.data.extensions.NativeSourceRuntime
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
@@ -119,6 +127,9 @@ object AppGraph {
     internal val sourceGroups by lazy { com.anilili.data.library.SourceGroupStore(mediaDatabase) }
     internal val sourceLists by lazy { com.anilili.data.library.SourceListStore(mediaDatabase) }
     private val sourceProgressScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    internal fun cleanupNativeSources(action: suspend () -> Unit) {
+        sourceProgressScope.launch(Dispatchers.IO) { action() }
+    }
     private fun sourceProgressStamp() = Profiles.activeId.value to SettingsStore.extensionConfigurationRevision.value
     private val sourceNovelProgressHolder = lazy { ReadingProgressWriter<NovelProgressMark>(sourceProgressScope,
         accept = { sourceProgressStamp() == it.stamp }, save = {
@@ -149,12 +160,43 @@ object AppGraph {
         save = { video, position, duration, privateSession ->
             requireReadingAccount(video.account)
             videoProgress.save(video.account, video.unit.media, video.unit.unitId, position, duration, privateSession, history = video.history, origin = video.origin)
-        }, incognito = { com.anilili.data.privacy.IncognitoMode.on }) }
+        }, incognito = { com.anilili.data.privacy.IncognitoMode.on },
+        playable = { result -> result.sources.any { com.anilili.ui.sources.sourceVideoSupported(it) } },
+        preferred = { video -> com.anilili.ui.sources.initialSourceVideo(video.result.sources, video.requestedQuality, video.preferredDub) },
+        prepareVariant = { video, index ->
+            var prepared: com.anilili.playback.SourceVideoMedia? = null
+            try {
+                val media = withContext(Dispatchers.IO) {
+                    val source = video.result.sources[index]
+                    com.anilili.ui.sources.sourceVideoMedia(source, sourceSessions.videoTransport(video.result, index) {
+                        requireReadingAccount(video.account)
+                    }).also { prepared = it }
+                }
+                prepared = null
+                media
+            } finally { prepared?.close() }
+        },
+        captions = { video -> withContext(Dispatchers.IO) {
+            requireReadingAccount(video.account)
+            com.anilili.ui.sources.sourceVideoCaptions(video.result.sources[video.selected], video.media.session)
+        } }) }
     internal val sourceVideoPlayback by sourceVideoPlaybackHolder
 
     internal suspend fun quiesceSourceProgressForProfileSwitch() = withContext(Dispatchers.Main.immediate) {
         if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.capture()
         com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
+        val pauseSourceCalls: suspend () -> Unit = {
+            if (sourceSessionsHolder.isInitialized()) sourceSessions.pauseForProfileSwitch {
+                if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
+            } else if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.pause()
+        }
+        if (sourceInstallerHolder.isInitialized()) sourceInstaller.pauseForProfileSwitch(pauseSourceCalls)
+        else pauseSourceCalls()
+    }
+    internal suspend fun resumeSourceWorkAfterFailedProfileSwitch() = withContext(Dispatchers.Main.immediate) {
+        if (nativeSourcePreferencesHolder.isInitialized()) nativeSourcePreferences.resume()
+        if (sourceSessionsHolder.isInitialized()) sourceSessions.resumeAfterFailedProfileSwitch()
+        if (sourceInstallerHolder.isInitialized()) sourceInstaller.resumeAfterFailedProfileSwitch()
     }
     internal val readingTranslation by lazy { NativeReadingTranslation(applicationContext) }
     internal val readingOnlineTranslation by lazy { ReadingOnlineTranslation(ReadingTranslationCredentials(applicationContext)) }
@@ -249,11 +291,38 @@ object AppGraph {
         if (chapter != null) sourceSessions.requireCurrent(requireNotNull(chapter.authority))
         return readingChapterFiles.publish(account, record, ready, text)
     }
-    internal val sourceInstaller by lazy {
+    private val sourceInstallerHolder = lazy {
         SourcePackageInstaller(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
             BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty())
     }
-    internal val sourceSessions by lazy {
+    internal val sourceInstaller by sourceInstallerHolder
+    private val nativeSourcePreferencesHolder = lazy {
+        NativeSourcePreferences(applicationContext) { Profiles.activeId.value ?: "default" }
+    }
+    internal val nativeSourcePreferences by nativeSourcePreferencesHolder
+    internal val nativePackages by lazy { sourceRegistry.nativePackages(nativeSourcePreferences) }
+    private val nativeExtensionFiles by lazy { NativeExtensionFiles(applicationContext) }
+    private val nativeRuntimeRecovery by lazy { NativeRuntimeRecovery(applicationContext) }
+    private val nativePluginLoader by lazy { CloudStreamPluginLoader(nativeExtensionFiles, applicationContext, recovery = nativeRuntimeRecovery) }
+    internal val nativePackageInstaller by lazy {
+        NativePackageInstaller(sourceRegistry, nativePackages, sourceInstaller, nativeSourcePreferences,
+            nativeExtensionFiles, NativePackageClient(nativeExtensionFiles), nativePluginLoader, nativeRuntimeRecovery) {
+            Profiles.activeId.value ?: "default"
+        }
+    }
+    private val nativeSourceRuntime by lazy { NativeSourceRuntime(nativePackages, nativeSourcePreferences, nativeExtensionFiles, nativePluginLoader) }
+    internal val nativeSettingsBroker by lazy {
+        NativeSettingsBroker(applicationContext, nativePackages, nativeSourcePreferences, nativeExtensionFiles,
+            sourceRegistry.changes, sourceProgressScope, quiesce = { installed ->
+                withContext(Dispatchers.Main.immediate) {
+                    check(installed.profileId == (Profiles.activeId.value ?: "default")) { "Source settings profile changed" }
+                    if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.quiesceForSettings()
+                    com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
+                }
+                sourceSessions.freezeForSettings()
+            })
+    }
+    private val sourceSessionsHolder = lazy {
         SourceSessionController(sourceRegistry, hasConservativeMemoryBudget(applicationContext),
             BuildConfig.VERSION_CODE.toLong(), Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
             profileId = { Profiles.activeId.value ?: "default" },
@@ -264,8 +333,10 @@ object AppGraph {
             bootstrap = { withContext(Dispatchers.IO) {
                 applicationContext.assets.open("extensions/predecessor-bootstrap.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
             } },
+            nativeRuntime = nativeSourceRuntime,
         )
     }
+    internal val sourceSessions by sourceSessionsHolder
     lateinit var repository: MiruroRepository
         private set
 

@@ -33,8 +33,9 @@ unchanged. The buildSrc test checks both bytecode removal and runtime counts;
 packaged API22 execution still needs the separate static/native/tester gates.
 
 `host/` contains the predecessor's plugin base and shared settings bridges.
-`HOST-UPSTREAM.json` records their immutable Git objects and punctuation-only
-adaptations. These ecosystem class names remain unchanged for binary linking.
+`HOST-UPSTREAM.json` records their immutable Git objects and adaptations,
+including serialized plugin context lifetime and restoration on cancellation.
+These ecosystem class names remain unchanged for binary linking.
 Repository installation, profile isolation and host initialization are owned by
 the application's extension integration; adding this module does not enable them.
 

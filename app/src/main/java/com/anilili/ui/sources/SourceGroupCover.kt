@@ -64,7 +64,7 @@ internal fun SourceGroupCover(account: AccountScope, group: SourceGroup) {
             val saved = ref?.let { AppGraph.sourceLibrary.open(account, it) }
             if (saved == null) value = CoverLoad(request, null, "No available group artwork on this device.")
             else {
-                val installed = AppGraph.sourceRegistry.installedSources().firstOrNull { it.ownerKey == saved.ownerKey && it.active }
+                val installed = AppGraph.sourceSessions.installedSources(account.profileId).firstOrNull { it.ownerKey == saved.ownerKey && it.active }
                 checkNotNull(installed)
                 val detail = AppGraph.sourceCatalog.detail(installed.ownerKey, "group-cover:${group.id}", saved.item,
                     if (preferDub) "dub" else "sub")

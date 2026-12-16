@@ -101,7 +101,7 @@ class SourceSessionControllerTest {
         return registry.commitPackage(registry.stagePackage(publisher.base, source.identity, source.entrySha256, 7, 22, "armeabi-v7a"), 7, 22, "armeabi-v7a")
     }
 
-    private fun runtime(conservative: Boolean = true): SourceSessionController = SourceSessionController(
+    private fun runtime(conservative: Boolean = true, factory: SourceSessionFactory? = null): SourceSessionController = SourceSessionController(
         registry, conservative, 7, 22, "armeabi-v7a", { profile }, { it !in disabled },
         { configurations[it.baseUrl] ?: buildJsonObject { put("token", "$profile:${it.baseUrl}") } }, revision, playing,
         { File("src/main/assets/extensions/predecessor-bootstrap.js").readText() },
@@ -119,8 +119,45 @@ class SourceSessionControllerTest {
                 }
                 override fun close() { live.decrementAndGet() }
             }
-        },
+        }, sessionFactory = factory,
     ).also { controller = it }
+
+    @Test fun aPreparedBackendCannotRunAfterItsSourceWasDisabledDuringPreparation() = runBlocking<Unit> {
+        val prepared = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger(); val closes = AtomicInteger()
+        val runtime = runtime(factory = SourceSessionFactory { installed, _ ->
+            assertEquals(first.ownerKey, installed.installation.ownerKey)
+            prepared.complete(Unit); release.await()
+            object : SourceSession {
+                override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement {
+                    calls.incrementAndGet(); return JsonPrimitive("must not execute")
+                }
+                override suspend fun close() { closes.incrementAndGet() }
+            }
+        })
+        val request = async { runCatching { runtime.call(first.ownerKey, "prepared-backend", SourceMethod.INFO) } }
+        withTimeout(5000) { prepared.await() }
+        disabled += first.ownerKey; revision.value++
+        release.complete(Unit)
+        assertTrue(withTimeout(5000) { request.await() }.isFailure)
+        assertEquals(0, calls.get()); assertEquals(1, closes.get())
+        assertEquals(0, created.get()); assertEquals(0, live.get())
+    }
+
+    @Test fun signedBackendCannotMintTypedNativeVideoResources() = runBlocking<Unit> {
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
+            override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement = JsonNull
+            override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation = SourceInvocation.NativeVideo(emptyList())
+            override suspend fun close() = Unit
+        } })
+        val failure = runCatching { runtime.callWithReceipt(first.ownerKey, "native-forgery", SourceMethod.STREAMS) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals("Typed native resources require installed native execution", failure?.message)
+        val observed = runCatching { runtime.callWithReceipt(first.ownerKey, "observe-forgery", SourceMethod.STREAMS,
+            onVideo = { fail("Forged native observation escaped") }) }.exceptionOrNull()
+        assertTrue(observed is IllegalStateException)
+        assertEquals(0, created.get())
+    }
 
     @After fun close() = runBlocking<Unit> {
         controller?.close()
@@ -166,7 +203,8 @@ class SourceSessionControllerTest {
         assertEquals(0, created.get())
         val result = runtime.callWithReceipt(first.ownerKey, "catalogue", SourceMethod.INFO, expectedMedia = own, expectedProfile = profile)
         assertEquals(first, result.installation)
-        assertEquals(source.entrySha256, result.source.entrySha256)
+        assertEquals(source.entrySha256, result.installation.entrySha256)
+        assertEquals(source.identity, result.source.identity)
         assertEquals(JsonPrimitive(1), result.value)
         assertEquals("SourceCallResult", result.toString())
         assertEquals("SourceResourceAuthority", result.resources.toString())
@@ -242,6 +280,13 @@ class SourceSessionControllerTest {
         assertEquals(video, result.authority.installation); assertEquals(receipt.configurationSha256, result.authority.configurationSha256)
         assertEquals(profile, result.authority.profileId); runtime.requireCurrent(result.authority)
         assertEquals("SourceVideoResult", result.toString())
+        val observed = mutableListOf<SourceVideoResult>()
+        catalogue.observeStreams(video.ownerKey, "video-observe", unit, "dub") { observed += it }
+        assertEquals(1, observed.size)
+        // The final request reference retires its script host; observation gets one fresh session.
+        assertEquals(before + 2, created.get())
+        assertEquals("stream-1", observed.single().sources.single().label)
+        runtime.requireCurrent(observed.single().authority)
         try { catalogue.streams(second.ownerKey, "video", unit, "dub"); fail("Video locator sent to another source") } catch (_: IllegalArgumentException) { }
         configurations[video.baseUrl] = buildJsonObject { put("token", "private-new-video-account") }
         try { runtime.requireCurrent(result.authority); fail("Old video authority retained") } catch (_: IllegalStateException) { }
@@ -395,6 +440,66 @@ class SourceSessionControllerTest {
         assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "background-resumed", SourceMethod.INFO, background = true))
     }
 
+    @Test fun profileHandoffDrainsActiveAndQueuedSourcesAndFailedSwitchCanResumeFreshWork() = runBlocking<Unit>(Dispatchers.Default) {
+        val runtime = runtime()
+        val receipt = runtime.callWithReceipt(first.ownerKey, "receipt-before-handoff", SourceMethod.INFO)
+        val active = async { search(runtime, first, "hold-handoff") }; assertEquals("hold-handoff", next())
+        val queued = async(start = CoroutineStart.UNDISPATCHED) { search(runtime, second, "queued-handoff") }
+        withTimeout(5000) { runtime.pauseForProfileSwitch() }
+        cancelled(active); cancelled(queued); assertEquals(0, live.get())
+        assertTrue(runCatching { runtime.call(first.ownerKey, "paused", SourceMethod.INFO) }.isFailure)
+        assertTrue(runCatching { runtime.requireCurrent(receipt) }.isFailure)
+        gate.complete(Unit)
+        runtime.resumeAfterFailedProfileSwitch()
+        assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "retry-after-failed-switch", SourceMethod.INFO))
+        runtime.requireCurrent(receipt)
+        runtime.close(); runtime.resumeAfterFailedProfileSwitch()
+        assertTrue(runCatching { runtime.call(first.ownerKey, "closed-stays-closed", SourceMethod.INFO) }.isFailure)
+        assertTrue(runCatching { runtime.requireCurrent(receipt) }.isFailure)
+    }
+
+    @Test fun sourceSettingsDrainActiveAndQueuedWorkAndCannotReleaseAnotherBarrier() = runBlocking<Unit>(Dispatchers.Default) {
+        val runtime = runtime()
+        val receipt = runtime.callWithReceipt(first.ownerKey, "receipt-before-settings", SourceMethod.INFO)
+        val active = async { search(runtime, first, "hold-settings") }; assertEquals("hold-settings", next())
+        val queued = async(start = CoroutineStart.UNDISPATCHED) { search(runtime, second, "queued-settings") }
+        val settings = withTimeout(5000) { runtime.freezeForSettings() }
+        cancelled(active); cancelled(queued); assertEquals(0, live.get())
+        assertTrue(runCatching { runtime.call(first.ownerKey, "settings-open", SourceMethod.INFO) }.isFailure)
+        assertTrue(runCatching { runtime.requireCurrent(receipt) }.isFailure)
+        runtime.pauseForProfileSwitch()
+        settings.release()
+        assertTrue(runCatching { runtime.call(first.ownerKey, "profile-still-paused", SourceMethod.INFO) }.isFailure)
+        runtime.resumeAfterFailedProfileSwitch()
+        runtime.requireCurrent(receipt)
+        val another = runtime.freezeForSettings()
+        settings.release() // Late disposal of the old visit cannot resume this new visit.
+        assertTrue(runCatching { runtime.call(first.ownerKey, "second-settings-open", SourceMethod.INFO) }.isFailure)
+        another.release()
+        assertEquals(JsonPrimitive(1), runtime.call(first.ownerKey, "settings-closed", SourceMethod.INFO))
+    }
+
+    @Test fun cancellingSettingsAdmissionStillWaitsForSourceCleanupBeforeUnfreezing() = runBlocking<Unit>(Dispatchers.Default) {
+        val cleanup = CompletableDeferred<Unit>(); val releaseCleanup = CompletableDeferred<Unit>()
+        val called = CompletableDeferred<Unit>(); val hold = java.util.concurrent.atomic.AtomicBoolean(true)
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
+            override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement {
+                if (!hold.get()) return JsonPrimitive("fresh")
+                called.complete(Unit); awaitCancellation()
+            }
+            override suspend fun close() { cleanup.complete(Unit); releaseCleanup.await() }
+        } })
+        val active = async { runtime.call(first.ownerKey, "hold-cleanup", SourceMethod.INFO) }
+        withTimeout(5000) { called.await() }
+        val settings = async { runtime.freezeForSettings() }
+        withTimeout(5000) { cleanup.await() }
+        settings.cancel()
+        assertTrue(runCatching { runtime.call(second.ownerKey, "cleanup-still-running", SourceMethod.INFO) }.isFailure)
+        hold.set(false); releaseCleanup.complete(Unit)
+        withTimeout(5000) { settings.join() }; cancelled(active)
+        assertEquals(JsonPrimitive("fresh"), runtime.call(first.ownerKey, "after-cancelled-settings", SourceMethod.INFO))
+    }
+
     @Test fun aQueuedTimeoutLeavesTheActiveSourceAloneAndCloseDrainsAllContexts() = runBlocking<Unit> {
         val runtime = runtime()
         val active = async { search(runtime, first, "hold-active") }
@@ -409,5 +514,25 @@ class SourceSessionControllerTest {
         cancelled(active)
         assertEquals(0, live.get())
         try { runtime.call(first.ownerKey, "closed", SourceMethod.INFO); fail("Closed controller restarted") } catch (_: IllegalStateException) { }
+    }
+
+    @Test fun profileFreezeRevokesPrivateIoBeforeWaitingForSourceCleanup() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); val releaseIo = CompletableDeferred<Unit>()
+        val revoked = CompletableDeferred<Unit>(); var fallback = false
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
+            override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement {
+                entered.complete(Unit)
+                try { awaitCancellation() } finally { withContext(NonCancellable) { releaseIo.await() } }
+            }
+            override suspend fun close() { }
+        } })
+        val active = async { runtime.call(first.ownerKey, "native-private-io", SourceMethod.INFO) }
+        withTimeout(5000) { entered.await() }
+        val rescue = launch {
+            try { withTimeout(5000) { revoked.await() } }
+            catch (_: TimeoutCancellationException) { fallback = true; releaseIo.complete(Unit) }
+        }
+        runtime.pauseForProfileSwitch { revoked.complete(Unit); releaseIo.complete(Unit) }
+        rescue.join(); cancelled(active); assertFalse("Source drain waited before revoking private IO", fallback)
     }
 }

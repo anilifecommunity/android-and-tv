@@ -27,14 +27,25 @@ private val jsonResponseParser = object : ResponseParser {
 
 /** The default networking helper. This helper performs SSL checks.
  * If you need to make requests to websites with invalid SSL certificates use insecureApp instead. */
-var app = Requests(responseParser = jsonResponseParser).apply {
+internal expect fun currentPluginRequests(): Requests?
+internal expect fun requireUnboundPluginRequests()
+
+private var defaultApp = Requests(responseParser = jsonResponseParser).apply {
     defaultHeaders = mapOf("user-agent" to USER_AGENT)
 }
+var app: Requests
+    get() = currentPluginRequests() ?: defaultApp
+    set(value) { requireUnboundPluginRequests(); defaultApp = value }
 
 /** Same as the default app networking helper, but this instance ignores SSL certificates.
  * This should NEVER be used for sensitive networking operations such as logins. Only use this when required. */
 @Prerelease
 @UnsafeSSL
-var insecureApp = Requests(responseParser = jsonResponseParser).apply {
+private var defaultInsecureApp = Requests(responseParser = jsonResponseParser).apply {
     defaultHeaders = mapOf("user-agent" to USER_AGENT)
 }
+@Prerelease
+@UnsafeSSL
+var insecureApp: Requests
+    get() = currentPluginRequests() ?: defaultInsecureApp
+    set(value) { requireUnboundPluginRequests(); defaultInsecureApp = value }

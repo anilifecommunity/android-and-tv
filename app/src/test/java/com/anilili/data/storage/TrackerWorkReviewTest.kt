@@ -99,7 +99,7 @@ class TrackerWorkReviewTest {
         val pending = database.transaction("one") { outbox() }
         database.writableDatabase.apply { execSQL("DROP TABLE tracker_work_review"); version = 11 }
         database.close(); database = MediaDatabase(context, name)
-        assertEquals(12, database.readableDatabase.version)
+        assertEquals(MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         database.transaction("one") { assertEquals(row, entity(row.collection, row.key)); assertEquals(pending, outbox()) }
         assertTrue(database.trackerWorkReviews(null).isEmpty())
         val retained = database.retainTrackerWork(receipt(), TrackerWorkReason.UNKNOWN_ORIGIN)

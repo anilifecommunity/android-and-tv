@@ -7,6 +7,8 @@ import android.webkit.*
 import com.lagradost.api.Log
 import com.lagradost.api.getContext
 import com.lagradost.cloudstream3.app
+import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.PluginBrowserSession
 import com.lagradost.cloudstream3.mvvm.debugException
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safe
@@ -16,7 +18,6 @@ import com.lagradost.nicehttp.requestCreator
 import io.ktor.http.Url
 import io.ktor.http.decodeURLPart
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -28,7 +29,7 @@ import okhttp3.Response
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.ContinuationInterceptor
 
 /**
  * When used as Interceptor additionalUrls cannot be returned, use WebViewResolver(...).resolveUsingWebView(...)
@@ -111,9 +112,12 @@ actual class WebViewResolver actual constructor(
         val headers = request.headers
         Log.i(TAG, "Initial web-view request: $url")
         var webView: WebView? = null
+        var browser: PluginBrowserSession? = null
         // Extra assurance it exits as it should.
         val shouldExit = AtomicBoolean(false)
-        val resolverJob = currentCoroutineContext()[Job]
+        // Preserve the original SDK context/network owner on Chromium's callback threads. Keep
+        // runBlocking on the callback thread rather than dispatching back to a blocked UI looper.
+        val callbackContext = currentCoroutineContext().minusKey(ContinuationInterceptor)
 
         fun finishResolving() { shouldExit.set(true) }
 
@@ -130,10 +134,11 @@ actual class WebViewResolver actual constructor(
         try {
             mainWork {
                 try {
-                    webView = WebView(
+                    val ownedBrowser = CloudStreamApp.createPluginBrowser(
                         (getContext() as? Context)
-                            ?: throw RuntimeException("No base context in WebViewResolver")
-                    ).apply {
+                            ?: throw RuntimeException("No base context in WebViewResolver"), request
+                    ).also { browser = it }
+                    webView = ownedBrowser.view.apply {
                         // Bare minimum to bypass captcha
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
@@ -152,15 +157,26 @@ actual class WebViewResolver actual constructor(
                             view: WebView,
                             request: WebResourceRequest
                         ): WebResourceResponse? = try {
-                            runBlocking(resolverJob ?: EmptyCoroutineContext) {
+                            runBlocking(callbackContext) {
                                 if (shouldExit.get()) return@runBlocking WebResourceResponse("text/plain", null, null)
+                                try { request.toRequest()?.let { ownedBrowser.beforeRequest(it,
+                                    interceptUrl.containsMatchIn(it.url.toString()) || additionalUrls.any { pattern -> pattern.containsMatchIn(it.url.toString()) }) } }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (error: Exception) {
+                                    finishResolving(); logError(error)
+                                    return@runBlocking WebResourceResponse("text/plain", null, null)
+                                }
                                 val webViewUrl = request.url.toString()
                                 Log.i(TAG, "Loading WebView URL: $webViewUrl")
 
                                 if (script != null) {
                                     runOnMainThread {
-                                        view.evaluateJavascript(script)
-                                        { scriptCallback?.invoke(it) }
+                                        if (!shouldExit.get()) view.evaluateJavascript(script) { result ->
+                                            try {
+                                                runBlocking(callbackContext) { if (!shouldExit.get()) scriptCallback?.invoke(result) }
+                                            } catch (_: CancellationException) { }
+                                            catch (error: Exception) { finishResolving(); logError(error) }
+                                        }
                                     }
                                 }
 
@@ -303,9 +319,10 @@ actual class WebViewResolver actual constructor(
                 mainWork {
                     val owned = webView
                     webView = null
-                    if (owned != null) {
-                        try { owned.stopLoading() } finally { owned.destroy() }
-                    }
+                    val session = browser
+                    browser = null
+                    if (session != null) try { owned?.stopLoading() } finally { session.close() }
+                    else owned?.destroy()
                 }
             }
         }

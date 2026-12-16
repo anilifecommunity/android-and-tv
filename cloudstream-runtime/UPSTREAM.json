@@ -84,9 +84,11 @@
       "destination": "upstream/library/src/androidMain/kotlin/com/lagradost/api/ContextHelper.android.kt",
       "gitBlob": "5e5897deb2d2a7bb764357b05be7090f303c6c35",
       "sha256": "58a0787254bc30832389d5afbc05cee17692f961465476d578f366164f082640",
-      "mode": "verbatim",
-      "adaptations": [],
-      "currentSha256": "58a0787254bc30832389d5afbc05cee17692f961465476d578f366164f082640"
+      "mode": "adapted",
+      "adaptations": [
+        "2026-12-16: preserve ctx/getContext/setContext ABI while routing an owned coroutine to its approved private context; reject replacement and retain the separate unbound weak fallback."
+      ],
+      "currentSha256": "8f88f5abc9176c6d6ebd3c2150190e7d8b89190fcb204fe0ab70f363f7c02d60"
     },
     {
       "source": "library/src/androidMain/kotlin/com/lagradost/api/Log.kt",
@@ -109,9 +111,11 @@
         "Use the API17 default user-agent API without a temporary WebView.",
         "Await creation and non-cancellable main-thread destruction on success, cancellation, timeout and error; bind interceptor work to its owner job.",
         "Cancel TLS errors and finish API22 main-frame network errors promptly.",
-        "Use thread-safe completion state and return a stable captured-request snapshot."
+        "Use thread-safe completion state and return a stable captured-request snapshot.",
+        "2026-12-16: carry the original coroutine SDK context/network binding into Chromium request and script-result callbacks, removing only the dispatcher so runBlocking cannot deadlock the UI looper. Suppress callbacks after exit/cancellation; retain owned main-thread creation/destruction and existing TLS rejection.",
+        "2026-12-16: create the resolver through its owned SDK browser session, pass observed and relevant media/subtitle requests to the private cookie bridge, deny requests when its owner rejects them, and await session destruction. Unbound library fixtures retain ordinary WebView behaviour; native product bindings require an explicit private factory."
       ],
-      "currentSha256": "4365a6b3247663916d71c3cf41261dd1e1019d096e277b4e8884fd1cd6f888fc"
+      "currentSha256": "cdaaa2e03bfacab96f7ee0302f12613babb0c852590ad2c880d140e4a3535167"
     },
     {
       "source": "library/src/androidMain/kotlin/com/lagradost/cloudstream3/utils/Coroutines.android.kt",
@@ -158,9 +162,11 @@
       "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/MainActivity.kt",
       "gitBlob": "127b075daae38136d090d3bafa6ff548cecaa8b0",
       "sha256": "e801fd9598494cbec7fd5fb3446ce90f07abf864eb2b2f3f946c634f0351f399",
-      "mode": "verbatim",
-      "adaptations": [],
-      "currentSha256": "e801fd9598494cbec7fd5fb3446ce90f07abf864eb2b2f3f946c634f0351f399"
+      "mode": "adapted",
+      "adaptations": [
+        "2026-12-16: preserve public app/insecureApp accessor ABI; resolve approved native request defaults through a coroutine-owned Android binding, reject bound replacement and retain separate unbound defaults."
+      ],
+      "currentSha256": "41221630e354bb4611bb5f4982f8b026f4512b9b8c42cadb96f043b2a4e3fd8e"
     },
     {
       "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/ParCollections.kt",
@@ -1234,9 +1240,11 @@
       "destination": "upstream/library/src/commonMain/kotlin/com/lagradost/cloudstream3/plugins/BasePlugin.kt",
       "gitBlob": "6102f6c56a8231be1e16f83e3d464374c7ddb508",
       "sha256": "58a10ccb577b9e4bda3b9938ec4ee956fcaa66030802704d22eb60cdea57aaab",
-      "mode": "verbatim",
-      "adaptations": [],
-      "currentSha256": "58a10ccb577b9e4bda3b9938ec4ee956fcaa66030802704d22eb60cdea57aaab"
+      "mode": "adapted",
+      "adaptations": [
+        "2026-12-16: retain registerMainAPI/registerExtractorAPI ABI; route mutations through the Android host's original-classloader/load lease. Reject retired, mismatched and unowned callbacks, reserve bounded registration attempts and serialize the entire SDK mutation against scope retirement. Unmanaged library fixtures retain original behavior; this does not sandbox native code or intercept direct SDK-list mutation."
+      ],
+      "currentSha256": "08919d9492972edc75052dce9472d95bf359be663a375ab821c49f1c58294f33"
     },
     {
       "source": "library/src/commonMain/kotlin/com/lagradost/cloudstream3/plugins/CloudstreamPlugin.kt",

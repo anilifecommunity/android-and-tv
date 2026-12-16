@@ -24,9 +24,18 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         }, decode = ::decodeSourceMediaPage)
     }
 
-    suspend fun popular(owner: String, route: String, page: Int, category: String = "sub"): SourceMediaPage {
+    suspend fun homeSections(owner: String, route: String): List<SourceHomeSection> =
+        read(owner, route, SourceMethod.INFO, JsonArray(emptyList()), decode = ::decodeSourceHomeSections)
+
+    suspend fun popular(owner: String, route: String, page: Int, category: String = "sub", section: SourceHomeSection? = null): SourceMediaPage {
         require(page in 1..10_000 && category in setOf("sub", "dub"))
-        return read(owner, route, SourceMethod.POPULAR, buildJsonArray { add(buildJsonObject { put("page", page); put("category", category); put("dateRange", 7) }) }, decode = ::decodeSourceMediaPage)
+        section?.let { require(it.authority.installation.ownerKey == owner); sessions.requireCurrent(it.authority) }
+        val result = read(owner, route, SourceMethod.POPULAR, buildJsonArray { add(buildJsonObject {
+            put("page", page); put("category", category); put("dateRange", 7); section?.let { put("section", it.id) }
+        }) }, expectedProfile = section?.authority?.profileId, expectedConfiguration = section?.authority?.configurationSha256,
+            decode = ::decodeSourceMediaPage)
+        section?.let { sessions.requireCurrent(it.authority) }
+        return result
     }
 
     suspend fun detail(owner: String, route: String, item: SourceMediaItem, category: String = "sub"): SourceMediaDetail {
@@ -52,10 +61,26 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
 
     suspend fun streams(owner: String, route: String, unit: SourceMediaUnit, category: String = "sub"): SourceVideoResult {
         require(unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null && category in setOf("sub", "dub"))
-        return read(owner, route, SourceMethod.STREAMS, buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
-            unit.media, unit.profileId, unit.configurationSha256) { origin, value ->
-            origin.requireOwned(unit.media)
-            SourceVideoResult(decodeSourceVideoSources(value), requireNotNull(origin.resourceAuthority))
+        check(unit.configurationSha256 != null) { "Private source locator needs a current configuration binding" }
+        val result = sessions.callWithReceipt(owner, route, SourceMethod.STREAMS,
+            buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
+            expectedMedia = unit.media, expectedProfile = unit.profileId, expectedConfiguration = unit.configurationSha256)
+        SourceCatalogOrigin(result.installation.baseUrl, result.source).requireOwned(unit.media)
+        val sources = result.nativeVideo ?: decodeSourceVideoSources(result.value)
+        sessions.requireCurrent(result)
+        return SourceVideoResult(sources, result.resources)
+    }
+
+    suspend fun observeStreams(owner: String, route: String, unit: SourceMediaUnit, category: String = "sub",
+        onUpdate: suspend (SourceVideoResult) -> Unit) {
+        require(unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null && category in setOf("sub", "dub"))
+        sessions.observeVideoWithReceipt(owner, route,
+            buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
+            unit.media, unit.profileId, requireNotNull(unit.configurationSha256)) { result ->
+            SourceCatalogOrigin(result.installation.baseUrl, result.source).requireOwned(unit.media)
+            val sources = result.nativeVideo ?: decodeSourceVideoSources(result.value)
+            sessions.requireCurrent(result)
+            onUpdate(SourceVideoResult(sources, result.resources))
         }
     }
 

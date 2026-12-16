@@ -308,7 +308,7 @@ class ExtensionRepositoryRegistryTest {
             assertEquals(item, entity(LocalCollection.LIBRARY, item.key)); assertEquals(1, outbox().size)
             assertTrue(readingDownloads(1).isEmpty())
         }
-        assertEquals(12, database.readableDatabase.version)
+        assertEquals(com.anilili.data.storage.MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         assertTrue(registry.installedSources().isEmpty())
     }
 
@@ -319,7 +319,7 @@ class ExtensionRepositoryRegistryTest {
         database.writableDatabase.execSQL("DROP TABLE tracker_work_review")
         database.writableDatabase.version = 2
         database.close(); database = MediaDatabase(RuntimeEnvironment.getApplication(), name); connect()
-        assertEquals(12, database.readableDatabase.version)
+        assertEquals(com.anilili.data.storage.MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         assertEquals(first.feed.state, registry.cached(base)!!.feed.state)
         assertEquals("My sources", registry.repositories().single().displayName)
         assertTrue(registry.installedSources().isEmpty())

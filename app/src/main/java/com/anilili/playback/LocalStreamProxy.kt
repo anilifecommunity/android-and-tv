@@ -6,6 +6,9 @@ import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.data.extensions.SourceVideoResource
 import com.anilili.data.extensions.SourceVideoTransport
 import com.anilili.data.extensions.requireSourceUrl
+import com.anilili.data.extensions.sourceRequestHeaders
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -81,7 +84,12 @@ internal object LocalStreamProxy {
         @Volatile internal var retired = false
         internal var references = 0
         internal var characters = 0L
+        internal val dash = SourceDashReferences(this, { count, weight ->
+            check(!retired && count <= 10000 - references && characters + weight <= 2L * 1024 * 1024) { "Source playback reference budget exceeded" }
+            references += count; characters += weight
+        })
         internal val subtitles = mutableSetOf<String>()
+        @Volatile private var composition: SourcePlayerComposition? = null
         internal val responses = Collections.newSetFromMap(ConcurrentHashMap<ResponseBody, Boolean>())
         internal val nativePending = ConcurrentHashMap<okhttp3.Call, okhttp3.Call>()
         internal val nativeClient = lazy {
@@ -95,16 +103,26 @@ internal object LocalStreamProxy {
                 .addInterceptor { chain -> sourceResponse(key, chain.request(), chain.call()) }.build()
         }
         val url = registerReference(remote, resource)
-        fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA, adjustSubtitleTiming: Boolean = false): String {
+        fun configureComposition(value: SourcePlayerComposition) = synchronized(this) {
+            upstream.requireCurrent(); check(!retired && composition == null)
+            require((value.parts + value.audio).all { sourceEntry(key, it.uri)?.source === this })
+            composition = value
+        }
+        internal fun composition(): SourcePlayerComposition? { upstream.requireCurrent(); check(!retired); return composition }
+        fun registerReference(remote: String, resource: SourceVideoResource = SourceVideoResource.MEDIA, adjustSubtitleTiming: Boolean = false,
+            headers: Headers = Headers.Builder().build()): String {
             val address = try { remote.toHttpUrl().also(::requireSourceUrl).toString() }
                 catch (_: Exception) { throw IOException("Source playback reference unavailable") }
-            return register(address, emptyMap(), boundPort, this, resource, adjustSubtitleTiming)
+            val checked = sourceRequestHeaders(JsonObject(headers.names().associateWith { JsonPrimitive(headers.values(it).joinToString(", ")) }))
+            return register(address, checked.names().associateWith { checked.values(it).joinToString(", ") }, boundPort, this, resource, adjustSubtitleTiming)
         }
         override fun close() = synchronized(this) {
             if (!retired) {
                 retired = true
                 sourceSessions.remove(key, this)
                 subtitles.clear()
+                composition = null
+                dash.clear()
                 nativePending.values.toList().forEach { it.cancel() }
                 responses.toList().forEach { runCatching { it.close() } }
                 if (nativeClient.isInitialized()) {
@@ -183,13 +201,15 @@ internal object LocalStreamProxy {
     @Synchronized
     fun publishSource(url: String, resource: SourceVideoResource, transport: SourceVideoTransport): SourceSession {
         try {
-            require(resource in setOf(SourceVideoResource.MEDIA, SourceVideoResource.MANIFEST))
+            require(resource in setOf(SourceVideoResource.MEDIA, SourceVideoResource.MANIFEST, SourceVideoResource.DASH_MANIFEST))
             requireSourceUrl(url.toHttpUrl())
             return SourceSession(url, resource, transport, ensureRunning()).also { sourceSessions[it.key] = it }
         } catch (_: Exception) { transport.close(); throw IOException("Source playback relay unavailable") }
     }
 
     private fun sourceEntry(key: String, address: String): Entry? {
+        val owner = sourceSessions[key]?.takeUnless { it.retired } ?: return null
+        owner.dash.resolve(address)?.let { return Entry(it.url.toString(), emptyMap(), owner, it.resource) }
         val uri = runCatching { URI(address) }.getOrNull() ?: return null
         if (uri.scheme != "http" || uri.host != "127.0.0.1" || uri.port != port || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
         val token = uri.rawPath?.removePrefix("/")?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: return null
@@ -215,6 +235,26 @@ internal object LocalStreamProxy {
             (sourceSessions[key]?.nativeClient?.value ?: retiredSourceClient).newCall(request)
     }
 
+    internal fun sourceDrmConfiguration(key: String, address: String): androidx.media3.common.MediaItem.DrmConfiguration? {
+        val session = sourceSessions[key] ?: throw IOException("Source DRM session unavailable")
+        require(address == session.url && !session.retired)
+        return session.upstream.drm()?.let { androidx.media3.common.MediaItem.DrmConfiguration.Builder(it.uuid).build() }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    internal fun sourceDrmManager(key: String, address: String): androidx.media3.exoplayer.drm.DrmSessionManager {
+        val session = sourceSessions[key] ?: throw IOException("Source DRM session unavailable")
+        val entry = sourceEntry(key, address) ?: throw IOException("Source DRM session unavailable")
+        require(entry.source === session && !session.retired && entry.resource in setOf(SourceVideoResource.MEDIA, SourceVideoResource.MANIFEST, SourceVideoResource.DASH_MANIFEST))
+        return sourceDrmSessionManager(session.upstream, address)
+    }
+
+    internal fun sourceComposition(key: String, address: String): SourcePlayerComposition? {
+        val session = sourceSessions[key] ?: throw IOException("Source player session unavailable")
+        require(address == session.url && !session.retired)
+        return session.composition()
+    }
+
     private val retiredSourceClient by lazy {
         OkHttpClient.Builder().addInterceptor { throw IOException("Source playback resource unavailable") }.build()
     }
@@ -229,13 +269,15 @@ internal object LocalStreamProxy {
             val entry = sourceEntry(key, request.url.toString()) ?: throw IOException()
             val source = requireNotNull(entry.source)
             source.upstream.requireCurrent()
-            val whole = entry.adjustSubtitleTiming || entry.resource in setOf(SourceVideoResource.MANIFEST, SourceVideoResource.SUBTITLE_MANIFEST)
+            val whole = entry.adjustSubtitleTiming || entry.resource in setOf(SourceVideoResource.MANIFEST, SourceVideoResource.DASH_MANIFEST, SourceVideoResource.SUBTITLE_MANIFEST)
             val builder = Request.Builder().url(entry.url)
             if (whole) builder.header("Range", "bytes=0-") else {
                 request.headers.forEach { (name, value) -> if (name.lowercase() in FORWARDABLE) builder.header(name, value) }
                 if (request.method == "HEAD") builder.head()
             }
-            val upstreamCall = source.upstream.newCall(builder.build(), entry.resource)
+            val upstreamCall = source.upstream.newCall(builder.build(), entry.resource, Headers.Builder().apply {
+                entry.headers.forEach { (name, value) -> add(name, value) }
+            }.build())
             if (nativeCall != null) {
                 source.nativePending[nativeCall] = upstreamCall
                 releasePending = { source.nativePending.remove(nativeCall, upstreamCall) }
@@ -251,6 +293,12 @@ internal object LocalStreamProxy {
                 rewritten = materializeSubtitleSkew(bytes.decodeToString(throwOnInvalidSequence = true),
                     source.upstream.subtitleSkewSeconds, source.upstream.subtitleSkewAfterSeconds).encodeToByteArray()
                 require(rewritten.size.toLong() <= SourceVideoResource.SUBTITLES.limit)
+            } else if (entry.resource == SourceVideoResource.DASH_MANIFEST) {
+                val buffered = body.byteStream().readBody(ByteArray(0), MAX_PLAYLIST_BYTES)
+                require(buffered.complete)
+                if (remote.code == 206) require(remote.header("Content-Range") == "bytes 0-${buffered.bytes.size - 1}/${buffered.bytes.size}")
+                rewritten = rewriteSourceDashManifest(buffered.bytes.decodeToString(throwOnInvalidSequence = true), remote.request.url.toString(), source.dash,
+                    protected = source.upstream.drm() != null).encodeToByteArray()
             } else if (request.method != "HEAD" || whole) {
                 val hls = entry.resource !in setOf(SourceVideoResource.KEY, SourceVideoResource.SUBTITLES) &&
                     looksLikeHlsPlaylist(remote.header("Content-Type"), remote.peekBody(PLAYLIST_SNIFF_BYTES.toLong()).bytes())
@@ -344,10 +392,11 @@ internal object LocalStreamProxy {
         require(!adjustSubtitleTiming || source != null && resource == SourceVideoResource.SUBTITLES)
         if (source != null) check(!source.retired && serverSocket?.isClosed == false && source.boundPort == this.port) { "Source playback relay retired" }
         val entry = Entry(url, headers, source, resource, adjustSubtitleTiming)
+        val weight = url.length.toLong() + headers.entries.sumOf { it.key.length.toLong() + it.value.length }
         val token = tokens.computeIfAbsent(entry) {
             if (source != null) {
-                check(source.references < 10_000 && source.characters + url.length <= 2L * 1024 * 1024) { "Source playback reference budget exceeded" }
-                source.references++; source.characters += url.length
+                check(source.references < 10_000 && source.characters + weight <= 2L * 1024 * 1024) { "Source playback reference budget exceeded" }
+                source.references++; source.characters += weight
             }
             freshToken().also { entries[it] = entry }
         }

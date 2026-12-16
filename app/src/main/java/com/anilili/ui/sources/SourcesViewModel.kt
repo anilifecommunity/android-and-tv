@@ -6,12 +6,16 @@ import com.anilili.BuildConfig
 import com.anilili.data.AppGraph
 import com.anilili.data.extensions.*
 import com.anilili.data.settings.SettingsStore
+import com.anilili.data.profiles.Profiles
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 internal data class SourcesState(
+    val profileId: String? = null,
     val items: List<SourceInventoryItem> = emptyList(),
     val repositories: List<ExtensionRepositoryRecord> = emptyList(),
+    val nativeRepositories: List<NativeRepositoryState> = emptyList(),
+    val inventoryRevision: Long = 0,
     val loading: Boolean = true,
     val message: String? = null,
 )
@@ -27,17 +31,28 @@ internal class SourcesViewModel(
     val busy = combine(_busy, installer.active) { actions, installs -> actions + installs }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
     private val verified = mutableMapOf<String, CachedExtensionRepository>()
+    private val nativeInventory = NativeRepositoryInventory(registry)
+    private val nativeFlowHolder = lazy { NativeSourceInstallFlow({ AppGraph.nativePackageInstaller }) { Profiles.activeId.value ?: "default" } }
+    val nativeInstallState get() = nativeFlowHolder.value.state
     private var test: Job? = null
 
     init {
+        val originalProfile = Profiles.activeId.value
+        viewModelScope.launch {
+            var previous = originalProfile
+            Profiles.activeId.collect { if (it != previous) { previous = it; leaveNative() } }
+        }
         viewModelScope.launch {
             SettingsStore.awaitLoaded()
-            combine(registry.changes, SettingsStore.hideAdultContent) { _, _ -> Unit }.collectLatest {
+            combine(registry.changes, SettingsStore.hideAdultContent, Profiles.activeId) { _, _, profile -> profile ?: "default" }.collectLatest { profile ->
+                _state.update { if (it.profileId != profile) SourcesState(profileId = profile) else it }
                 withContext(Dispatchers.IO) {
                     try {
                         val repositories = registry.repositories()
+                        val nativeRepositories = registry.cloudStreamRepositories()
                         val installed = registry.installedSources()
                         val aliases = registry.reviewedSourceAliases()
+                        val native = AppGraph.nativePackages.installedSources(profile)
                         verified.keys.retainAll(repositories.map { it.trust.baseUrl }.toSet())
                         var failed = false
                         for (repository in repositories) {
@@ -50,14 +65,18 @@ internal class SourcesViewModel(
                             }
                         }
                         ensureActive()
+                        check((Profiles.activeId.value ?: "default") == profile)
                         val now = System.currentTimeMillis() / 1000
                         val feeds = verified.values.map { it.copy(stale = it.feed.expiresAt <= now || it.feed.state.issuedAt > now + 300) }
-                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value)
-                        _state.update { it.copy(items = items, repositories = repositories, loading = false,
+                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value, native)
+                        _state.update { it.copy(items = items, repositories = repositories, nativeRepositories = nativeRepositories,
+                            inventoryRevision = registry.changes.value, loading = false,
                             message = if (failed) "Some repository metadata could not be verified. Refresh its repository to recover." else it.message) }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) {
-                        _state.update { it.copy(loading = false, message = "Source inventory could not be read. Your installed packages and library are preserved.") }
+                        if ((Profiles.activeId.value ?: "default") == profile) _state.update {
+                            it.copy(loading = false, message = "Source inventory could not be read. Your installed packages and library are preserved.")
+                        }
                     }
                 }
             }
@@ -76,6 +95,70 @@ internal class SourcesViewModel(
     }
 
     fun clearMessage() { _state.update { it.copy(message = null) } }
+
+    suspend fun reviewNativeRepository(address: String) = nativeInventory.review(address)
+    suspend fun nativeOffers(address: String, offset: Int) = registry.cloudStreamOffers(address, offset)
+
+    fun reviewNativePackage(repository: NativeRepositoryState, offer: CloudStreamPluginOffer) = action(offer.packageKey,
+        "Package metadata changed before review. Refresh its repository and try again.") {
+        withContext(Dispatchers.IO) { nativeFlowHolder.value.reviewOffer(registry.reviewCloudStreamOffer(repository, offer.offerKey)) }
+    }
+    fun discoverNativePackage(ticket: Long) = action("native-review:$ticket", "Package approval changed. Review it again.") {
+        withContext(Dispatchers.IO) { nativeFlowHolder.value.discover(ticket, existingGrant = nativeFlowHolder.value.state.value.reuseApproval) }
+    }
+    fun commitNativePackage(ticket: Long, choices: Map<String, String>) = action("native-review:$ticket", "Package identity review changed. Review it again.") {
+        withContext(Dispatchers.IO) { nativeFlowHolder.value.commit(ticket, choices) }
+    }
+    fun cancelNativeReview(ticket: Long) {
+        if (!nativeFlowHolder.isInitialized()) return
+        AppGraph.cleanupNativeSources {
+            try { nativeFlowHolder.value.cancel(ticket) }
+            catch (_: Exception) { _state.update { it.copy(message = "Package review cleanup needs another attempt. Your installed sources and library are preserved.") } }
+        }
+    }
+    fun leaveNative() { if (nativeFlowHolder.isInitialized()) cancelNativeReview(nativeFlowHolder.value.state.value.ticket) }
+    override fun onCleared() { leaveNative(); super.onCleared() }
+
+    suspend fun nativePackageGroups(offset: Int) = AppGraph.nativePackages.packagePage(offset)
+    suspend fun installedNativeSources() = AppGraph.nativePackages.installedSources(Profiles.activeId.value ?: "default")
+    fun reviewInstalledNative(parent: NativeParentState, rollback: Boolean = false) = action(parent.packageKey,
+        "The installed package changed or its retained bytes are unavailable. Refresh and try again.") {
+        withContext(Dispatchers.IO) {
+            val reuse = !rollback && installedNativeSources().any { it.source.packageKey == parent.packageKey }
+            nativeFlowHolder.value.reviewInstalled(parent, rollback, reuse)
+        }
+    }
+    fun removeNativePackage(parent: NativeParentState) = action(parent.packageKey,
+        "The package changed before removal. Refresh and try again.") { AppGraph.nativePackages.uninstall(parent) }
+
+    fun openNativeSettings(installed: NativeInstalledPackage, open: (android.content.Intent) -> Unit) = action(installed.source.packageKey,
+        "Source settings could not finish or the package changed. Saved progress and settings are preserved.") {
+        var visit: NativeSettingsVisit? = null
+        try {
+            val opened = AppGraph.nativeSettingsBroker.open(installed.profileId, installed.installation.ownerKey).also { visit = it }
+            open(opened.intent)
+            opened.awaitClosed()
+            val current = AppGraph.nativePackages.load(installed.profileId, installed.installation.ownerKey)
+            check(current.authoritySha256 == installed.authoritySha256)
+            if (AppGraph.nativeSourcePreferences.configuration(installed.profileId, installed.source.packageKey) != installed.configurationRevision) {
+                withContext(Dispatchers.IO) { nativeFlowHolder.value.reviewInstalled(current.parent, reuseApproval = true) }
+            }
+        } finally { visit?.close() }
+    }
+
+    fun addNativeRepository(proposal: NativeRepositoryProposal) = action(proposal.manifest.url,
+        "Repository changed during review or could not be saved. Review it again.") { nativeInventory.add(proposal) }
+
+    fun refreshNativeRepository(repository: NativeRepositoryState) = action(repository.manifest.url,
+        "Refresh failed. Previously cached packages remain available.") { nativeInventory.refresh(repository) }
+
+    fun refreshNativeList(repository: NativeRepositoryState, address: String) = action(address,
+        "Package list refresh failed or its repository changed. Previous package metadata is preserved.") {
+        nativeInventory.refreshList(repository, address)
+    }
+
+    fun removeNativeRepository(repository: NativeRepositoryState) = action(repository.manifest.url,
+        "Repository changed before removal. Refresh and try again.") { registry.removeCloudStreamRepository(repository) }
 
     fun add(trust: ExtensionRepositoryTrust) = action(trust.baseUrl, "Repository could not be added or verified. Check its URL, publisher ID and signing key; existing trust is never reset.") {
         registry.add(trust)

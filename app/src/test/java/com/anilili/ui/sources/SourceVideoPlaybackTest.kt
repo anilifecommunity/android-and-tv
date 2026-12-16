@@ -35,8 +35,9 @@ class SourceVideoPlaybackTest {
 
     @Test fun realNativeMetadataHasPositiveContainerAndOpaqueDefaultCaptionReferences() {
         val captions = listOf(SourceVideoSubtitle("https://subtitles.example/one.vtt", "ja", "Japanese", null, null, false),
-            SourceVideoSubtitle("https://subtitles.example/two", "en", "English", "Official", "SRT", true))
-        for ((container, type) in listOf(SourceVideoContainer.HLS to "hls", SourceVideoContainer.MP4 to "mp4")) {
+            SourceVideoSubtitle("https://subtitles.example/two", "en", "English", "Official", "SRT", true,
+                Headers.Builder().add("Cookie", "subtitle-private-fixture").build()))
+        for ((container, type) in listOf(SourceVideoContainer.HLS to "hls", SourceVideoContainer.DASH to "dash", SourceVideoContainer.MP4 to "mp4")) {
             val original = source(container = container, subtitles = captions)
             val media = sourceVideoMedia(original, SourceVideoTransport(original, {}))
             try {

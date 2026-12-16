@@ -14,11 +14,14 @@ internal data class SourceInventoryItem(
     val builtIn: String? = null,
     val installation: InstalledExtensionSource? = null,
     val offers: List<SourceOffer> = emptyList(),
+    val native: NativeInstalledPackage? = null,
 ) {
-    val kinds: Set<MediaKind> = if (builtIn != null) setOf(MediaKind.ANIME) else offers.flatMap { it.source.contentKinds }.toSet()
+    val kinds: Set<MediaKind> = native?.source?.contentKinds ?: if (builtIn != null) setOf(MediaKind.ANIME) else offers.flatMap { it.source.contentKinds }.toSet()
+    val languages: List<String> = (offers.flatMap { it.source.humanLanguages } + native?.source?.humanLanguages.orEmpty()).distinct()
     private val searchable = (listOf(name, builtIn.orEmpty(), installation?.identity.orEmpty())
         + offers.flatMap { listOf(it.repository.displayName, it.repository.trust.baseUrl, it.source.identity) +
-            it.source.humanLanguages + it.source.capabilities }).joinToString("\n")
+            it.source.humanLanguages + it.source.capabilities } + listOfNotNull(native?.parent?.repositoryUrl)
+        + native?.source?.humanLanguages.orEmpty() + native?.source?.capabilities.orEmpty()).joinToString("\n")
 
     fun supportsContent(selection: ContentSelection) = kinds.isEmpty() || kinds.any { it in selection.kinds }
 
@@ -29,14 +32,14 @@ internal data class SourceInventoryItem(
             SourceCategory.NOVEL -> MediaKind.NOVEL in kinds
         }
         return categoryMatch && (!installedOnly || builtIn != null || installation != null)
-            && (language.isEmpty() || offers.any { language in it.source.humanLanguages })
+            && (language.isEmpty() || language in languages)
             && (query.isBlank() || searchable.contains(query.trim(), ignoreCase = true))
     }
 }
 
 /** Only reviewed aliases group offers. Names, hostnames and equal code hashes never grant equivalence. */
 internal fun sourceInventory(cached: List<CachedExtensionRepository>, installed: List<InstalledExtensionSource>,
-    aliases: Map<String, String>, hideAdult: Boolean): List<SourceInventoryItem> {
+    aliases: Map<String, String>, hideAdult: Boolean, native: List<NativeInstalledPackage> = emptyList()): List<SourceInventoryItem> {
     fun owner(base: String, identity: String): String {
         var key = extensionSourceOfferKey(base, identity)
         val visited = mutableSetOf<String>()
@@ -60,7 +63,10 @@ internal fun sourceInventory(cached: List<CachedExtensionRepository>, installed:
             else installation?.name ?: choices.first().source.name
         SourceInventoryItem(key, name, installation = installation, offers = choices)
     }
-    return builtIns + extensions.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+    val nativeItems = native.filter { !hideAdult || it.source.visibility != "adult" }.map {
+        SourceInventoryItem(it.installation.ownerKey, it.source.name, installation = it.installation, native = it)
+    }
+    return builtIns + (extensions + nativeItems).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 }
 
 /** A possible duplicate is a review suggestion, never identity or publisher approval. */

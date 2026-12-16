@@ -255,7 +255,7 @@ class SourceListStoreTest {
         db.execSQL("DROP TABLE tracker_work_review")
         db.version = 8
         database.close(); database = MediaDatabase(context, "source-lists.db"); store = SourceListStore(database)
-        assertEquals(12, database.readableDatabase.version)
+        assertEquals(com.anilili.data.storage.MEDIA_DATABASE_VERSION, database.readableDatabase.version)
         assertEquals(listOf(ref("second"), ref("first")), store.members(account, parent.key))
         assertEquals(2L, store.count(account, parent.key)); assertEquals("Existing", store.get(account, parent.key)!!.name)
         database.transaction("profile") {

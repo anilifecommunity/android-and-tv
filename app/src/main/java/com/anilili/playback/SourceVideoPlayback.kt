@@ -2,6 +2,9 @@ package com.anilili.playback
 
 import com.anilili.data.extensions.SourceMediaDetail
 import com.anilili.data.extensions.SourceMediaUnit
+import com.anilili.data.extensions.SourceVideoResult
+import com.anilili.data.extensions.SourceCatalogRepository
+import com.anilili.data.model.SubtitleItem
 import com.anilili.data.reading.ReadingProgressWriter
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -14,13 +17,21 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
     private val save: suspend (SourceVideoState, Long, Long, Boolean) -> Unit,
     private val incognito: () -> Boolean,
     private val clock: (String) -> Triple<String, Long, Long>? = PlaybackService::sourcePosition,
-    private val dispose: (SourceVideoState) -> Unit = SourceVideoState::close) {
+    private val dispose: (SourceVideoState) -> Unit = SourceVideoState::close,
+    playable: (SourceVideoResult) -> Boolean = { it.sources.isNotEmpty() },
+    private val preferred: ((SourceVideoState) -> Int?)? = null,
+    private val prepareVariant: (suspend (SourceVideoState, Int) -> SourceVideoMedia)? = null,
+    private val captions: (suspend (SourceVideoState) -> List<SubtitleItem>)? = null,
+    private val playIntent: (String) -> Boolean? = PlaybackService::sourcePlayIntent,
+    private val pause: (String) -> Unit = PlaybackService::pauseSourcePlayback) {
+    private val resolver = SourceVideoResolver(scope, stamp, playable)
     private val _state = MutableStateFlow<SourceVideoResume?>(null)
     val state = _state.asStateFlow()
     private val _saveFailed = MutableStateFlow(false)
     val saveFailed = _saveFailed.asStateFlow()
     private class Mark(val video: SourceVideoState, val position: Long, val duration: Long, val privateSession: Boolean)
     private var lastMark: Mark? = null
+    private val automaticAttempts = mutableSetOf<Int>()
     private val writer = ReadingProgressWriter<Mark>(scope, accept = { it.video.stamp == stamp() }, save = {
         save(it.video, it.position, it.duration, it.privateSession)
         _saveFailed.value = false
@@ -34,6 +45,7 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { release(video); return@collectLatest }
                 if (_state.value?.video === video) capture()
+                if (_state.value?.video === video) refreshAvailability(video)
                 delay(1_000)
             }
         }
@@ -45,6 +57,41 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
         check(video.stamp == stamp())
     }
 
+    suspend fun resolve(catalogue: SourceCatalogRepository, owner: String, route: String, unit: SourceMediaUnit,
+        category: String, expectedStamp: Pair<String?, Long>): SourceVideoResult =
+        resolver.resolve(owner, route, unit, expectedStamp) { update -> catalogue.observeStreams(owner, route, unit, category, update) }
+
+    fun cancelResolution(owner: String, route: String) = resolver.cancel(owner, route)
+
+    private suspend fun refreshAvailability(video: SourceVideoState) {
+        if (_state.value?.video !== video) return
+        val source = video.result.sources[video.selected]
+        if (source.subtitles.size > video.media.sourceSubtitleCount && captions != null) {
+            try {
+                val items = captions.invoke(video)
+                requireCurrent(video)
+                if (_state.value?.video === video) video.media.updateSubtitles(items, source.subtitles.size)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Keep the current playable captions while another source is available. */ }
+        }
+        if (video.manualSource || preferred == null || prepareVariant == null) return
+        val index = preferred.invoke(video)?.takeIf { it != video.selected } ?: return
+        if (!automaticAttempts.add(index)) return
+        var prepared: SourceVideoMedia? = null
+        try {
+            val media = prepareVariant.invoke(video, index).also { prepared = it }
+            requireCurrent(video)
+            if (video.manualSource) return
+            val resume = _state.value?.takeIf { it.video === video } ?: return
+            val position = capture() ?: video.startMs
+            val next = video.variant(index, media, position, manual = false, playWhenReady = playIntent(video.media.session.key))
+            adopt(next, resume.detail, resume.units)
+            prepared = null
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* A late variant failure must not dispose the current playable media. */ }
+        finally { prepared?.close() }
+    }
+
     suspend fun restore(owner: String): SourceVideoResume? {
         val resume = _state.value?.takeIf { it.video.result.authority.installation.ownerKey == owner } ?: return null
         try { requireCurrent(resume.video) }
@@ -54,7 +101,10 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
     }
 
     fun adopt(video: SourceVideoState, detail: SourceMediaDetail?, units: List<SourceMediaUnit>) {
-        _state.value?.video?.takeUnless { it === video }?.let { release(it) }
+        if (_state.value?.video?.result !== video.result) automaticAttempts.clear()
+        _state.value?.video?.takeUnless { it === video }?.let {
+            releaseOwned(it, true, cancelResolver = it.result !== video.result || it.unit.ref != video.unit.ref || it.stamp != video.stamp)
+        }
         lastMark = null
         _state.value = SourceVideoResume(video, detail, units)
     }
@@ -81,8 +131,23 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
     fun flush(): Deferred<Unit>? = writer.flush()
     fun discardPending() { writer.discardPending(); _saveFailed.value = false }
 
+    /** Main-thread settings handoff: keep the exact item paused until its final save succeeds. */
+    suspend fun quiesceForSettings() {
+        val video = _state.value?.video
+        if (video != null) { pause(video.media.session.key); capture() }
+        flush()?.await()
+        check(!_saveFailed.value) { "Save playback progress before opening source settings" }
+        check(_state.value?.video === video) { "Playback changed while opening source settings" }
+        if (video != null) release(video, savePosition = false)
+    }
+
     fun release(video: SourceVideoState, savePosition: Boolean = true) {
+        releaseOwned(video, savePosition, true)
+    }
+    private fun releaseOwned(video: SourceVideoState, savePosition: Boolean, cancelResolver: Boolean) {
         if (_state.value?.video !== video) return
+        if (cancelResolver) resolver.cancelResult(video.result)
+        if (cancelResolver) automaticAttempts.clear()
         if (savePosition) { capture(); writer.flush() }
         _state.value = null
         lastMark = null

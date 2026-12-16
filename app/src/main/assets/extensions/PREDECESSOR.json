@@ -8,6 +8,48 @@
   "originalSha256": "7abe22398e112930d09713dd4e06b7e7905bf9ad341a15c3cc0d970c5efc1125",
   "extractedSha256": "f49e830b2549e75e4c229397a30e42eff975d057959ee3d9e736474b56846cfd",
   "adaptedSha256": "25c626fee4d589ea5c59003cada78fd8dc7f18b527c5069fcc77a509d4979a9f",
+  "nativeEnginePorts": [
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
+      "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
+      "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
+      "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamVideo.kt",
+      "adaptedSha256": "f3690d7fa01eb8b9790996e298a8da58c8756034aa8ce654066141d52d3f423a",
+      "adaptation": "Partial SDK stream callback conversion from reviewed lines744-1193, reshaped for installed native invocation and guarded relay. Snapshot values and bound metadata; retain subtitle headers, typed DRM, known-duration split video and external audio outside script JSON. Normalize Kotlin UUID at the Media3 boundary. Audio follows resolved anime unit provenance. Progressive snapshots stay in the original controller and SDK scope, with process-owned early playback, late quality/captions, manual selection and exact progress. Do not copy global cookie enrichment or unmanaged jobs. Unknown-duration parts, unlabelled extensionless adaptive audio and conflicting DRM delivery remain unfinished; no whole-file parity claim."
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
+      "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
+      "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
+      "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamCatalog.kt",
+      "adaptedSha256": "490b1bb638abef7848fb51b26152f75b5fd1a226d7cf275bcabcad8b2a1636e5",
+      "adaptation": "Partial typed SDK conversion from reviewed search/detail/link/mappers lines744-1144. Retain original fields and sub/dub counts while using current paginated search first, explicit failure/cancellation, bounded native title/unit locator envelopes, anime-film kind, stable redirect identity and ordinary HLS/video headers/quality/subtitles. Do not copy name fallback, broad error swallowing, cross-category substitution, global cookie enrichment or unmanaged background link scope. Progressive sessions, full home/categories, cast/relations/verified tracker mapping, richer typed transport/large locators and actual product dispatch remain separate unfinished integration. Follow-up pinned intake reviewed home/page lines642-741 from the same verified blob. Adapt all declared request choices into bounded opaque selectors with exact profile/configuration authority and lazy Anilife choice rows; retain each request data/image flag/page inside the provider. Do not copy global API-name fallback, unbounded all-row concurrency, private URL logging or swallowed cancellation. Full source-area parity and device qualification remain separate gates."
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
+      "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
+      "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
+      "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamArchive.kt",
+      "adaptedSha256": "0df809b7183114ded6935312e286d920ce5a740b7a47db54a864845627fa1fc3",
+      "adaptation": "Partial manifest inspection adaptation from reviewed loadPlugin lines248-284. Bound archive metadata, expanded-entry sizes and JSON; identify unreviewed staged class/version without publication, then require exact reviewed metadata on installed inspection. Preserve zero, legacy unversioned and absent native version metadata without weakening signed JS version requirements. No code execution or installation authority."
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUGx1Z2luSG9zdC5rdA==",
+      "upstreamBlob": "15a7c68803c3f3cf6d9ba4e58975daf8929fd147",
+      "originalSha256": "37773a78ef54343b632021cd4ffd36b98290c7ec6840c84ea78911349a511b4b",
+      "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamPluginLoader.kt",
+      "adaptedSha256": "75d7bd16c43adeaf09186798b1fce98a36f7683d654ad5b15ec6c97ea2bf66e0",
+      "adaptation": "Partial loader/resource/provider ownership adaptation from reviewed lines248-424 and settings opener lines425-534. Recheck current authority, use verified private immutable code and public resources API, scope SDK context and retire owned registrations. Invoke the current plugin settings opener with the actual Activity on the main dispatcher inside the owned scope; reject escaped use after unload. Raw callback routing requires a fresh verified dedicated settings process with one immutable profile/package owner. Require exact bundle/class/name/URL selection without the old display-name fallback. Encrypted settings, registry consent and the actual product settings/engine flow remain required; no native sandbox or whole-file parity claim."
+    },
+    {
+      "sourcePathB64": "YW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL2NvbS9zcHlvdS93YXRjaF9hcHAvY2xvdWRzdHJlYW0vUmVwb01hbmFnZXIua3Q=",
+      "upstreamBlob": "a2a361122b9b39df4b9d01206a3a126ee75669f6",
+      "originalSha256": "82304f5fb46103afaede57898b1c7e600bde868a0faba7df3ef869ca88542c95",
+      "target": "app/src/main/java/com/anilili/data/extensions/CloudStreamRepositoryFormat.kt",
+      "adaptedSha256": "ab6f2cabb50702f7bf2fbd7d1cdbf0d4d1c1fbb6901cd63c4ba78d639973a410",
+      "adaptation": "Adapt the reviewed128-line native repo/plugin-list metadata contracts and legacy identity fallback into bounded duplicate-key-safe parsing. Preserve case-sensitive repository/package identity, explicit legacy identity and unknown/sentinel versions, exact duplicate offers and independent conflicting offers. Do not copy unbounded java.net downloads, partial-file reuse, silent bad-list success or32-bit lowercase cache keys. Inventory parsing grants no publisher or execution trust; network/cache/approval/installation remain the existing registry's separate integration."
+    }
+  ],
   "cryptoPorts": [
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvY3J5cHRvX29wcy5kYXJ0",
@@ -46,28 +88,28 @@
       "upstreamBlob": "6d919d3dd4b530dccd7027b5fbdbfe4a57b40ac0",
       "originalSha256": "2fd96bdda347be0ddc4d74b9f6c76db6dc73ef7c3b790110b66b2fb8ca064c31",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "bb3bc1dc4cead0388f8f3d37b5e7db2c229b0c62b4a42f3518a38e842d4b6b58"
+      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL2VwaXNvZGUuZGFydA==",
       "upstreamBlob": "ee1e8d1d32317b04e5654748891ad78d08facc2d",
       "originalSha256": "6c4befe5b3bca403b0bec462cb5f8c1317ad00d29586bd1ce3e88d5f179ed94f",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "bb3bc1dc4cead0388f8f3d37b5e7db2c229b0c62b4a42f3518a38e842d4b6b58"
+      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvbW9kZWxzL21lZGlhX2RldGFpbC5kYXJ0",
       "upstreamBlob": "200bf182618c295a9c8df5abcb196f7ab0e0f629",
       "originalSha256": "b49bfc8a50e87bca439bdad3b40070eef8709d10e267a2ed2d3a6f125b5095fc",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogResults.kt",
-      "adaptedSha256": "bb3bc1dc4cead0388f8f3d37b5e7db2c229b0c62b4a42f3518a38e842d4b6b58"
+      "adaptedSha256": "7c9933c24c3393bec6873b4ee4aff4a5be73c30bafdf942a31ab9057805afff7"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcHJvdmlkZXIvYmFzZV9wcm92aWRlci5kYXJ0",
       "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
       "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
-      "adaptedSha256": "a9b2a68dbd14a9c175d090ceb7fafae403a5841dd0b3c8ee3c10b0eb8f9f43bc"
+      "adaptedSha256": "472c19f033dccb45292f3714bf3820fae5ecf730aaadc380b24fb4d064530e43"
     }
   ],
   "compatibilityPorts": [
@@ -347,7 +389,7 @@
       "upstreamBlob": "2031b8763f5ee44147714896661a0a3636fe95c6",
       "originalSha256": "6441c441b6d960fc9981a96d653cae31c212baabbe5f21e3083af02c55b85910",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceVideoResults.kt",
-      "adaptedSha256": "c4ea0bd8705490714f2549be4ca763afdd98b194265e27e3f10007404a817701"
+      "adaptedSha256": "9f871580b044e8bd942184bb1f69c5c2ccba32db98cd4ac19d6089a58a181202"
     }
   ],
   "readingTranslationPorts": [
@@ -655,7 +697,7 @@
       "upstreamBlob": "eb537e971743ae8bd31931ccdfeccafc49c710e0",
       "originalSha256": "c84ff23ae3e15eb32f7eb58ebe1cc037c2525048ad99740c3630335af0f1e9ea",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingDownloadStoreTest.kt",
-      "adaptedSha256": "ef53cb6ccea66bbececf668fb0a7fb514c6165abf448499cef267d97431727e8"
+      "adaptedSha256": "ba999be1fb1d36275c3014e30fcb89ea3aa14a23dc41c039cd45ba5eb7a5bffa"
     }
   ],
   "archivePorts": [
@@ -694,7 +736,7 @@
       "upstreamBlob": "9f9f5dd50d8d856132e921a02104441e05463b27",
       "originalSha256": "ab1a9ae458c93cf00329da4aff8b6782e1e3e3535ab6ac4a57b440b15e57c627",
       "target": "app/src/main/java/com/anilili/data/AppGraph.kt",
-      "adaptedSha256": "01bc3cd0e66a5999681d7e629189534263dcaeae5bba9f7da1b1f2628ec8536c"
+      "adaptedSha256": "1007059b86cae54c987cc0434bfe9f5538548baa2463f4993dc613776aae7f99"
     },
     {
       "sourcePathB64": "dGVzdC9kb3dubG9hZC9jaGFwdGVyX2Rvd25sb2FkZXJfZW5xdWV1ZV90ZXN0LmRhcnQ=",
@@ -860,7 +902,7 @@
       "upstreamBlob": "f900ff14949e4fc908148e06fa2b4e89291ecd8a",
       "originalSha256": "87312b1e2e725a34b553bbd9e3a5424a2125b5860210af184844110d022c7cec",
       "target": "app/src/test/java/com/anilili/data/reading/ReadingProgressStoreTest.kt",
-      "adaptedSha256": "ac2284767395efe0f4883c704a616681d51dd7c30c5527e99ce152cc1090f7e8"
+      "adaptedSha256": "1a840197cdfe6d3a401f9d1cb70466659e75c01d77d1e94ad4f32d82d1116715"
     }
   ],
   "chapterNavigationPorts": [
@@ -908,7 +950,7 @@
       "upstreamBlob": "99b00e7b18b83c28f6621009bac913f160d94b42",
       "originalSha256": "89e680f74a73cbcff74d67d42ec00af2888aaee4a92ada0afa5a068983e949e5",
       "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
-      "adaptedSha256": "5e6b93fd55f339ca70990f7776ef63ead027c6d0028c2a1198e53f32b6f10c2d"
+      "adaptedSha256": "55ffdf737922eca3c70a4d94fce55c43b45a98793b5c6cce1eaa8b4b10f7b995"
     }
   ],
   "seriesViewPorts": [
@@ -917,14 +959,14 @@
       "upstreamBlob": "a4290cb603ac8230d1457295f3ececd1fc97143e",
       "originalSha256": "361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceGroupUnits.kt",
-      "adaptedSha256": "cd54e27a8d615714faaf0b109b093383ae2d115c5d7282a8f319bc9629c8d19b"
+      "adaptedSha256": "20ac9f282112e16c6c6e3bdceb2990793dc07b22a562def871791217e6b9f139"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvc2VyaWVzX3NjcmVlbi5kYXJ0",
       "upstreamBlob": "a4290cb603ac8230d1457295f3ececd1fc97143e",
       "originalSha256": "361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "6c87d657bdc6bb1025fad4a896f4b6bafd3aa5e05c8a02c1d72c51f5938a294d"
+      "adaptedSha256": "b48a329a111ac89030ea766fed7d3372a862a26698aad28af43fa5f11d1b8a16"
     }
   ],
   "groupSheetPorts": [
@@ -947,7 +989,7 @@
       "upstreamBlob": "54362cf05b11d952aed0c8796dece632cd8e4ae4",
       "originalSha256": "3d10356aae3aacc108ac3931da60b185f411291fddbb96e192ec207b216c782c",
       "target": "app/src/test/java/com/anilili/data/library/SourceGroupStoreTest.kt",
-      "adaptedSha256": "5e6b93fd55f339ca70990f7776ef63ead027c6d0028c2a1198e53f32b6f10c2d"
+      "adaptedSha256": "55ffdf737922eca3c70a4d94fce55c43b45a98793b5c6cce1eaa8b4b10f7b995"
     }
   ],
   "categoryPorts": [
@@ -963,7 +1005,7 @@
       "upstreamBlob": "0b70f710fdfba40b34aa048263675a423e013190",
       "originalSha256": "a040e2909bbd4ff6e37229a1a893f3dd0bc28cf19362c43925efe1f97758a19b",
       "target": "app/src/test/java/com/anilili/data/library/SourceListStoreTest.kt",
-      "adaptedSha256": "ea047a14168b9ecd5b1e5371ad2756613fa8c7d06a1e61187c817782abc19add"
+      "adaptedSha256": "bb70c383f749633a870a5d8688a08f1dcebae735423f4b5b8c25e04a55589d25"
     }
   ],
   "categoryPickerPorts": [
@@ -981,14 +1023,14 @@
       "upstreamBlob": "e9771a82d0e41fe98311c13bc2a5db1ed5fb2f94",
       "originalSha256": "208589494b41cd0379161eacd9248c99e8da4a7a3a8eb7be46a89179d1d49f72",
       "target": "app/src/test/java/com/anilili/data/library/SourceListStoreTest.kt",
-      "adaptedSha256": "ea047a14168b9ecd5b1e5371ad2756613fa8c7d06a1e61187c817782abc19add"
+      "adaptedSha256": "bb70c383f749633a870a5d8688a08f1dcebae735423f4b5b8c25e04a55589d25"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvbXlfbGlzdF9zY3JlZW4uZGFydA==",
       "upstreamBlob": "a2531c4bc1fc2a70d98231d17d9663a8b4f5bcfe",
       "originalSha256": "76f36642e67032a885208b23380613c45e18caf8a3aa3459f18e843300378dad",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "6c87d657bdc6bb1025fad4a896f4b6bafd3aa5e05c8a02c1d72c51f5938a294d"
+      "adaptedSha256": "b48a329a111ac89030ea766fed7d3372a862a26698aad28af43fa5f11d1b8a16"
     }
   ],
   "libraryCountPorts": [
@@ -997,7 +1039,7 @@
       "upstreamBlob": "bff237860a40f373bdd4ce2275032e77fcb4d7ad",
       "originalSha256": "ca19612995e623ca1890b27e4931c824c418b39674389a1c672f2cf219d093d6",
       "target": "app/src/main/java/com/anilili/data/library/SourceLibraryStore.kt",
-      "adaptedSha256": "2af17a6906e7541bf59716d8a1ac65163c8972e10a9ebf88df808903c9f80c9c"
+      "adaptedSha256": "aedaab6322e9bfd4791d01f5309a5f77847b8a05a843e6fdb2fe1b5e058fa46c"
     },
     {
       "sourcePathB64": "bGliL2ZlYXR1cmVzL2hvbWUvbXlfbGlzdF9zY3JlZW4uZGFydA==",
@@ -1011,7 +1053,7 @@
       "upstreamBlob": "7ca7a4c260d1112a839d4cc14d56f6bbefefef77",
       "originalSha256": "ad2dcb87dd7ccefd98eb55ab03f60d62b8b3863706e1c3c3c94ab779c7901487",
       "target": "app/src/test/java/com/anilili/data/library/SourceLibraryStoreTest.kt",
-      "adaptedSha256": "481f54ca0d26ca9446516e43576794400e97a47faec6e0acfed665c19f1d6328"
+      "adaptedSha256": "f4fb95e4d7c8f43a4b610ff3ef5d7c9a35525b93410f42dad735eae7c78d71a4"
     }
   ],
   "titleNormalizationPorts": [
@@ -1024,6 +1066,7 @@
     }
   ],
   "adaptations": [
+    "Expose catalogue-only SourceDescriptor metadata for native/HTTP/JS adapters while retaining signed v1 QuickJS parser, identity and artifact authority. Native catalogue origins require a canonical public uncredentialed HTTPS location and supported ecosystem, preserve engine/repository/source ownership and do not claim a publisher signature. Shared typed decoding keeps anime films in Anime and provider aliases unverified; native installation/consent/dispatch remain separate required work.",
     "Adapt media_item.dart379-432's Latin accent/ligature folding, ampersand spelling and Unicode letter/number preservation to the existing shared native provider title matcher. Use one StringBuilder pass and a cached Unicode pattern; retain native ranking/season selection and all canonical identity/progress/tracker authorities. Keep Kartoons' existing broader outgoing-query folding and Xfdm's exact Bangumi gate. This is title-comparison normalization, not source title deduplication or permission to trust claimed metadata IDs.",
     "Connect native content selection to cached installed-source Home, source catalogue results and source-library paging/count predicates while retaining the existing Anime Home. Keep raw source pagination when a mode filters a page empty, validate declared Manhwa/Webtoon formats without name/language guesses, and keep scoped/legacy list visibility and assignment choices separate. Apply the latest typed result before age/classification filtering so an old visible row cannot survive a corrected adult/unknown/foreign-format result. Existing original-source, progress, account and bounded-cache contracts remain intact. The far-right selector, contextual root My List/search/TV actions and remaining migration/parity gates are separate required integration work.",
     "Preserve an already declared Manhwa/Webtoon or other format when the same typed source title's detail payload omits it. Explicit detail classification remains authoritative, different title/kind/origin identities are never inherited, and decoded chapter references retain the selected title's format. Native decoder and durable source-binding/reopen regressions cover this correction for the forthcoming contextual content-mode consumers; no canonical media ID or tracker authority changes.",

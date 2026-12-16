@@ -26,6 +26,9 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val device = LocalAppDeviceProfile.current
+    val variants by video.result.available.collectAsState()
+    val captions by video.media.subtitleUpdates.collectAsState()
+    val resolution by video.result.resolutionStatus.collectAsState()
     var failure by remember(video.media) { mutableStateOf<String?>(null) }
     var controls by remember { mutableStateOf(true) }
     var episodePicker by remember(video.unit.ref) { mutableStateOf(false) }
@@ -47,11 +50,13 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             PlayerAccentScope {
             key(video.unit.ref) {
-                PlayerSurface(stream = video.media.stream, subtitles = video.media.subtitles, skip = null,
+                PlayerSurface(stream = video.media.stream, subtitles = captions, skip = null,
                     seriesTitle = video.title, episodeTitle = video.unit.title, artworkUrl = null, animeId = null,
-                    provider = "extension", category = if (video.result.sources[video.selected].audio == com.anilili.data.extensions.SourceVideoAudio.DUB) "dub" else "sub",
+                    provider = "extension", category = if (variants[video.selected].audio == com.anilili.data.extensions.SourceVideoAudio.DUB) "dub" else "sub",
                     episode = video.unit.ordinal.orEmpty(), startPositionMs = video.startMs,
                     autoAdvanced = video.autoAdvanced,
+                    initialPlayWhenReady = video.resumePlayWhenReady,
+                    isLoadingSources = resolution == com.anilili.data.extensions.SourceResolutionStatus.RESOLVING,
                     onEnded = { SleepTimer.consumeEpisodeEnd() }, onError = { error, _, _ -> failure = error.withCode() },
                     hasNextEpisode = video.next != null, hasPreviousEpisode = video.previous != null, isFullscreen = true,
                     onNextEpisode = { video.next?.let { onEpisode(it, false) } },
@@ -65,7 +70,7 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                     notificationRoute = com.anilili.ui.nav.Routes.SOURCE_VIDEO,
                     onProgress = { url, position, duration -> onPosition(url, position, duration, false) },
                     onFinalProgress = { url, position, duration -> onPosition(url, position, duration, true) },
-                    sourceOptions = video.result.sources.mapIndexed { index, source -> PlayerSourceOption("source-$index",
+                    sourceOptions = variants.mapIndexed { index, source -> PlayerSourceOption("source-$index",
                         source.label ?: source.quality ?: "Source ${index + 1}",
                         if (sourceVideoSupported(source)) listOfNotNull(source.quality, source.audioLanguage, source.audio.name.lowercase()).distinct().joinToString(" · ")
                         else "Unsupported video format or subtitle timing",
@@ -73,8 +78,11 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
             }
             }
             if (!inPictureInPicture) Column(Modifier.align(Alignment.TopEnd).padding(16.dp).widthIn(max = 360.dp)) {
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                (message ?: failure)?.let { Text(it, Modifier.background(Color.Black.copy(alpha = .85f)).padding(12.dp), color = Color.White) }
+                if (busy || controls && resolution == com.anilili.data.extensions.SourceResolutionStatus.RESOLVING)
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                (message ?: failure ?: if (controls && resolution == com.anilili.data.extensions.SourceResolutionStatus.PARTIAL_FAILURE)
+                    "Some sources could not finish loading. Available sources are still playable." else null)
+                    ?.let { Text(it, Modifier.background(Color.Black.copy(alpha = .85f)).padding(12.dp), color = Color.White) }
                 if (saveFailed) {
                     MidnightQuietAction("Retry save and close", leave, enabled = !busy)
                     MidnightQuietAction("Leave without saving this position", onLeaveUnsaved, enabled = !busy)

@@ -10,10 +10,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.anilili.BuildConfig
 import com.anilili.data.extensions.*
+import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.ui.components.PageSearch
 import com.anilili.ui.dialogs.*
@@ -23,9 +25,18 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel()) {
-    val state by vm.state.collectAsState()
+    val profile by Profiles.activeId.collectAsState()
+    key(profile) { SourcesScreenContent(profile ?: "default", onVideo, vm) }
+}
+
+@Composable
+private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: SourcesViewModel) {
+    val rawState by vm.state.collectAsState()
+    val state = rawState.takeIf { it.profileId == profile } ?: SourcesState()
     val busy by vm.busy.collectAsState()
     val installing by vm.installing.collectAsState()
+    val nativeInstall by vm.nativeInstallState.collectAsState()
+    val context = LocalContext.current
     val choices by SettingsStore.extensionSourceChoices.collectAsState()
     val disabledBuiltIns by SettingsStore.disabledProviders.collectAsState()
     val autoUpdates by SettingsStore.extensionAutoUpdates.collectAsState()
@@ -37,6 +48,11 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
     var filters by rememberSaveable { mutableStateOf(false) }
     var repositories by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
+    var addingNative by rememberSaveable { mutableStateOf(false) }
+    var nativePackages by rememberSaveable { mutableStateOf<String?>(null) }
+    var installedNative by rememberSaveable { mutableStateOf(false) }
+    var removingNative by remember { mutableStateOf<NativeRepositoryState?>(null) }
+    var removingNativePackage by remember { mutableStateOf<NativeParentState?>(null) }
     var install by remember { mutableStateOf<SourceOffer?>(null) }
     var removing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var configuring by remember { mutableStateOf<InstalledExtensionSource?>(null) }
@@ -53,7 +69,7 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
     val visible by produceState<List<SourceInventoryItem>>(emptyList(), state.items, category, query, installedOnly, language) {
         value = withContext(Dispatchers.Default) { state.items.filter { it.matches(category, query, installedOnly, language) } }
     }
-    DisposableEffect(vm) { onDispose { vm.stopTests() } }
+    DisposableEffect(vm) { onDispose { vm.stopTests(); vm.leaveNative() } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -89,10 +105,12 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
                     var expandedOffers by rememberSaveable { mutableStateOf(false) }
                     val enabled = if (item.builtIn != null) item.builtIn !in disabledBuiltIns else choices?.disabled?.contains(item.key) == false
                     val installed = item.installation
+                    val native = item.native
                     MidnightSettingSwitchRow(item.name, checked = enabled && (item.builtIn != null || installed != null),
                         onCheckedChange = { vm.enabled(item, it) }, enabled = choices != null && item.key !in busy && (item.builtIn != null || installed != null),
                         description = when {
                             item.builtIn != null -> "Built-in source"
+                            native != null -> "Installed native ${native.source.version}"
                             installed != null && item.offers.isEmpty() -> "Installed ${installed.version} · repository metadata unavailable"
                             installed != null -> "Installed ${installed.version}"
                             else -> "Available to install"
@@ -100,14 +118,18 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
                     if (item.builtIn != null || installed != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             MidnightQuietAction("Prefer", { vm.prefer(item) }, enabled = enabled && item.key !in busy)
-                            if (installed != null) MidnightQuietAction("Remove", { removing = installed }, enabled = item.key !in busy)
+                            if (installed != null) MidnightQuietAction("Remove", {
+                                if (native != null) removingNativePackage = native.parent else removing = installed
+                            }, enabled = item.key !in busy)
                         }
                     }
                     if (installed != null) {
                         MidnightQuietAction("Browse", { browsingOwner = installed.ownerKey }, enabled = enabled && item.key !in busy)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             MidnightQuietAction("Check runtime", { vm.checkRuntime(item) }, enabled = enabled && item.key !in busy)
-                            MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
+                            if (native != null) {
+                                if ("settings" in native.source.capabilities) MidnightQuietAction("Settings", { vm.openNativeSettings(native, context::startActivity) }, enabled = item.key !in busy)
+                            } else MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
                             if (installed.previousEntrySha256 != null) MidnightQuietAction("Roll back", { vm.rollback(installed) }, enabled = item.key !in busy)
                         }
                     }
@@ -146,7 +168,7 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
     if (filters) MidnightModal(onDismiss = { filters = false }) {
         MidnightModalTitle("Sources", "Filters", null)
         MidnightSettingSwitchRow("Installed only", installedOnly, { installedOnly = it })
-        val languages = remember(state.items) { state.items.flatMap { it.offers }.flatMap { it.source.humanLanguages }.distinct().sorted() }
+        val languages = remember(state.items) { state.items.flatMap { it.languages }.distinct().sorted() }
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             MidnightQuietAction(if (language.isEmpty()) "All languages (selected)" else "All languages", { language = "" })
             languages.forEach { code -> MidnightQuietAction(if (language == code) "$code (selected)" else code, { language = code }) }
@@ -171,11 +193,33 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
                     MidnightQuietAction("Signing keys", { repositories = false; approvingRepository = repository }, enabled = repository.trust.baseUrl !in busy)
                 }
             }
+            state.nativeRepositories.forEach { repository ->
+                Text(repository.manifest.name, style = MaterialTheme.typography.titleMedium)
+                Text(repository.manifest.url, style = MaterialTheme.typography.bodySmall)
+                Text(if (repository.refreshFailed) "Unverified native repository. Last refresh failed; cached metadata retained."
+                    else "Unverified native repository", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MidnightQuietAction("Refresh", { vm.refreshNativeRepository(repository) }, enabled = repository.manifest.url !in busy)
+                    MidnightQuietAction("Remove", { removingNative = repository }, enabled = repository.manifest.url !in busy)
+                }
+                MidnightQuietAction("Package lists", { repositories = false; nativePackages = repository.manifest.url })
+            }
         }
         MidnightQuietAction("Add repository", { repositories = false; adding = true })
+        MidnightQuietAction("Add native repository", { repositories = false; addingNative = true })
+        MidnightQuietAction("Installed native packages", { repositories = false; installedNative = true })
         MidnightFilledAction("Done", { repositories = false })
     }
     if (adding) AddRepositoryDialog({ adding = false }, { trust -> adding = false; vm.add(trust) })
+    if (addingNative) AddNativeRepositoryDialog(vm, { addingNative = false })
+    nativePackages?.let { address ->
+        val repository = state.nativeRepositories.firstOrNull { it.manifest.url == address }
+        if (repository != null) NativeRepositoryPackagesDialog(repository, state.inventoryRevision, busy, vm, { nativePackages = null })
+        else LaunchedEffect(address, state.loading) { if (!state.loading) nativePackages = null }
+    }
+    removingNative?.let { repository -> MidnightConfirmDialog(onDismiss = { removingNative = null }, kicker = "Native repository",
+        title = "Remove ${repository.manifest.name}?", body = "Cached package lists are removed. Saved media and progress remain.",
+        confirmText = "Remove", onConfirm = { removingNative = null; vm.removeNativeRepository(repository) }) }
     configuring?.let { source -> key(source.ownerKey, source.lifecycle) { SourceSettingsDialog(source, { configuring = null }) } }
     browsing?.let { source -> key(source.ownerKey, source.lifecycle) {
         SourceBrowseDialog(source, { browsingOwner = null }, onVideoReady = onVideo)
@@ -228,6 +272,13 @@ internal fun SourcesScreen(onVideo: () -> Unit, vm: SourcesViewModel = viewModel
                         description = if (primary.installation == null) "Choose the already installed source as the owner to keep." else "Saved media and source choices remain.")
                 }
             })
+    }
+    removingNativePackage?.let { parent -> MidnightConfirmDialog(onDismiss = { removingNativePackage = null }, kicker = "Native package",
+        title = "Remove ${parent.nativeId}?", body = "Removes this package and all its sources for every profile. Saved titles, downloads, lists and progress remain.",
+        confirmText = "Remove", onConfirm = { removingNativePackage = null; vm.removeNativePackage(parent) }) }
+    if (installedNative) NativeInstalledPackagesDialog(state.inventoryRevision, busy, vm, { installedNative = false })
+    if (nativeInstall.working || nativeInstall.review != null || nativeInstall.discovery != null || nativeInstall.message != null) {
+        NativeSourceInstallDialog(nativeInstall, vm)
     }
 }
 @Composable

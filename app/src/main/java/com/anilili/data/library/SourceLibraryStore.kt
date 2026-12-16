@@ -49,7 +49,7 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
         return SecureTokenStore(context, "source_binding_v1_${extensionSha256(identity)}")
     }
     private fun entry(row: LocalEntity): SourceLibraryEntry? {
-        val ref = row.ref?.takeIf { it.sourceRef?.engine == "quickjs" } ?: return null
+        val ref = row.ref?.takeIf { it.sourceRef != null } ?: return null
         return SourceLibraryEntry(ref, row.value.getValue("title").jsonPrimitive.content,
             row.value["status"]?.jsonPrimitive?.contentOrNull, row.value["isAdult"]?.jsonPrimitive?.booleanOrNull,
             row.value["savedAt"]?.jsonPrimitive?.longOrNull != null,
@@ -220,7 +220,7 @@ internal class SourceLibraryStore(context: Context, private val database: MediaD
     }
 
     suspend fun remove(account: AccountScope, ref: MediaRef) = database.transaction(account.profileId) {
-        require(ref.sourceRef?.engine == "quickjs")
+        require(ref.sourceRef != null)
         requireAccountScope(account)
         val previous = entity(LocalCollection.LIBRARY, key(ref)) ?: return@transaction
         // Bookmark removal must keep progress, custom-list metadata and the original source for history.
