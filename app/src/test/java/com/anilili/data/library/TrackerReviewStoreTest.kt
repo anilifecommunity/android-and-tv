@@ -2,6 +2,7 @@ package com.anilili.data.library
 
 import android.app.Application
 import com.anilili.data.auth.*
+import com.anilili.data.backup.exportMediaBackup
 import com.anilili.data.storage.*
 import java.io.IOException
 import java.util.UUID
@@ -36,6 +37,90 @@ class TrackerReviewStoreTest {
         store = TrackerReviewStore(database, runtime, { profile }, { expected, action -> check(expected == profile); action() }, { _, _ -> scheduled++ })
     }
     @After fun close() { database.close(); context.deleteDatabase(name) }
+
+    private fun reviewedStore(recipient: () -> LegacyTrackerTarget? = { target }, clock: () -> Long = { 0L },
+        accountHash: String = "c".repeat(64), failScheduling: Boolean = false): TrackerReviewStore =
+        TrackerReviewStore(database, runtime, { profile }, { expected, action -> check(expected == profile); action() },
+            { _, _ -> scheduled++; if (failScheduling) throw IOException("Fixture scheduling unavailable") },
+            { service ->
+                val verified = requireNotNull(recipient()).also { check(it.service == service) }
+                VerifiedTrackerDestination(verified, accountHash, "Verified fixture (#7)", { check(recipient() == verified) }, clock)
+            }, { service -> recipient()?.takeIf { it.service == service } })
+
+    @Test fun reconnectApprovalKeepsTheSourceEventAndOtherProviderAndRejectsAnOldAck() = runBlocking<Unit> {
+        val other = LegacyTrackerTarget(AccountService.MAL, "b".repeat(64))
+        database.transaction(profile) { queueLegacyProgress(accountScope(), 42, "legacy-episode:2", 2, 12, listOf(target, other)) }
+        val replacement = target.copy(identity = "d".repeat(64))
+        val reviewed = reviewedStore({ replacement })
+        val page = reviewed.page(TrackerReviewGroup.EPISODES)
+        val item = page.items.filterIsInstance<TrackerReviewItem.Episode>().single { it.delivery.target == target }
+        val before = runtime.snapshot()
+        val approval = reviewed.reviewAccount(page, item, LegacyProgressService.SIMKL)
+        assertNull(approval.originalAccountMatches); assertEquals(0, scheduled)
+        assertTrue(reviewed.confirmAccount(approval)); assertFalse(reviewed.confirmAccount(approval))
+        assertEquals(1, scheduled); assertEquals(before, runtime.snapshot())
+        database.transaction(profile) {
+            val reassigned = pendingLegacyProgress(replacement).single()
+            assertEquals(item.delivery.event, reassigned.event)
+            assertFalse(acknowledgeLegacyProgress(accountScope(), item.delivery))
+            assertEquals(item.delivery.event, pendingLegacyProgress(other).single().event)
+            assertEquals(1, animeLocalRoleRows("progress-event").size)
+        }
+    }
+
+    @Test fun unassignedHistoricalApprovalIsAtomicIdempotentAndDoesNotImportAClock() = runBlocking<Unit> {
+        val payload = buildJsonObject { put("animeId", 42); put("op", "progress"); put("value", "2"); put("service", "SIMKL"); put("valid", true) }
+        val receipt = TrackerWorkReceipt(UUID.randomUUID().toString(), null, null, null, payload)
+        database.retainTrackerWork(receipt, TrackerWorkReason.UNKNOWN_ORIGIN)
+        val reviewed = reviewedStore(failScheduling = true)
+        val page = reviewed.page(TrackerReviewGroup.UNASSIGNED); val item = page.items.single()
+        val before = runtime.snapshot()
+        val approval = reviewed.reviewAccount(page, item, LegacyProgressService.SIMKL)
+        assertTrue(reviewed.confirmAccount(approval)); assertFalse(reviewed.confirmAccount(approval))
+        assertEquals(before, runtime.snapshot()); assertEquals(1, scheduled)
+        assertEquals(TrackerWorkReason.TRANSFERRED, database.retainTrackerWork(receipt, TrackerWorkReason.UNKNOWN_ORIGIN).reason)
+        assertTrue(reviewed.page(TrackerReviewGroup.UNASSIGNED).items.isEmpty())
+        database.transaction(profile) { assertEquals(LegacyProgressOrigin.REVIEW, pendingLegacyProgress(target).single().event.origin) }
+    }
+
+    @Test fun replacementOrExpiredVerificationCannotApproveAndUnknownListWorkDoesNotSwitchServicesSilently() = runBlocking<Unit> {
+        val payload = buildJsonObject { put("animeId", 42); put("op", "progress"); put("value", "2"); put("service", "LIST_UNKNOWN"); put("valid", true) }
+        database.retainTrackerWork(TrackerWorkReceipt(UUID.randomUUID().toString(), null, null, null, payload), TrackerWorkReason.UNKNOWN_ORIGIN)
+        var elapsed = 0L
+        var current: LegacyTrackerTarget? = LegacyTrackerTarget(AccountService.MAL, "b".repeat(64))
+        val reviewed = reviewedStore({ current }, { elapsed })
+        val page = reviewed.page(TrackerReviewGroup.UNASSIGNED); val item = page.items.single()
+        assertEquals(listOf(LegacyProgressService.ANILIST, LegacyProgressService.MAL), reviewed.accountReviewServices(item))
+        try { reviewed.reviewAccount(page, item, LegacyProgressService.SIMKL); fail("Unknown list work switched to Simkl") } catch (_: IllegalArgumentException) {}
+        val approval = reviewed.reviewAccount(page, item, LegacyProgressService.MAL)
+        elapsed = 120_001
+        try { reviewed.confirmAccount(approval); fail("Expired approval sent") } catch (_: IllegalStateException) {}
+        elapsed = 0; current = null
+        try { reviewed.confirmAccount(approval); fail("Disconnected account sent") } catch (_: IllegalStateException) {}
+        assertEquals(0, scheduled); assertEquals(1, reviewed.page(TrackerReviewGroup.UNASSIGNED).items.size)
+        database.transaction(profile) { assertTrue(animeLocalRoleRows("progress-event").isEmpty()) }
+    }
+
+    @Test fun verifiedAccountFactsAreProfilePrivateAndCannotChangeIdentityWithinOneLogin() = runBlocking<Unit> {
+        val oldHash = "e".repeat(64)
+        database.transaction(profile) { recordVerifiedTrackerAccount(accountScope(), target, oldHash) }
+        database.transaction("another") { assertNull(verifiedTrackerAccount(target)) }
+        database.transaction(profile) {
+            assertEquals(oldHash, verifiedTrackerAccount(target))
+            assertFalse(exportMediaBackup(accountScope()).toString().contains("trackerAccount-"))
+            assertTrue(outbox().isEmpty())
+        }
+        try { database.transaction(profile) { recordVerifiedTrackerAccount(accountScope(), target, "f".repeat(64)) }; fail("Login identity changed") }
+        catch (_: IllegalStateException) {}
+        database.transaction(profile) {
+            assertEquals(oldHash, verifiedTrackerAccount(target))
+            queueLegacyTrackerIntent(accountScope(), 42, target, "saved", "true", prepared = true)
+        }
+        val reviewed = reviewedStore(accountHash = oldHash)
+        val page = reviewed.page(TrackerReviewGroup.CHOICES)
+        assertEquals(true, reviewed.reviewAccount(page, page.items.single(), LegacyProgressService.SIMKL).originalAccountMatches)
+        assertEquals(0, scheduled)
+    }
 
     @Test fun reviewPagesAreBoundedAndRetainBothServicesForTheSameSourceEvent() = runBlocking<Unit> {
         val other = LegacyTrackerTarget(AccountService.MAL, "b".repeat(64))

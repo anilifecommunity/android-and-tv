@@ -62,6 +62,38 @@ class LibraryHistoryRuntimeIntegrationTest {
     }
     private suspend fun stored() = database.transaction("profile") { legacyLibraryState() }
 
+    @Test fun aReviewedHistoricalCountCannotRemoveTheCurrentPhysicalContinueRow() = runBlocking<Unit> {
+        val tracker = com.anilili.data.auth.TrackerSession(AccountService.ANILIST, "a".repeat(64), 1)
+        val owner = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, activeTracker = { tracker })
+        LibraryStore.init(context, owner); owner.initialize(source)
+        val ticket = owner.capture(); val target = LegacyTrackerTarget(tracker.service, tracker.key)
+        val delivery = database.transaction(profile) {
+            queueLegacyProgress(accountScope(), 42, "legacy-episode:5", 5, 5, listOf(target), LegacyProgressOrigin.REVIEW)
+            pendingLegacyProgress(target).single()
+        }
+        val before = LibraryStore.history.value
+        LibraryStore.confirmRemoteProgress(42, "COMPLETED", 5, ticket, delivery)
+        assertEquals(before, LibraryStore.history.value)
+        database.transaction(profile) { assertTrue(pendingLegacyProgress(target).isEmpty()); assertEquals(before, legacyLibraryState().history) }
+    }
+
+    @Test fun anOldLocalAcknowledgmentCannotRemoveANewerClockOnTheSameEpisode() = runBlocking<Unit> {
+        val tracker = com.anilili.data.auth.TrackerSession(AccountService.ANILIST, "a".repeat(64), 1)
+        val owner = LegacyLibraryRuntime(database, { profile }, LibraryStore::acceptCommitted, activeTracker = { tracker })
+        LibraryStore.init(context, owner); owner.initialize(source)
+        val ticket = owner.capture(); val target = LegacyTrackerTarget(tracker.service, tracker.key)
+        val delivery = database.transaction(profile) {
+            val id = requireNotNull(queueLegacyProgress(accountScope(), 42, "legacy-episode:3", 3, 3, listOf(target)))
+            val event = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "progress-event:$id"))
+            put(LocalEntity(event.collection, JsonObject(event.value + ("createdAt" to JsonPrimitive(0L)))))
+            pendingLegacyProgress(target).single()
+        }
+        val before = LibraryStore.history.value
+        LibraryStore.confirmRemoteProgress(42, "COMPLETED", 3, ticket, delivery)
+        assertEquals(before, LibraryStore.history.value)
+        database.transaction(profile) { assertTrue(pendingLegacyProgress(target).isEmpty()) }
+    }
+
     @Test fun actualFacadeCommitsSimklAloneAndItsAckSurvivesAPrimaryTrackerFenceWithoutChangingTheClock() = runBlocking<Unit> {
         profile = com.anilili.data.profiles.Profiles.storageProfileId
         val sync = org.robolectric.util.ReflectionHelpers.getStaticField<kotlinx.coroutines.flow.MutableStateFlow<Boolean>>(

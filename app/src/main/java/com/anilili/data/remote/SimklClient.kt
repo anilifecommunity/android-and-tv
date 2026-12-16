@@ -46,6 +46,10 @@ internal data class SimklWatchState(
     val watchedBefore: Boolean,
 )
 
+internal class SimklAccountProfile(val id: Long?, val name: String?) {
+    override fun toString() = "SimklAccountProfile"
+}
+
 /**
  * The few Simkl calls the tracker makes, all as the signed-in viewer.
  *
@@ -66,14 +70,18 @@ object SimklClient {
 
     /** The account's display name, from `/users/settings`. */
     suspend fun accountName(): String? {
-        val body = request("GET", "/users/settings", null) as? JsonObject ?: return null
-        return (body["user"] as? JsonObject)?.string("name")?.takeIf { it.isNotBlank() }
+        return accountProfile().name
     }
 
     /** The account's numeric id, from `/users/settings`: the usage ping's `people` hashes it. */
     suspend fun accountId(): Long? {
-        val body = request("GET", "/users/settings", null) as? JsonObject ?: return null
-        return ((body["account"] as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
+        return accountProfile().id
+    }
+
+    internal suspend fun accountProfile(): SimklAccountProfile {
+        val body = request("GET", "/users/settings", null) as? JsonObject ?: return SimklAccountProfile(null, null)
+        return SimklAccountProfile(((body["account"] as? JsonObject)?.get("id") as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 },
+            (body["user"] as? JsonObject)?.string("name")?.takeIf { it.isNotBlank() })
     }
 
     /** POST `/sync/history`. Returns false when Simkl matched none of the title's ids. */

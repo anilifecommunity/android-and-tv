@@ -30,7 +30,7 @@ private val legacyRoleFields = mapOf(
     "tracker-intent" to animeFields + setOf("intentId", "service", "identity", "operation", "value", "createdAt", "attempts", "state"),
 ).mapValues { (_, fields) -> fields + "role" }
 
-internal val LEGACY_LOCAL_FIELDS = legacyRoleFields.values.flatten().toSet()
+internal val LEGACY_LOCAL_FIELDS = legacyRoleFields.values.flatten().toSet() + "origin"
 
 /** Local annotations contain no clocks; unit_progress remains their single authority. */
 internal fun legacyLocalRow(role: String, animeId: Int? = null, parentId: String? = null,
@@ -43,7 +43,8 @@ internal fun legacyLocalRow(role: String, animeId: Int? = null, parentId: String
 
 internal fun legacyLocalKey(value: JsonObject): String {
     val role = value.getValue("role").jsonPrimitive.let { require(it.isString); it.content }
-    require(value.keys == legacyRoleFields[role]) { "Invalid local anime fields" }
+    require(value.keys == legacyRoleFields[role] || role == "progress-event" &&
+        value.keys == legacyRoleFields.getValue(role) + "origin") { "Invalid local anime fields" }
     value["parentId"]?.jsonPrimitive?.let { require(it.isString); validateLocalId(it.content) }
     val id = value["animeId"]?.jsonPrimitive?.let {
         require(!it.isString)
@@ -94,6 +95,7 @@ internal fun legacyLocalKey(value: JsonObject): String {
             nonnegative("totalEpisodes", nullable = true)
             val createdAt = value.getValue("createdAt").jsonPrimitive
             require(!createdAt.isString && createdAt.longOrNull?.let { it >= 0 } == true)
+            value["origin"]?.jsonPrimitive?.let { require(it.isString && it.content in LegacyProgressOrigin.entries.map { entry -> entry.name }) }
             "$role:${eventId.content}"
         }
         "progress-delivery" -> {

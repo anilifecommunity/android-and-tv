@@ -86,3 +86,16 @@ internal fun MediaDatabase.Transaction.changeLegacyTrackerIntent(account: Accoun
         put("attempts", if (attempt) (expected.attempts.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() else expected.attempts)
     })))
 }
+
+internal fun MediaDatabase.Transaction.reassignLegacyTrackerIntent(account: AccountScope, expected: LegacyTrackerIntent,
+    target: LegacyTrackerTarget): Boolean {
+    requireLocalMutation(); requireAccountScope(account)
+    require(target.service == expected.target.service)
+    if (legacyTrackerIntent(expected.id, expected.target) != expected) return false
+    val row = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "tracker-intent:${expected.id}"))
+    put(LocalEntity(row.collection, JsonObject(row.value + buildJsonObject {
+        put("identity", target.identity); put("state", LegacyIntentState.PENDING.name)
+        put("attempts", (expected.attempts.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+    })))
+    return true
+}

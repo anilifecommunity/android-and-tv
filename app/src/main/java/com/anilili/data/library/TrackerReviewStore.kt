@@ -2,11 +2,15 @@ package com.anilili.data.library
 
 import com.anilili.data.auth.AccountService
 import com.anilili.data.auth.SimklAuthManager
+import com.anilili.data.auth.TrackerAccountVerifier
+import com.anilili.data.auth.VerifiedTrackerDestination
+import com.anilili.diagnostics.DiagnosticsLog
 import com.anilili.data.model.legacyAndroidAnimeRef
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.*
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
 internal enum class TrackerReviewGroup(val label: String) {
@@ -32,11 +36,18 @@ internal class TrackerReviewPage(val ticket: LibraryWriteTicket, val group: Trac
     override fun toString() = "TrackerReviewPage"
 }
 
+internal class TrackerReviewApproval(val page: TrackerReviewPage, val item: TrackerReviewItem,
+    val destination: VerifiedTrackerDestination, val originalAccountMatches: Boolean?) {
+    override fun toString() = "TrackerReviewApproval"
+}
+
 /** One bounded view over existing private delivery and recovery owners, never a parallel queue. */
 internal class TrackerReviewStore(private val database: MediaDatabase, private val runtime: LegacyLibraryRuntime,
     private val currentProfile: () -> String = { Profiles.storageProfileId },
     private val profileGuard: suspend (String, suspend () -> Boolean) -> Boolean = { profile, action -> Profiles.withActiveProfile(profile, action) },
-    private val schedule: suspend (TrackerReviewItem, LibraryWriteTicket) -> Unit = { item, ticket -> LibraryStore.retryTrackerReviewItem(item, ticket) }) {
+    private val schedule: suspend (TrackerReviewItem, LibraryWriteTicket) -> Unit = { item, ticket -> LibraryStore.retryTrackerReviewItem(item, ticket) },
+    private val verifyAccount: suspend (LegacyProgressService) -> VerifiedTrackerDestination = TrackerAccountVerifier::verify,
+    private val targetLookup: ((LegacyProgressService) -> LegacyTrackerTarget?)? = null) {
     val changes = combine(database.trackerDeliveryChanges, database.trackerReviewChanges) { delivery, review -> delivery to review }
 
     private fun MediaDatabase.Transaction.title(animeId: Int): String {
@@ -79,7 +90,7 @@ internal class TrackerReviewStore(private val database: MediaDatabase, private v
         return TrackerReviewPage(ticket, group, items, next)
     }
 
-    fun connectedTarget(service: LegacyProgressService): LegacyTrackerTarget? = when (service) {
+    fun connectedTarget(service: LegacyProgressService): LegacyTrackerTarget? = if (targetLookup != null) targetLookup.invoke(service) else when (service) {
         LegacyProgressService.SIMKL -> SimklAuthManager.session()?.takeIf { it.profile == currentProfile() }?.let { LegacyTrackerTarget(service, it.key) }
         else -> AccountService.captureSession()?.takeIf { it.service == service.listService }?.let { LegacyTrackerTarget(service, it.key) }
     }
@@ -90,6 +101,100 @@ internal class TrackerReviewStore(private val database: MediaDatabase, private v
             item.intent.state != LegacyIntentState.PREPARED && connectedTarget(item.intent.target.service) == item.intent.target &&
             (item.intent.operation != "saved" || SettingsStore.syncSavedToAniList.value)
         is TrackerReviewItem.Older -> false // Explicit attribution/reconnect is a different reviewed action.
+    }
+
+    fun accountReviewServices(item: TrackerReviewItem): List<LegacyProgressService> = when (item) {
+        is TrackerReviewItem.Episode -> listOf(item.delivery.target.service)
+        is TrackerReviewItem.Choice -> listOf(LegacyProgressService.SIMKL).takeIf { item.intent.target.service == LegacyProgressService.SIMKL }.orEmpty()
+        is TrackerReviewItem.Older -> {
+            val payload = item.review.receipt.payload
+            val valid = payload["valid"]?.jsonPrimitive?.booleanOrNull == true && (payload["animeId"]?.jsonPrimitive?.intOrNull ?: 0) > 0
+            val operation = payload["op"]?.jsonPrimitive?.contentOrNull
+            val value = payload["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val service = payload["service"]?.jsonPrimitive?.contentOrNull
+            if (!valid || operation == "progress" && value.toIntOrNull()?.let { it > 0 } != true) emptyList()
+            else if (service == "SIMKL" && (operation == "progress" || operation != null && validTrackerIntent(operation, value))) listOf(LegacyProgressService.SIMKL)
+            else if (operation == "progress") when (service) {
+                "ANILIST" -> listOf(LegacyProgressService.ANILIST)
+                "MAL" -> listOf(LegacyProgressService.MAL)
+                "LIST_UNKNOWN" -> listOf(LegacyProgressService.ANILIST, LegacyProgressService.MAL)
+                else -> emptyList()
+            } else emptyList()
+        }
+    }
+
+    private fun originalTarget(item: TrackerReviewItem): LegacyTrackerTarget? = when (item) {
+        is TrackerReviewItem.Episode -> item.delivery.target
+        is TrackerReviewItem.Choice -> item.intent.target
+        is TrackerReviewItem.Older -> item.review.receipt.loginKey?.let { identity ->
+            LegacyProgressService.entries.singleOrNull { it.name == item.review.receipt.payload["service"]?.jsonPrimitive?.contentOrNull }
+                ?.let { LegacyTrackerTarget(it, identity) }
+        }
+    }
+
+    /** Fetch current identity outside the profile/SQL locks; showing this result is not approval. */
+    suspend fun reviewAccount(page: TrackerReviewPage, item: TrackerReviewItem, service: LegacyProgressService): TrackerReviewApproval {
+        requireSelected(page, item)
+        require(service in accountReviewServices(item))
+        runtime.awaitReady(page.ticket)
+        val destination = verifyAccount(service)
+        destination.requireCurrent()
+        check(destination.target.service == service && connectedTarget(service) == destination.target) { "The linked account changed. Review it again." }
+        val oldProof = runtime.inspect(page.ticket) { originalTarget(item)?.let { verifiedTrackerAccount(it) } }
+        runtime.mutate(page.ticket) { account ->
+            destination.requireCurrent()
+            recordVerifiedTrackerAccount(account, destination.target, destination.accountHash)
+            destination.requireCurrent()
+        }
+        return TrackerReviewApproval(page, item, destination, oldProof?.let { it == destination.accountHash })
+    }
+
+    /** Called only after the UI confirms the named recipient/profile. No provider POST in this transaction. */
+    suspend fun confirmAccount(approval: TrackerReviewApproval): Boolean = profileGuard(approval.page.ticket.profile) {
+        val page = approval.page; val item = approval.item; val destination = approval.destination
+        requireSelected(page, item)
+        destination.requireCurrent()
+        check(destination.target.service in accountReviewServices(item) && connectedTarget(destination.target.service) == destination.target)
+        val queued = runtime.mutate(page.ticket) { account ->
+            destination.requireCurrent()
+            val target = destination.target
+            val result: TrackerReviewItem? = when (item) {
+                is TrackerReviewItem.Episode -> if (reassignLegacyProgress(account, item.delivery, target))
+                    TrackerReviewItem.Episode(item.title, requireNotNull(legacyProgressDelivery(item.delivery.event.id, target))) else null
+                is TrackerReviewItem.Choice -> if (reassignLegacyTrackerIntent(account, item.intent, target)) {
+                    cancelLegacyProgress(account, target, item.intent.animeId)
+                    TrackerReviewItem.Choice(item.title, requireNotNull(legacyTrackerIntent(item.intent.id, target)))
+                } else null
+                is TrackerReviewItem.Older -> if (!transferTrackerWork(item.review)) null else {
+                    val payload = item.review.receipt.payload
+                    val id = payload.getValue("animeId").jsonPrimitive.int
+                    val operation = payload.getValue("op").jsonPrimitive.content
+                    val value = payload.getValue("value").jsonPrimitive.content
+                    if (operation == "progress") {
+                        val progress = value.toInt()
+                        val total = payload["totalEpisodes"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
+                        val event = requireNotNull(queueLegacyProgress(account, id, "legacy-episode:$progress", progress, total,
+                            listOf(target), LegacyProgressOrigin.REVIEW))
+                        TrackerReviewItem.Episode(item.title, requireNotNull(legacyProgressDelivery(event, target)))
+                    } else {
+                        val intent = queueLegacyTrackerIntent(account, id, target, operation, value)
+                        if (operation != "saved") cancelLegacyProgress(account, target, id)
+                        TrackerReviewItem.Choice(item.title, intent)
+                    }
+                }
+            }
+            if (result != null) recordVerifiedTrackerAccount(account, target, destination.accountHash)
+            destination.requireCurrent()
+            result
+        }
+        if (queued != null) requestWakeup(queued, page.ticket)
+        queued != null
+    }
+
+    private suspend fun requestWakeup(item: TrackerReviewItem, ticket: LibraryWriteTicket) {
+        try { schedule(item, ticket) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) { DiagnosticsLog.throwable("Approved tracker update remains durable while scheduling failed", error) }
     }
 
     private fun requireSelected(page: TrackerReviewPage, item: TrackerReviewItem) {
@@ -107,7 +212,7 @@ internal class TrackerReviewStore(private val database: MediaDatabase, private v
                 is TrackerReviewItem.Older -> false
             }
         }
-        if (changed) schedule(item, page.ticket)
+        if (changed) requestWakeup(item, page.ticket)
         changed
     }
 

@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import java.util.UUID
 import kotlinx.serialization.json.JsonObject
 
-internal enum class TrackerWorkReason { UNKNOWN_ORIGIN, INVALID_INPUT, SIGNED_OUT, ORIGIN_CHANGED, UNMAPPED, RETRY_LIMIT, REJECTED, DISCARDED }
+internal enum class TrackerWorkReason { UNKNOWN_ORIGIN, INVALID_INPUT, SIGNED_OUT, ORIGIN_CHANGED, UNMAPPED, RETRY_LIMIT, REJECTED, DISCARDED, TRANSFERRED }
 
 /** Only safe operation fields, never WorkManager's arbitrary raw input or provider credentials. */
 internal data class TrackerWorkReceipt(val workId: String, val profile: String?, val scopeKey: String?,
@@ -48,7 +48,7 @@ internal suspend fun MediaDatabase.trackerWorkReceipt(workId: String): TrackerWo
 
 /** Durable before acknowledging the old scheduling signal. Replays cannot undo an explicit discard. */
 internal suspend fun MediaDatabase.retainTrackerWork(receipt: TrackerWorkReceipt, reason: TrackerWorkReason): TrackerWorkReview = trackerReviewTransaction {
-    require(reason != TrackerWorkReason.DISCARDED)
+    require(reason !in setOf(TrackerWorkReason.DISCARDED, TrackerWorkReason.TRANSFERRED))
     val previous = query("tracker_work_review", REVIEW_COLUMNS, "work_id=?", arrayOf(receipt.workId), null, null, null).use {
         if (it.moveToFirst()) it.review() else null
     }
@@ -69,17 +69,28 @@ internal suspend fun MediaDatabase.trackerWorkReviews(profile: String?, after: L
     require(after >= 0 && limit in 1..100)
     profile?.let(::validateLocalId)
     val owner = if (profile == null) "profile_id IS NULL" else "profile_id=?"
-    val args = if (profile == null) arrayOf(after.toString(), TrackerWorkReason.DISCARDED.name)
-        else arrayOf(profile, after.toString(), TrackerWorkReason.DISCARDED.name)
-    val rows = query("tracker_work_review", REVIEW_COLUMNS, "$owner AND sequence>? AND reason<>?", args,
+    val args = if (profile == null) arrayOf(after.toString(), TrackerWorkReason.DISCARDED.name, TrackerWorkReason.TRANSFERRED.name)
+        else arrayOf(profile, after.toString(), TrackerWorkReason.DISCARDED.name, TrackerWorkReason.TRANSFERRED.name)
+    val rows = query("tracker_work_review", REVIEW_COLUMNS, "$owner AND sequence>? AND reason NOT IN (?,?)", args,
         null, null, "sequence", limit.toString()).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.review()) } }
     TrackerReviewChange(rows, false)
 }
 
 /** Compare-and-set keeps a stale review dialog from discarding a changed decision. */
 internal suspend fun MediaDatabase.discardTrackerWork(expected: TrackerWorkReview): Boolean = trackerReviewTransaction {
-    val changed = update("tracker_work_review", ContentValues().apply {
-        put("reason", TrackerWorkReason.DISCARDED.name); put("revision", expected.revision + 1)
-    }, "work_id=? AND revision=? AND reason<>?", arrayOf(expected.receipt.workId, expected.revision.toString(), TrackerWorkReason.DISCARDED.name)) > 0
+    val changed = settleTrackerWork(expected, TrackerWorkReason.DISCARDED)
     TrackerReviewChange(changed, changed)
+}
+
+/** Also used inside the SAME native transaction that creates explicitly attributed delivery. */
+internal fun SQLiteDatabase.settleTrackerWork(expected: TrackerWorkReview, reason: TrackerWorkReason): Boolean {
+    require(reason in setOf(TrackerWorkReason.DISCARDED, TrackerWorkReason.TRANSFERRED))
+    if (expected.reason in setOf(TrackerWorkReason.DISCARDED, TrackerWorkReason.TRANSFERRED)) return false
+    val current = query("tracker_work_review", REVIEW_COLUMNS, "work_id=?", arrayOf(expected.receipt.workId), null, null, null).use {
+        if (it.moveToFirst()) it.review() else null
+    }
+    if (current != expected) return false
+    return update("tracker_work_review", ContentValues().apply {
+        put("reason", reason.name); put("revision", expected.revision + 1)
+    }, "work_id=? AND revision=?", arrayOf(expected.receipt.workId, expected.revision.toString())) > 0
 }

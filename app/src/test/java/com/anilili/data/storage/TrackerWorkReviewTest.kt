@@ -116,4 +116,31 @@ class TrackerWorkReviewTest {
         try { database.trackerWorkReviews(null, limit = 101); fail("Unbounded review") } catch (_: IllegalArgumentException) {}
         try { database.trackerWorkReviews(null, after = -1); fail("Invalid cursor") } catch (_: IllegalArgumentException) {}
     }
+
+    @Test fun explicitAttributionAndItsNativeEventAreOneTransactionAndTheOldWorkerCannotRecreateIt() = runBlocking<Unit> {
+        val unowned = receipt()
+        val retained = database.retainTrackerWork(unowned, TrackerWorkReason.UNKNOWN_ORIGIN)
+        val target = LegacyTrackerTarget(LegacyProgressService.SIMKL, "c".repeat(64))
+        val before = database.trackerReviewChanges.value
+        try { database.transaction("one") {
+            check(transferTrackerWork(retained))
+            queueLegacyProgress(accountScope(), 42, "legacy-episode:2", 2, 12, listOf(target), LegacyProgressOrigin.REVIEW)
+            throw IOException("Fixture failed before adoption commit")
+        }; fail("Partial adoption committed") } catch (_: IOException) {}
+        assertEquals(retained, database.trackerWorkReceipt(unowned.workId)); assertEquals(before, database.trackerReviewChanges.value)
+        database.transaction("one") { assertTrue(pendingLegacyProgress(target).isEmpty()) }
+        database.transaction("one") {
+            assertTrue(transferTrackerWork(retained))
+            queueLegacyProgress(accountScope(), 42, "legacy-episode:2", 2, 12, listOf(target), LegacyProgressOrigin.REVIEW)
+        }
+        assertEquals(before + 1, database.trackerReviewChanges.value)
+        assertTrue(database.trackerWorkReviews(null).isEmpty())
+        assertEquals(TrackerWorkReason.TRANSFERRED, database.retainTrackerWork(unowned, TrackerWorkReason.UNKNOWN_ORIGIN).reason)
+        database.close(); database = MediaDatabase(context, name)
+        database.transaction("one") {
+            assertFalse(transferTrackerWork(retained))
+            assertEquals(LegacyProgressOrigin.REVIEW, pendingLegacyProgress(target).single().event.origin)
+        }
+        database.transaction("another") { assertTrue(pendingLegacyProgress(target).isEmpty()) }
+    }
 }

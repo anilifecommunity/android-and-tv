@@ -210,7 +210,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         return atomic { db ->
             val tx = Transaction(db, profileId, origin, expectedBinding)
             val value = tx.block()
-            AtomicChange(value, tx.changed, tx.libraryChanged, profileId.takeIf { tx.legacyChanged }, trackerDelivery = tx.trackerDeliveryChanged)
+            AtomicChange(value, tx.changed, tx.libraryChanged, profileId.takeIf { tx.legacyChanged },
+                trackerReview = tx.trackerReviewChanged, trackerDelivery = tx.trackerDeliveryChanged)
         }
     }
 
@@ -325,6 +326,13 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
         internal var libraryChanged = false
         internal var legacyChanged = false
         internal var trackerDeliveryChanged = false
+        internal var trackerReviewChanged = false
+
+        internal fun transferTrackerWork(expected: TrackerWorkReview): Boolean {
+            requireLocalMutation()
+            require(expected.receipt.profile == null || expected.receipt.profile == profile)
+            return db.settleTrackerWork(expected, TrackerWorkReason.TRANSFERRED).also { if (it) trackerReviewChanged = true }
+        }
         internal val legacyRevision: Long get() = this@MediaDatabase.legacyChanges.value[profile] ?: 0L
 
         private fun affectsLegacyView(entity: LocalEntity): Boolean = when (entity.collection) {

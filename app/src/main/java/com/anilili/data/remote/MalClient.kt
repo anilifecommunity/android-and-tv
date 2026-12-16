@@ -247,6 +247,7 @@ class MalClient(
         val token = accessTokenProvider() ?: error("Not logged in to MyAnimeList")
         origin?.requireCurrent()
         return Request.Builder().url(url.toHttpUrl()).header("Authorization", "Bearer $token")
+            .cacheControl(okhttp3.CacheControl.Builder().noStore().build())
             .tag(com.anilili.data.auth.TrackerSession::class.java, origin)
     }
 

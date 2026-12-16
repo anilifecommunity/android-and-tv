@@ -1236,7 +1236,11 @@ object LibraryStore {
             status?.let { replaceLegacyRemoteCache(account, state.remoteStatuses.filterNot { it.anilistId == anilistId } +
                 RemoteListStatus(anilistId, it), state.remoteScores) }
             val row = state.history.firstOrNull { it.anilistId == anilistId }
-            if (status == "COMPLETED" && row != null && row.episodeNumber <= progress) removeLegacyHistory(account, setOf(anilistId)) else emptySet()
+            val ownsContinue = delivery?.event?.let { event ->
+                event.origin == LegacyProgressOrigin.LOCAL && row != null && row.episodeNumber == event.progress.toDouble() && row.updatedAt <= event.createdAt
+            } ?: true
+            if (status == "COMPLETED" && row != null && row.episodeNumber <= progress && ownsContinue)
+                removeLegacyHistory(account, setOf(anilistId)) else emptySet()
         }
         if (removed.isNotEmpty()) scope.launch {
             try { runtime.awaitReady(captured); removed.forEach { WatchNextManager.remove(appContext, it) } }

@@ -19,6 +19,10 @@ import com.anilili.ui.dialogs.*
 import com.anilili.ui.theme.Midnight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.*
 
 @Composable
 internal fun TrackerReviewSettingRow() {
@@ -40,7 +44,16 @@ private fun TrackerReviewItem.caption(): String = when (this) {
             "COMPLETED" -> "Completed"; "DROPPED" -> "Dropped"; else -> "On hold"
         }
     }
-    is TrackerReviewItem.Older -> "Older tracker update"
+    is TrackerReviewItem.Older -> review.receipt.payload.let { payload ->
+        val value = payload["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        when (payload["op"]?.jsonPrimitive?.contentOrNull) {
+            "progress" -> value.toIntOrNull()?.takeIf { it > 0 }?.let { "Earlier episode count: $it" } ?: "Older tracker update"
+            "saved" -> if (value == "true") "Earlier save" else "Earlier unsave"
+            "status" -> "Earlier status: ${value.take(32)}"
+            "remove" -> "Earlier removal from account"
+            else -> "Older tracker update"
+        }
+    }
 }
 
 private fun TrackerReviewItem.status(store: TrackerReviewStore): String = when (this) {
@@ -89,6 +102,10 @@ private fun TrackerReviewDialog(onDismiss: () -> Unit) {
     var showGroups by remember { mutableStateOf(false) }
     var selectedKey by remember { mutableStateOf<String?>(null) }
     var discard by remember { mutableStateOf<Pair<TrackerReviewPage, TrackerReviewItem>?>(null) }
+    var verifying by remember { mutableStateOf(false) }
+    var verificationJob by remember { mutableStateOf<Job?>(null) }
+    var accountChoices by remember { mutableStateOf<Pair<Pair<TrackerReviewPage, TrackerReviewItem>, List<LegacyProgressService>>?>(null) }
+    var approval by remember { mutableStateOf<TrackerReviewApproval?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(group, cursor, revision, refresh, simklLogin, simklSignIn, automatic, savedSync) {
         loading = true
@@ -117,6 +134,45 @@ private fun TrackerReviewDialog(onDismiss: () -> Unit) {
                 failure = true; message = "The update could not be changed. Check storage, linked accounts and sync settings, then refresh."
                 DiagnosticsLog.throwable("Tracker update review action failed", error)
             } finally { busy = false; refresh++ }
+        }
+    }
+    fun verify(snapshot: TrackerReviewPage, item: TrackerReviewItem, service: LegacyProgressService) {
+        if (busy || verifying) return
+        verifying = true
+        verificationJob = scope.launch {
+            try {
+                val checked = store.reviewAccount(snapshot, item, service)
+                currentCoroutineContext().ensureActive()
+                approval = checked
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                failure = true; message = "The linked account could not be verified. Check the connection and sign-in, then review again."
+                DiagnosticsLog.throwable("Tracker recipient verification failed", error)
+            } finally { verifying = false }
+        }
+    }
+    fun beginAccountReview(snapshot: TrackerReviewPage, item: TrackerReviewItem) {
+        if (busy || verifying) return
+        val choices = store.accountReviewServices(item).filter { store.connectedTarget(it) != null }
+        if (choices.size == 1) verify(snapshot, item, choices.single())
+        else if (choices.isNotEmpty()) accountChoices = (snapshot to item) to choices
+        else { failure = true; message = "Connect the appropriate tracker in Accounts & sync, then reopen this update." }
+    }
+    fun confirmAccount(checked: TrackerReviewApproval) {
+        if (busy || verifying) return
+        busy = true
+        scope.launch {
+            try {
+                val changed = store.confirmAccount(checked)
+                failure = false
+                message = if (changed) "Update approved for the named account. Delivery remains visible in the pending sections."
+                    else "This update changed. The list has been refreshed."
+                selectedKey = null
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                failure = true; message = "Account confirmation could not finish. Refresh and review the linked account again."
+                DiagnosticsLog.throwable("Tracker recipient approval did not finish", error)
+            } finally { approval = null; busy = false; refresh++ }
         }
     }
     MidnightDialogHost(onDismiss = onDismiss, canDismiss = !busy,
@@ -159,16 +215,48 @@ private fun TrackerReviewDialog(onDismiss: () -> Unit) {
     val selected = snapshot?.items?.firstOrNull { it.key == selectedKey }
     if (snapshot != null && selected != null) {
         val retry = store.canRetry(selected)
-        MidnightDialogHost(onDismiss = { if (!busy) selectedKey = null }, canDismiss = !busy,
-            header = { close -> MidnightMediaHeader("Tracker update", selected.title, selected.caption(), if (close && !busy) ({ selectedKey = null }) else null) },
-            footer = { MidnightDialogFooter(quietText = "Back", onQuiet = { selectedKey = null }, enabled = !busy) }) {
+        fun closeDetail() { if (!busy) { verificationJob?.cancel(); accountChoices = null; approval = null; selectedKey = null } }
+        MidnightDialogHost(onDismiss = ::closeDetail, canDismiss = !busy,
+            header = { close -> MidnightMediaHeader("Tracker update", selected.title, selected.caption(), if (close && !busy) ::closeDetail else null) },
+            footer = { MidnightDialogFooter(quietText = "Back", onQuiet = ::closeDetail, enabled = !busy) }) {
             MidnightInlineNotice(selected.status(store))
             if (!retry) MidnightInlineNotice("Review the linked account or sync settings before sending this update.")
-            MidnightFilledAction("Retry update", { act(snapshot, selected, false) }, enabled = retry && !busy,
+            if (verifying) MidnightInlineNotice("Checking the linked account…")
+            if (failure) message?.let { MidnightInlineNotice(it, tone = MidnightNoticeTone.ERROR) }
+            MidnightFilledAction("Retry update", { act(snapshot, selected, false) }, enabled = retry && !busy && !verifying,
                 modifier = if (retry) Modifier.midnightInitialFocus() else Modifier)
-            MidnightQuietAction("Discard update", { discard = snapshot to selected }, destructive = true, enabled = !busy,
+            val reviewable = store.accountReviewServices(selected).isNotEmpty()
+            if (reviewable) MidnightFilledAction("Review linked account", { beginAccountReview(snapshot, selected) }, enabled = !busy && !verifying,
                 modifier = if (!retry) Modifier.midnightInitialFocus() else Modifier)
+            MidnightQuietAction("Discard update", { discard = snapshot to selected }, destructive = true, enabled = !busy && !verifying,
+                modifier = if (!retry && !reviewable) Modifier.midnightInitialFocus() else Modifier)
         }
+    }
+    accountChoices?.let { (request, choices) -> MidnightDialogHost(onDismiss = { accountChoices = null },
+        header = { close -> MidnightMediaHeader("Tracker update", "Choose the receiving tracker", request.second.title,
+            if (close) ({ accountChoices = null }) else null) }) {
+        choices.forEachIndexed { index, service -> MidnightChoiceRow(service.label, index == 0, onSelect = {
+            accountChoices = null; verify(request.first, request.second, service)
+        }) }
+    } }
+    approval?.let { checked ->
+        val service = checked.destination.target.service.label
+        val identity = when (checked.originalAccountMatches) {
+            true -> "The original tracker account is verified."
+            false -> "This update was queued for a different tracker account."
+            null -> "The original tracker account could not be verified. Confirm that this update belongs to you."
+        }
+        val removes = when (val item = checked.item) {
+            is TrackerReviewItem.Choice -> item.intent.operation == "remove"
+            is TrackerReviewItem.Older -> item.review.receipt.payload["op"]?.jsonPrimitive?.contentOrNull == "remove"
+            else -> false
+        }
+        MidnightConfirmDialog("Tracker account review", if (removes) "Remove from this account?" else "Send to this account?",
+            "${checked.item.title} · ${checked.item.caption()}.\n$service: ${checked.destination.displayName}\n" +
+                "Anilife profile: ${Profiles.active?.name ?: "Guest"}.\n$identity" +
+                (if (removes) " This removes the tracker entry, including its recorded history. Local positions stay on this device." else ""),
+            if (removes) "Remove from $service" else "Approve update", onConfirm = { confirmAccount(checked) },
+            onDismiss = { if (!busy) approval = null }, destructive = removes, confirmEnabled = !busy, dismissEnabled = !busy)
     }
     discard?.let { (snapshot, item) -> MidnightConfirmDialog("Tracker update", "Discard this update?",
         "${item.title} · ${item.caption()}. Further retries will stop and local progress will be kept.", "Discard update",

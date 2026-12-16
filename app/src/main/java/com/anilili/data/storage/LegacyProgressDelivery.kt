@@ -22,8 +22,10 @@ internal data class LegacyTrackerTarget(val service: LegacyProgressService, val 
     override fun toString() = "LegacyTrackerTarget"
 }
 
+internal enum class LegacyProgressOrigin { LOCAL, REVIEW }
+
 internal data class LegacyProgressEvent(val id: String, val animeId: Int, val unitId: String,
-    val progress: Int, val totalEpisodes: Int?, val createdAt: Long)
+    val progress: Int, val totalEpisodes: Int?, val createdAt: Long, val origin: LegacyProgressOrigin = LegacyProgressOrigin.LOCAL)
 
 internal enum class LegacyDeliveryState { PENDING, UNMAPPED, RECONNECT }
 
@@ -40,7 +42,7 @@ internal fun eligibleLegacyEpisodeProgress(episode: Double, positionMs: Long, du
 
 /** Called inside the SAME accepted completion transaction. No network or WorkManager here. */
 internal fun MediaDatabase.Transaction.queueLegacyProgress(account: AccountScope, animeId: Int, unitId: String,
-    progress: Int, totalEpisodes: Int?, targets: List<LegacyTrackerTarget>): String? {
+    progress: Int, totalEpisodes: Int?, targets: List<LegacyTrackerTarget>, origin: LegacyProgressOrigin = LegacyProgressOrigin.LOCAL): String? {
     requireLocalMutation(); requireAccountScope(account)
     if (targets.isEmpty()) return null
     require(animeId > 0 && progress > 0 && targets.size <= LegacyProgressService.entries.size && targets.distinctBy { it.service }.size == targets.size)
@@ -48,6 +50,7 @@ internal fun MediaDatabase.Transaction.queueLegacyProgress(account: AccountScope
     put(legacyLocalRow("progress-event", animeId) {
         put("eventId", id); put("unitId", unitId); put("progress", progress)
         put("totalEpisodes", totalEpisodes?.let(::JsonPrimitive) ?: JsonNull); put("createdAt", System.currentTimeMillis())
+        if (origin != LegacyProgressOrigin.LOCAL) put("origin", origin.name)
     })
     for (target in targets) put(legacyLocalRow("progress-delivery") {
         put("eventId", id); put("service", target.service.name); put("identity", target.identity)
@@ -59,7 +62,8 @@ internal fun MediaDatabase.Transaction.queueLegacyProgress(account: AccountScope
 private fun LocalEntity.progressEvent() = value.let {
     LegacyProgressEvent(it.getValue("eventId").jsonPrimitive.content, it.getValue("animeId").jsonPrimitive.int,
         it.getValue("unitId").jsonPrimitive.content, it.getValue("progress").jsonPrimitive.int,
-        it.getValue("totalEpisodes").jsonPrimitive.intOrNull, it.getValue("createdAt").jsonPrimitive.long)
+        it.getValue("totalEpisodes").jsonPrimitive.intOrNull, it.getValue("createdAt").jsonPrimitive.long,
+        it["origin"]?.jsonPrimitive?.content?.let(LegacyProgressOrigin::valueOf) ?: LegacyProgressOrigin.LOCAL)
 }
 
 internal fun MediaDatabase.Transaction.legacyProgressDelivery(eventId: String, target: LegacyTrackerTarget): LegacyProgressDelivery? {
@@ -110,6 +114,20 @@ internal fun MediaDatabase.Transaction.retryLegacyProgress(account: AccountScope
     val row = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "progress-delivery:${delivery.event.id}:${delivery.target.service.name}"))
     put(LocalEntity(row.collection, JsonObject(row.value + buildJsonObject {
         put("attempts", (delivery.attempts.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()); put("state", state.name)
+    })))
+    return true
+}
+
+/** Explicitly reviewed reconnect stays on the same source event and cannot switch services. */
+internal fun MediaDatabase.Transaction.reassignLegacyProgress(account: AccountScope, expected: LegacyProgressDelivery,
+    target: LegacyTrackerTarget): Boolean {
+    requireLocalMutation(); requireAccountScope(account)
+    require(target.service == expected.target.service)
+    if (legacyProgressDelivery(expected.event.id, expected.target) != expected) return false
+    val row = requireNotNull(entity(LocalCollection.ANIME_LOCAL, "progress-delivery:${expected.event.id}:${target.service.name}"))
+    put(LocalEntity(row.collection, JsonObject(row.value + buildJsonObject {
+        put("identity", target.identity); put("state", LegacyDeliveryState.PENDING.name)
+        put("attempts", (expected.attempts.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
     })))
     return true
 }
