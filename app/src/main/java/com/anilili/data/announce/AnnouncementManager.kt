@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -26,9 +27,11 @@ import com.anilili.BuildConfig
 import com.anilili.MainActivity
 import com.anilili.R
 import com.anilili.data.AppGraph
+import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.diagnostics.DiagnosticsLog
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,12 +132,14 @@ object AnnouncementManager {
      * Returns false only for a genuine failure worth a WorkManager retry; "switched off", "nothing
      * published" and "not for this version" are all successful outcomes of a check.
      */
-    internal suspend fun check(context: Context, force: Boolean = false): Boolean =
-        checkLock.withLock { checkLocked(context, force) }
+    internal suspend fun check(context: Context, force: Boolean = false,
+        fetch: suspend () -> Announcement? = { AnnouncementSource.fetch(AppGraph.httpClient, json) }): Boolean =
+        checkLock.withLock { checkLocked(context, force, fetch) }
 
-    private suspend fun checkLocked(context: Context, force: Boolean): Boolean {
+    private suspend fun checkLocked(context: Context, force: Boolean, fetch: suspend () -> Announcement?): Boolean {
         val app = context.applicationContext
         if (!SettingsStore.announcements.value) return true
+        val profile = Profiles.storageProfileId
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         val lastCheck = prefs.getLong(KEY_LAST_CHECK, 0L)
@@ -142,12 +147,28 @@ object AnnouncementManager {
         val due = force || lastCheck <= 0L || now < lastCheck || now - lastCheck >= CHECK_INTERVAL_MS
         if (!due) return true
 
-        val announcement = withContext(Dispatchers.IO) {
-            runCatching { AnnouncementSource.fetch(AppGraph.httpClient, json) }
-                .onFailure { DiagnosticsLog.throwable("Announcement check failed", it) }
-                .getOrNull()
+        val announcement = try { withContext(Dispatchers.IO) { fetch() } }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            DiagnosticsLog.throwable("Announcement check failed", error)
+            return false
         }
-        prefs.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+        return try {
+            Profiles.withActiveProfile(profile) {
+                if (!SettingsStore.announcements.value) return@withActiveProfile true
+                deliverChecked(app, prefs, announcement).also { successful ->
+                    if (successful) prefs.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            DiagnosticsLog.throwable("Announcement delivery remains pending", error)
+            false
+        }
+    }
+
+    /** Global broadcast dedup stays device-local; the original profile's choice gates delivery. */
+    private fun deliverChecked(app: Context, prefs: SharedPreferences, announcement: Announcement?): Boolean {
         if (announcement == null) return true
 
         if (!announcementApplies(announcement, BuildConfig.VERSION_NAME, System.currentTimeMillis() / 1000L)) {
