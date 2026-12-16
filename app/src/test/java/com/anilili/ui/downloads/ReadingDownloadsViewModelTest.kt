@@ -215,6 +215,7 @@ class ReadingDownloadsViewModelTest {
     private lateinit var images: SourceImageRepository
     private lateinit var vm: ReadingDownloadsViewModel
     private val viewModels = ViewModelStore()
+    private val progressInventory = ReadingProgressWriters()
     private val profile = MutableStateFlow<String?>("profile")
     private val hide = MutableStateFlow(false)
     private val account = AccountScope("profile", null)
@@ -269,13 +270,14 @@ class ReadingDownloadsViewModelTest {
                     assertEquals(account, owner); exportedChapters = rows; exportedNumbers = numbers
                     progress(rows.size, rows.size)
                     PublishedFile(Uri.parse("content://fixture/book"), "Book.epub")
-                }) as T
+                }, progressInventory = progressInventory) as T
         }
         vm = ViewModelProvider(viewModels, factory)[ReadingDownloadsViewModel::class.java]
         vm.show(); waitFor { !vm.state.value.loading }
     }
     @After fun stop() {
         vm.stop(); viewModels.clear(); ShadowLooper.idleMainLooper()
+        waitFor { !progressInventory.hasRetained }
         runBlocking { database.transaction("cleanup") { } }
         database.close(); root().deleteRecursively()
     }
@@ -293,6 +295,28 @@ class ReadingDownloadsViewModelTest {
         assertEquals(0.4, runBlocking { progress.get(account.profileId, first.ref, first.unitId)!!.pageFraction!! }, 0.00001)
         vm.open(first); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
         assertEquals(0.4, vm.state.value.reader!!.fraction, 0.00001)
+    }
+
+    @Test fun clearingTheActualViewModelWhileStorageIsHeldStillCommitsItsAcceptedFinalPage() {
+        val record = saved(1); waitFor { vm.state.value.rows.size == 1 }
+        vm.open(record); waitFor { vm.state.value.reader != null && !vm.state.value.busy }
+        val reader = requireNotNull(vm.state.value.reader)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val held = workers.async { database.transaction("blocker") {
+                entered.countDown(); check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            } }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            vm.position(reader.unit, 0, 0.8)
+            viewModels.clear()
+            assertTrue(progressInventory.hasRetained)
+            release.countDown()
+            waitFor { !progressInventory.hasRetained }
+            runBlocking { withTimeout(5000) { held.await() } }
+            assertEquals(0.8, runBlocking { progress.get(account.profileId, record.ref, record.unitId)!!.pageFraction!! }, 0.0)
+        } finally { release.countDown(); workers.cancel() }
     }
 
     @Test fun offlineNovelIllustrationsRestoreExactPositionsAndCloseTheirOwnedSession() {

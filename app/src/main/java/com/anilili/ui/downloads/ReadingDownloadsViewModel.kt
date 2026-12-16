@@ -39,13 +39,17 @@ internal class ReadingDownloadsViewModel(
     private val exporter: suspend (AccountScope, List<ReadingDownload>, Boolean, (Int, Int) -> Unit) -> PublishedFile = { account, chapters, numbers, progress ->
         AppGraph.readingNovelExport.save(account, chapters, numbers, progress)
     },
+    private val progressInventory: ReadingProgressWriters = ReadingProgressWriters.process,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReadingDownloadsState())
     val state = _state.asStateFlow()
     private val offset = MutableStateFlow(0)
     private val visible = MutableStateFlow(false)
     private var owner: AccountScope? = null
-    private var epoch = 0L
+    private val progressEpoch = MutableStateFlow(0L)
+    private var epoch: Long
+        get() = progressEpoch.value
+        set(value) { progressEpoch.value = value }
     private var operation: Job? = null
     private var chapterRecords = emptyList<ReadingDownload>()
     private var currentRecord: ReadingDownload? = null
@@ -55,24 +59,19 @@ internal class ReadingDownloadsViewModel(
         return chapters.mapNotNull { chapter -> chapterRecords.singleOrNull { it.unitId == chapter.unit.unitId && it.ref.target == chapter.unit.media.target } }
     }
     private fun stamp() = profile.value to epoch
-    private val writer = ReadingProgressWriter<ImageProgressMark>(viewModelScope,
-        accept = { it.stamp == stamp() && it.account == owner },
-        save = {
-            progress.save(it.profileId, it.media, it.unitId, it.page, it.total, privateSession = it.privateSession,
-                pageFraction = it.fraction, pageId = it.pageId, account = it.account, history = it.history, origin = it.origin)
-            _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
-        },
-        failed = { _state.update { it.copy(saveFailed = true, message = "Reading progress could not be saved. Check storage and retry.") } })
-    private val novelWriter = ReadingProgressWriter<NovelProgressMark>(viewModelScope,
-        accept = { it.stamp == stamp() && it.account == owner },
-        save = {
-            progress.save(it.profileId, it.media, it.unitId, it.permille, 1000, privateSession = it.privateSession,
-                textOffset = it.offset, textRevision = it.revision, account = it.account, novelImageAnchor = it.imageAnchor, history = it.history, origin = it.origin)
-            _state.update { value -> value.copy(saveFailed = false, message = if (value.saveFailed) null else value.message) }
-        },
-        failed = { _state.update { it.copy(saveFailed = true, message = "Reading progress could not be saved. Check storage and retry.") } })
+    private val progressScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val writer = offlineImageProgressWriter(progressScope, progress, profile, progressEpoch, progressInventory)
+    private val novelWriter = offlineNovelProgressWriter(progressScope, progress, profile, progressEpoch, progressInventory)
 
     init {
+        viewModelScope.launch {
+            combine(writer.saveFailed, novelWriter.saveFailed) { image, novel -> image || novel }.collect { failed ->
+                _state.update { before ->
+                    if (failed) before.copy(saveFailed = true, message = "Reading progress could not be saved. Check storage and retry.")
+                    else if (before.saveFailed) before.copy(saveFailed = false, message = null) else before
+                }
+            }
+        }
         viewModelScope.launch {
             ready()
             database.physicalProgressChanges.collectLatest {
@@ -336,8 +335,10 @@ internal class ReadingDownloadsViewModel(
             finally { if (mark == stamp()) _state.update { it.copy(busy = false) } }
         }
     }
-    fun leaveUnsaved() { if (state.value.saveFailed && !state.value.busy) { epoch++; retireReader() } }
+    fun leaveUnsaved() { if (state.value.saveFailed && !state.value.busy && writer.canDiscardPending && novelWriter.canDiscardPending) {
+        writer.discardPending(); novelWriter.discardPending(); epoch++; retireReader()
+    } }
     fun show() { availability.clear(); visible.value = true }
     fun stop() { pendingSaves(); retireReader(); visible.value = false }
-    override fun onCleared() { stop() }
+    override fun onCleared() { stop(); writer.close(); novelWriter.close() }
 }

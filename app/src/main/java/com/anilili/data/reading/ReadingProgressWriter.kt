@@ -10,16 +10,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
 
-/** Inventory of the existing actors, including offline reader view models; never owns their lifetime. */
+/** Weak inventory, retaining only explicitly closing actors whose final accepted save is unresolved. */
 internal class ReadingProgressWriters {
     private val writers = mutableListOf<WeakReference<ReadingProgressWriter<*>>>()
+    private val closing = mutableSetOf<ReadingProgressWriter<*>>()
+    @Synchronized internal fun retain(writer: ReadingProgressWriter<*>) { closing += writer }
+    @Synchronized internal fun release(writer: ReadingProgressWriter<*>) { closing -= writer }
+    internal val hasRetained: Boolean
+        @Synchronized get() = closing.isNotEmpty()
     @Synchronized fun register(writer: ReadingProgressWriter<*>) {
         writers.removeAll { it.get() == null }
         writers += WeakReference(writer)
     }
     @Synchronized private fun snapshot(): List<ReadingProgressWriter<*>> {
         writers.removeAll { it.get() == null }
-        return writers.mapNotNull { it.get() }
+        return (writers.mapNotNull { it.get() } + closing).distinct()
     }
     /** Called from the same Main dispatcher as position/flush; enqueue every barrier before awaiting. */
     suspend fun flushAll() { snapshot().mapNotNull { it.flush() }.awaitAll() }
@@ -39,7 +44,7 @@ internal data class ImageProgressMark(val profileId: String, val media: MediaRef
 
 /** Coalesce one chapter's scroll ticks; await flush before admitting the next chapter's ticks. */
 internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope, accept: (T) -> Boolean,
-    save: suspend (T) -> Unit, failed: () -> Unit, inventory: ReadingProgressWriters = ReadingProgressWriters.process) {
+    save: suspend (T) -> Unit, failed: () -> Unit, private val inventory: ReadingProgressWriters = ReadingProgressWriters.process) {
     private class Write<T>(val mark: T, val completion: CompletableDeferred<Unit>? = null)
     private val queue = Channel<Write<T>>(Channel.CONFLATED, onUndeliveredElement = {
         it.completion?.completeExceptionally(CancellationException("Reader progress writer is closed"))
@@ -47,6 +52,8 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
     private var pending: T? = null
     private var barrier: Deferred<Unit>? = null
     private var lastNanos: Long? = null
+    private var closing = false
+    val canDiscardPending: Boolean get() = barrier?.isCompleted != false
     private val _saveFailed = MutableStateFlow(false)
     val saveFailed = _saveFailed.asStateFlow()
 
@@ -56,9 +63,10 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
                 if (accept(write.mark)) save(write.mark)
                 _saveFailed.value = false
                 write.completion?.complete(Unit)
+                finishClose()
             } catch (cancelled: CancellationException) { write.completion?.completeExceptionally(cancelled); throw cancelled }
             catch (error: Error) { write.completion?.completeExceptionally(error); throw error }
-            catch (_: StaleAccountScopeException) { _saveFailed.value = false; write.completion?.complete(Unit) }
+            catch (_: StaleAccountScopeException) { _saveFailed.value = false; write.completion?.complete(Unit); finishClose() }
             catch (error: Exception) {
                 if (write.completion != null && barrier === write.completion && pending == null) pending = write.mark
                 _saveFailed.value = true; write.completion?.completeExceptionally(error); failed()
@@ -67,6 +75,7 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
     }.invokeOnCompletion { queue.cancel() } }
 
     fun position(mark: T) {
+        if (closing) return
         pending = mark
         if (barrier?.isCompleted == false) return
         val now = System.nanoTime()
@@ -82,13 +91,18 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
         val done = CompletableDeferred<Unit>()
         barrier = done
         if (!scope.isActive) {
+            pending = mark; _saveFailed.value = true
             done.completeExceptionally(IllegalStateException("Reader progress writer is closed"))
             return done
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 previous?.join()
-                if (queue.trySend(Write(mark, done)).isFailure) done.completeExceptionally(IllegalStateException("Reader progress writer is closed"))
+                if (queue.trySend(Write(mark, done)).isFailure) {
+                    if (barrier === done && pending == null) pending = mark
+                    _saveFailed.value = true
+                    done.completeExceptionally(IllegalStateException("Reader progress writer is closed"))
+                }
             } catch (cancelled: CancellationException) { done.completeExceptionally(cancelled); throw cancelled }
         }
         return done
@@ -99,5 +113,22 @@ internal class ReadingProgressWriter<T : Any>(private val scope: CoroutineScope,
         check(barrier?.isCompleted != false)
         pending = null; barrier = null; lastNanos = null
         _saveFailed.value = false
+        finishClose()
+    }
+
+    /** Closing the UI stops admission, but its independent actor drains or retains the final save. */
+    fun close(): Deferred<Unit>? {
+        closing = true
+        inventory.retain(this)
+        val final = flush()
+        finishClose()
+        return final
+    }
+
+    private fun finishClose() {
+        if (closing && pending == null && barrier?.isCompleted != false && !_saveFailed.value) {
+            queue.close()
+            inventory.release(this)
+        }
     }
 }

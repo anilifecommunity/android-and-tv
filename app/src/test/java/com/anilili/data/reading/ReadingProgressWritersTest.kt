@@ -6,6 +6,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReadingProgressWritersTest {
+    @Test fun closingStopsAdmissionAndRetainsAFailedFinalSaveUntilTheSameActorCanRetry() = runBlocking<Unit> {
+        val inventory = ReadingProgressWriters()
+        val workers = CoroutineScope(coroutineContext + SupervisorJob())
+        var failing = true; var saved = 0
+        try {
+            val writer = ReadingProgressWriter<Int>(workers, { true }, {
+                if (failing) throw IOException("Fixture storage full")
+                saved = it
+            }, {}, inventory)
+            writer.position(7)
+            val final = requireNotNull(writer.close())
+            assertTrue(inventory.hasRetained)
+            try { withTimeout(5000) { final.await() }; fail("Failed close accepted") } catch (_: IOException) {}
+            assertTrue(inventory.hasRetained); writer.position(9)
+            failing = false
+            withTimeout(5000) { inventory.flushAll() }
+            assertEquals(7, saved); assertFalse(inventory.hasRetained)
+            assertFalse(writer.saveFailed.value)
+        } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
+    }
+
+    @Test fun explicitDiscardReleasesAClosedFailedActorWithoutInventingACommittedPosition() = runBlocking<Unit> {
+        val inventory = ReadingProgressWriters()
+        val workers = CoroutineScope(coroutineContext + SupervisorJob())
+        try {
+            val writer = ReadingProgressWriter<Int>(workers, { true }, { throw IOException("Fixture storage full") }, {}, inventory)
+            writer.position(4)
+            try { withTimeout(5000) { writer.close()!!.await() }; fail("Failed close accepted") } catch (_: IOException) {}
+            assertTrue(inventory.hasRetained)
+            writer.discardPending()
+            assertFalse(inventory.hasRetained); assertNull(writer.flush())
+            withTimeout(5000) { inventory.flushAll() }
+        } finally { workers.coroutineContext[Job]!!.cancelAndJoin() }
+    }
     @Test fun quiescenceIncludesOfflineActorsAndWaitsForEveryAcceptedFinalPosition() = runBlocking<Unit> {
         val inventory = ReadingProgressWriters()
         val workers = CoroutineScope(coroutineContext + SupervisorJob())
