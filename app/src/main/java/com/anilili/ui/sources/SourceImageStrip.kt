@@ -63,8 +63,9 @@ internal class SourceImageStrip(root: SourceImageReaderState, private val scope:
     val preparing = _preparing.asStateFlow()
     private val _failed = MutableStateFlow(false)
     val failed = _failed.asStateFlow()
+    private val workLock = Any()
     private var work: Job? = null
-    private var visibleKey = snapshot.value.pages[root.page].key
+    @Volatile private var visibleKey = snapshot.value.pages[root.page].key
     private var progressOwner = root
     private val boundary = Mutex()
 
@@ -83,14 +84,19 @@ internal class SourceImageStrip(root: SourceImageReaderState, private val scope:
     }
 
     fun prepare(page: SourceStripPage, retry: Boolean = false) {
+        val admitted = synchronized(workLock) { admitPreparation(page, retry) }
+        admitted?.start()
+    }
+
+    /** Called with workLock held; no loading or resource cleanup runs under that lock. */
+    private fun admitPreparation(page: SourceStripPage, retry: Boolean): Job? {
         val before = snapshot.value
-        if (closed.get() || work?.isActive == true || (_failed.value && !retry) || page.reader !== before.chapters.last() ||
-            page.page < page.reader.pageCount - 2) return
-        if (before.chapters.size == 3 && before.pages.any { it.key == visibleKey && it.reader === before.chapters.first() }) return
-        val next = page.reader.next?.takeIf { it.unavailable == null } ?: return
-        if (before.chapters.any { it.unit.ref == next.ref }) return
-        _failed.value = false; _preparing.value = true
-        work = scope.launch {
+        if (closed.get() || work?.isCompleted == false || (_failed.value && !retry) || page.reader !== before.chapters.last() ||
+            page.page < page.reader.pageCount - 2) return null
+        if (before.chapters.size == 3 && before.pages.any { it.key == visibleKey && it.reader === before.chapters.first() }) return null
+        val next = page.reader.next?.takeIf { it.unavailable == null } ?: return null
+        if (before.chapters.any { it.unit.ref == next.ref }) return null
+        val nextWork = scope.launch(start = CoroutineStart.LAZY) {
             var opened: SourceImageReaderState? = null
             try {
                 verify()
@@ -109,9 +115,14 @@ internal class SourceImageStrip(root: SourceImageReaderState, private val scope:
             catch (_: Exception) { if (!closed.get()) _failed.value = true }
             finally {
                 withContext(NonCancellable) { opened?.closeResourcesAndJoin() }
-                _preparing.value = false
             }
         }
+        work = nextWork
+        _failed.value = false; _preparing.value = true
+        nextWork.invokeOnCompletion {
+            synchronized(workLock) { if (work === nextWork) _preparing.value = false }
+        }
+        return nextWork
     }
 
     suspend fun follow(position: SourceStripPage, displayed: SourceStripPage): Boolean = boundary.withLock {
@@ -127,14 +138,14 @@ internal class SourceImageStrip(root: SourceImageReaderState, private val scope:
 
     fun close() {
         if (closed.compareAndSet(false, true)) {
-            work?.cancel()
+            synchronized(workLock) { work }?.cancel()
             snapshot.value.chapters.forEach { it.closeResources() }
         }
     }
     suspend fun closeAndJoin() {
         close()
         withContext(NonCancellable) {
-            work?.join()
+            synchronized(workLock) { work }?.join()
             snapshot.value.chapters.forEach { it.closeResourcesAndJoin() }
         }
     }
