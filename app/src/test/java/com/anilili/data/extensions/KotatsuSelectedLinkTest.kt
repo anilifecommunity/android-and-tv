@@ -1,11 +1,17 @@
 package com.anilili.data.extensions
 
+import android.app.Application
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
 import org.koitharu.kotatsu.parsers.model.*
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(org.koitharu.kotatsu.parsers.InternalParsersApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [22, 35], manifest = Config.NONE, application = Application::class)
 class KotatsuSelectedLinkTest {
     private val source = object : ParserMangaSource("FIXTURE", "Fixture", "en", ContentType.MANGA, false) {}
     private val link = "https://books.example/title/my-title?edition=original"
