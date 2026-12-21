@@ -52,7 +52,9 @@ internal class KotatsuImageChapter private constructor(private val installed: Co
         synchronized(lock) { check(!closed && lease.current) }
     }
 
-    override suspend fun copy(index: Int, output: OutputStream): Unit = coroutineScope {
+    override suspend fun copy(index: Int, output: OutputStream) = copyOwned(index, output, interactive = false)
+    internal suspend fun copyInteractive(index: Int, output: OutputStream) = copyOwned(index, output, interactive = true)
+    private suspend fun copyOwned(index: Int, output: OutputStream, interactive: Boolean): Unit = coroutineScope {
         val job = currentCoroutineContext().job
         val selected = synchronized(lock) {
             check(!closed && index in ids.indices)
@@ -83,7 +85,14 @@ internal class KotatsuImageChapter private constructor(private val installed: Co
                 }
             }
             validate()
-        } } finally { synchronized(lock) { jobs.remove(job) } }
+        } } catch (failure: KotatsuBrowserRequired) {
+            // Late page URL/interceptor work runs outside the original catalogue call. Only
+            // this validated concrete chapter can bind the SDK request to its original owner.
+            validate()
+            val owner = synchronized(lock) { check(!closed); requireNotNull(authority) }
+            if (!interactive || selected.second != null || failure.purpose != KotatsuBrowserPurpose.ACTION) throw failure
+            throw SourceBrowserActionRequired(CompiledBrowserRequest.issue(installed, owner, failure, SourceMethod.PAGES))
+        } finally { synchronized(lock) { jobs.remove(job) } }
     }
 
     override fun close() {

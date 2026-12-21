@@ -23,6 +23,7 @@ import androidx.lifecycle.*
 import com.anilili.data.AppGraph
 import com.anilili.data.device.hasConservativeMemoryBudget
 import com.anilili.data.extensions.SourceMediaUnit
+import com.anilili.data.extensions.CompiledBrowserRequest
 import com.anilili.data.reading.*
 import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.*
@@ -38,7 +39,8 @@ internal fun sourceImageOpeningPosition(reader: SourceImageReaderState): Pair<In
 @Composable
 internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<SourceMediaUnit>, busy: Boolean, message: String?,
     onPosition: (SourceMediaUnit, Int, Double) -> Unit, flush: suspend () -> Unit,
-    onRead: (SourceMediaUnit, Boolean, SourceImageCursor?) -> Unit, onClose: () -> Unit, onRetrySave: () -> Unit, onLeaveUnsaved: (() -> Unit)?) {
+    onRead: (SourceMediaUnit, Boolean, SourceImageCursor?) -> Unit, onClose: () -> Unit, onRetrySave: () -> Unit, onLeaveUnsaved: (() -> Unit)?,
+    onVerification: (SourceImageReaderState, Int, Double, CompiledBrowserRequest) -> Unit = { _, _, _, _ -> }) {
     val stripActive = reader.strip?.active?.collectAsState()?.value ?: reader
     // Scroll frames update this holder without recomposing the whole parent for adjacent pages.
     val viewport = remember(reader) { arrayOfNulls<SourceImageCursor>(1) }
@@ -73,7 +75,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
     val overlayTextColor = (preferences?.text("translationTextColor") ?: "#FFFFFFFF").removePrefix("#").toLong(16).toInt()
     val overlayBackgroundColor = ((preferences?.text("translationBackgroundColor") ?: "#FF000000").removePrefix("#").toLong(16).toInt() and 0x00ffffff) or
         (((preferences?.number("translationBackgroundOpacity") ?: 1.0) * 255).roundToInt() shl 24)
-    val images = remember(reader) { SourcePagePrefetch(reader.pageCount, fetch = reader::loadPage, verify = reader::verifyPage) }
+    val images = remember(reader) { SourcePagePrefetch(reader.pageCount, fetch = { reader.loadPage(it, allowBrowser = true) }, verify = reader::verifyPage) }
     DisposableEffect(reader) { onDispose { reader.close() } }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     val conservative = hasConservativeMemoryBudget(LocalView.current.context)
@@ -227,6 +229,7 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
             SourceContinuousPages(reader, preferences, busy || turning || settingsOpen || chaptersOpen || translationPage != null || message != null,
                 controlsVisible, autoScroll, ::tapAction, { settingsOpen = true }, Modifier.weight(1f).fillMaxWidth(), firstShape = firstShape,
                 initialPage = page, initialFraction = fraction,
+                onVerification = onVerification,
                 translations = if (showTranslation) presentations else emptyList(),
                 onTranslationCounter = { owner, number -> translationStripCounter = owner to number },
                 onTranslationViewports = { current ->
@@ -271,7 +274,8 @@ internal fun SourceImageReader(reader: SourceImageReaderState, chapters: List<So
                         }, touching = { touches[selectedPage] = it },
                         menu = { if (!currentBusy) settingsOpen = true }, action = ::tapAction,
                         crossPage = { right -> readerSpreadNeighbor(visiblePages, selectedPage, right)?.let { views[it]?.requestFocus() } == true },
-                        focused = { translationFocusPage = selectedPage }
+                        focused = { translationFocusPage = selectedPage },
+                        verification = { onVerification(reader, selectedPage, if (selectedPage == page) fraction else 0.0, it.request) }
                     ).also { views[selectedPage] = it }
                 }, update = {
                     val enabled = !busy && !turning && translationPage == null

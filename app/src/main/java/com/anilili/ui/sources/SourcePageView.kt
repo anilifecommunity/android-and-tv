@@ -8,6 +8,7 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.RectF
 import android.view.*
 import com.anilili.data.reading.*
+import com.anilili.data.extensions.SourceBrowserActionRequired
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlin.math.min
@@ -20,7 +21,7 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
     private val ready: () -> Unit = {}, private val touching: (Boolean) -> Unit = {}, private val menu: () -> Unit = {},
     private val action: (ReaderTapAction) -> Unit = { if (it == ReaderTapAction.toggleMenu) menu() },
     private val crossPage: (Boolean) -> Boolean = { false }, private val contentOverride: SourceContentRect? = null,
-    private val focused: () -> Unit = {}) : View(context) {
+    private val focused: () -> Unit = {}, private val verification: (SourceBrowserActionRequired) -> Unit = {}) : View(context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var worker: Job? = null
     private var closing: Job? = null
@@ -107,6 +108,9 @@ internal class SourcePageView(context: Context, private val open: suspend (Int, 
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
+            catch (required: SourceBrowserActionRequired) {
+                if (number == epoch) { replaceFrame(null); loading(false); failed(); verification(required) }
+            }
             catch (_: OutOfMemoryError) { if (number == epoch) { replaceFrame(null); loading(false); failed() } }
             catch (_: Exception) { if (number == epoch) { replaceFrame(null); loading(false); failed() } }
             finally { withContext(NonCancellable + Dispatchers.IO) { page?.close() } }

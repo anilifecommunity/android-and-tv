@@ -180,7 +180,7 @@
       "upstreamBlob": "b324d7f9c3caacfdd688440a41eff97f82d92c77",
       "originalSha256": "ff7bb2de6a663b14b66d142489b4119f06337aa104da718e021902bbb2ad6048",
       "target": "app/src/main/java/com/anilili/ui/sources/SourcePageView.kt",
-      "adaptedSha256": "e578af0e586a0934f8a7bb3a810e725be34a86343ffbd8506316fb9536a11619"
+      "adaptedSha256": "3adf475d6cae4921421a41bc3b7a7d4b38b03a3546ddba3cfc2465bc7222a5b0"
     }
   ],
   "readerPreferencePorts": [
@@ -357,7 +357,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceImageReader.kt",
-      "adaptedSha256": "49e50a258c64e45fd1822c5763fb64e60ae4345b4c22c0220a669fe907fcd90b"
+      "adaptedSha256": "67ebed11b4ed2a8df4d06ded8b426f17999e1d9620d870ec4c41b656f1053904"
     }
   ],
   "cropPorts": [
@@ -614,7 +614,7 @@
       "upstreamBlob": "d368b721667b14a197975cc5785461cb926e3a97",
       "originalSha256": "03a796da50bfae5102a536403601399993b0998555ec249839949061f51e7839",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceContinuousPages.kt",
-      "adaptedSha256": "012802b3ee132b469cb8436ca26b2c3982c0effb6b85450282ca182dfdb0c224"
+      "adaptedSha256": "e4a5c2b7dad940e7eea1fe45489b02cf8921d797b111fd4feba54fd8ce2116f9"
     },
     {
       "sourcePathB64": "bGliL2NvcmUvcmVhZGluZy90aWxlcy90aWxlZF9wYWdlX2ltYWdlLmRhcnQ=",
@@ -782,7 +782,7 @@
       "upstreamBlob": "18fef36c056b8cc61209ad3a1e84d39185667210",
       "originalSha256": "20297d74e24a0815077cd67d894c404a966b22b5b28d68cdc018fa1e7f5492ec",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceImageRepository.kt",
-      "adaptedSha256": "d2e222990a647a5062ab4b0e25f34587d058f739aa513dd56dc10e91fae33717"
+      "adaptedSha256": "20101ec649339cf19af4b1ed1a686e0dd3955f8624a20b552de174e8139ec333"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcGFnZV9maWxlX2NhY2hlX3Rlc3QuZGFydA==",

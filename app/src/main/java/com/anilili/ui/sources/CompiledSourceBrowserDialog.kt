@@ -23,8 +23,9 @@ internal fun CompiledSourceBrowserDialog(source: CompiledSourceInventory, onDism
 }
 
 @Composable
-internal fun CompiledSourceBrowserDialog(request: CompiledBrowserRequest, onDismiss: () -> Unit, onDone: () -> Unit) {
-    CompiledSourceBrowserPage(request, request.name, { AppGraph.openCompiledSourceBrowser(request) }, onDismiss, onDone)
+internal fun CompiledSourceBrowserDialog(request: CompiledBrowserRequest, onDismiss: () -> Unit, onDone: () -> Unit,
+    beforeOpen: suspend () -> Unit = {}) {
+    CompiledSourceBrowserPage(request, request.name, { beforeOpen(); AppGraph.openCompiledSourceBrowser(request) }, onDismiss, onDone)
 }
 
 @Composable
