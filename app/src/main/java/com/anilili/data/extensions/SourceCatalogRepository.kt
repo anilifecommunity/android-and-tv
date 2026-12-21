@@ -20,13 +20,13 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         return decoded
     }
 
-    suspend fun filters(owner: String, route: String, expectedProfile: String): KotatsuCatalogFilters {
+    suspend fun filters(owner: String, route: String, expectedProfile: String): SourceCatalogFilters {
         val result = sessions.callWithReceipt(owner, route, SourceMethod.FILTERS, expectedProfile = expectedProfile)
         try {
             val filters = requireNotNull(result.filters) { "This source does not expose supported filters" }
             sessions.requireCurrent(result)
             return filters
-        } catch (failure: Throwable) { result.filters?.close(); throw failure }
+        } catch (failure: Throwable) { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { result.filters?.closeAndJoin() }; throw failure }
     }
 
     private suspend fun filterAuthority(owner: String, filters: SourceCatalogFilterSelection?, expectedProfile: String?): SourceResourceAuthority? {

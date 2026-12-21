@@ -13,6 +13,7 @@ package com.anilili.data.extensions
 import com.anilili.data.model.MediaKind
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.MangasPage
+import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -44,7 +45,7 @@ internal suspend fun mihonCall(api: Source, source: NativeSourceDescription, met
             }?.content ?: error("Invalid Comics query")
             val page = arguments[1].extensionInteger(1, 10_000).toInt()
             // Source implementations expect their actual defaults, including Sort/Select filters.
-            mihonPage(api, source, api.getSearchManga(page, query, api.getFilterList()))
+            mihonFilteredSearch(api, source, query, page, api.getFilterList())
         }
         SourceMethod.POPULAR, SourceMethod.HOME, SourceMethod.HOME_PAGE -> {
             val opts = options()
@@ -76,6 +77,13 @@ internal suspend fun mihonCall(api: Source, source: NativeSourceDescription, met
 }
 
 private fun mihonHomeId(section: String) = extensionSha256(extensionCanonical(buildJsonArray { add("mihon-home-v1"); add(section) }))
+
+internal suspend fun mihonFilteredSearch(api: Source, source: NativeSourceDescription, query: String, page: Int, filters: FilterList): JsonObject {
+    val selector = requireNotNull(source.selector as? NativeMihonSelector)
+    require(api.id.toString() == selector.declaredId && api.lang == selector.language && api.name == selector.name
+        && page in 1..10_000 && query.length <= 512 && Charsets.UTF_8.newEncoder().canEncode(query))
+    return mihonPage(api, source, api.getSearchManga(page, query, filters))
+}
 
 private suspend fun mihonPage(api: Source, source: NativeSourceDescription, response: MangasPage): JsonObject {
     require(response.mangas.size <= 300) { "Comics catalogue page limit" }

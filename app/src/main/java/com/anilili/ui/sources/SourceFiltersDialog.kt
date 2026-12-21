@@ -15,7 +15,7 @@ import kotlinx.serialization.json.*
 
 /** Large genre catalogues stay in searchable lazy pickers, including on low-memory TVs. */
 @Composable
-internal fun SourceFiltersDialog(options: KotatsuCatalogFilters?, applied: SourceCatalogFilterSelection?, query: String,
+internal fun SourceFiltersDialog(options: SourceCatalogFilters?, applied: SourceCatalogFilterSelection?, query: String,
     loading: Boolean, failure: String?, onDismiss: () -> Unit, onApply: (JsonObject) -> Unit,
     onReload: () -> Unit, onClear: () -> Unit) {
     var values by remember(options?.generation) { mutableStateOf(applied?.values ?: JsonObject(emptyMap())) }
@@ -27,11 +27,17 @@ internal fun SourceFiltersDialog(options: KotatsuCatalogFilters?, applied: Sourc
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let { MidnightInlineNotice(it) }
         message?.let { MidnightInlineNotice(it) }
+        if (options?.schema?.skipped?.let { it > 0 } == true)
+            MidnightInlineNotice("Some source controls cannot be displayed. Their original defaults are preserved.")
+        if (options != null && options.schema.fields.isEmpty()) Text("This source has no additional catalogue filters.")
         if (query.isNotEmpty() && options?.searchWithFiltersSupported == false)
             Text("This source uses text search and other filters separately. Clear the search before combining those filters.", style = MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(options?.schema?.fields.orEmpty(), key = { it.key }) { field ->
-                if (field.type == SourceSettingType.TEXT) {
+                if (field.type == SourceSettingType.BOOL) {
+                    MidnightSettingSwitchRow(field.label, field.value(values[field.key]).jsonPrimitive.boolean,
+                        { update(field.key, JsonPrimitive(it)) }, enabled = !loading)
+                } else if (field.type == SourceSettingType.TEXT) {
                     val text = field.value(values[field.key]).jsonPrimitive.content
                     if (LocalAppDeviceProfile.current.isTv) TvNativeTextField(text, { update(field.key, JsonPrimitive(it.take(512))) }, field.label,
                         modifier = Modifier.fillMaxWidth(), inputType = TvTextInputType.TEXT, focusable = !loading)

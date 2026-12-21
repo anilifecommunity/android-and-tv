@@ -17,7 +17,7 @@ internal class SourceResourceAuthority(val installation: InstalledExtensionSourc
 internal class SourceCallResult(val installation: InstalledExtensionSource, val source: SourceDescriptor,
     val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement,
     val nativeVideo: List<SourceVideoSource>? = null, val nativeImages: SourceImageChapter? = null,
-    val filters: KotatsuCatalogFilters? = null) {
+    val filters: SourceCatalogFilters? = null) {
     val resources = SourceResourceAuthority(installation, profileId, authoritySha256, configurationSha256)
     override fun toString(): String = "SourceCallResult"
 }
@@ -42,6 +42,7 @@ internal class SourceSessionController(
 ) {
     private val limit = if (conservativeMemory) 1 else 2
     private val imageLimit = if (conservativeMemory) 4 else 8
+    private val filterLimit = if (conservativeMemory) 2 else 4
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val mutex = Mutex()
     private val changed = MutableStateFlow(0L)
@@ -51,7 +52,7 @@ internal class SourceSessionController(
     private val requests = linkedMapOf<Job, Request>()
     private val imageLock = Any()
     private val imageChapters = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SourceImageChapter, Boolean>())
-    private val filterSnapshots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<KotatsuCatalogFilters, Boolean>())
+    private val filterSnapshots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SourceCatalogFilters, Boolean>())
     @Volatile private var closed = false
     @Volatile private var paused = false
     @Volatile private var settingsOwner: Any? = null
@@ -109,8 +110,8 @@ internal class SourceSessionController(
                 }
                 for (filters in synchronized(imageLock) { filterSnapshots.toList() }) {
                     try { filters.validate() }
-                    catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive(); filters.close() }
-                    catch (_: Exception) { filters.close() }
+                    catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive(); filters.closeAndJoin() }
+                    catch (_: Exception) { filters.closeAndJoin() }
                 }
             }
         }
@@ -120,7 +121,7 @@ internal class SourceSessionController(
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000): JsonElement =
         callWithReceipt(ownerKey, route, method, arguments, background, timeoutMillis).let {
             if (it.nativeImages != null) { it.nativeImages.closeAndJoin(); throw SourceMethodUnavailable(method) }
-            if (it.filters != null) { it.filters.close(); throw SourceMethodUnavailable(method) }
+            if (it.filters != null) { it.filters.closeAndJoin(); throw SourceMethodUnavailable(method) }
             it.value
         }
 
@@ -212,7 +213,7 @@ internal class SourceSessionController(
         expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
         onVideo: (suspend (SourceCallResult) -> Unit)? = null, filters: SourceCatalogFilterSelection? = null): SourceCallResult {
         var produced: SourceImageChapter? = null
-        var producedFilters: KotatsuCatalogFilters? = null
+        var producedFilters: SourceCatalogFilters? = null
         try { return withContext(Dispatchers.Default) {
             require(EXTENSION_HASH.matches(ownerKey) && route.length in 1..128 && route.none { it < ' ' })
             require(timeoutMillis in 1..60_000)
@@ -250,7 +251,11 @@ internal class SourceSessionController(
                             }
                             check(method != SourceMethod.ARTWORK || installed.compiled != null) { "Managed artwork requires its compiled backend" }
                             if (filters != null) {
-                                require(installed.compiled?.let { filters.snapshot.belongsTo(it) } == true)
+                                require(when (val snapshot = filters.snapshot) {
+                                    is KotatsuCatalogFilters -> installed.compiled?.let { snapshot.belongsTo(it) } == true
+                                    is MihonCatalogFilters -> installed.native?.let { snapshot.belongsTo(it) } == true
+                                    else -> false
+                                })
                                 filters.snapshot.validate()
                             }
                             expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.source).requireOwned(it) }
@@ -274,9 +279,12 @@ internal class SourceSessionController(
                                 val catalogueFilters = (invocation as? SourceInvocation.Filters)?.snapshot
                                 produced = images
                                 producedFilters = catalogueFilters
-                                check(catalogueFilters == null || method == SourceMethod.FILTERS
-                                    && installed.compiled?.let { catalogueFilters.belongsTo(it) } == true) {
-                                    "Source filters require their original compiled execution"
+                                check(catalogueFilters == null || method == SourceMethod.FILTERS && when (catalogueFilters) {
+                                    is KotatsuCatalogFilters -> installed.compiled?.let { catalogueFilters.belongsTo(it) } == true
+                                    is MihonCatalogFilters -> installed.native?.let { catalogueFilters.belongsTo(it) } == true
+                                    else -> false
+                                }) {
+                                    "Source filters require their original installed execution"
                                 }
                                 check(images == null || when (images) {
                                     is MihonImageChapter -> method == SourceMethod.PAGES && installed.native?.let { images.belongsTo(it) } == true
@@ -297,7 +305,7 @@ internal class SourceSessionController(
                                         synchronized(imageLock) { filterSnapshots.remove(catalogueFilters) }
                                     })
                                     synchronized(imageLock) {
-                                        requireAvailable(); check(filterSnapshots.size < 16) { "Open source filter limit" }
+                                        requireAvailable(); check(filterSnapshots.size < filterLimit) { "Open source filter limit" }
                                         filterSnapshots.add(catalogueFilters)
                                     }
                                 }
@@ -323,7 +331,7 @@ internal class SourceSessionController(
                     }
                 } finally { release(request) }
             }
-        } } catch (failure: Throwable) { withContext(NonCancellable) { producedFilters?.close(); produced?.closeAndJoin() }; throw failure }
+        } } catch (failure: Throwable) { withContext(NonCancellable) { producedFilters?.closeAndJoin(); produced?.closeAndJoin() }; throw failure }
     }
 
     suspend fun cancelRoute(route: String) {
@@ -401,7 +409,8 @@ internal class SourceSessionController(
     })
 
     private suspend fun closeOwnedSourceResources() {
-        synchronized(imageLock) { filterSnapshots.toList() }.forEach { it.close() }
+        val filters = synchronized(imageLock) { filterSnapshots.toList() }
+        filters.forEach { it.close() }; filters.forEach { it.closeAndJoin() }
         val chapters = synchronized(imageLock) { imageChapters.toList() }
         chapters.forEach { it.close() }; chapters.forEach { it.closeAndJoin() }
     }

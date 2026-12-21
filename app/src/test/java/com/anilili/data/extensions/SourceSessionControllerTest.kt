@@ -180,7 +180,7 @@ class SourceSessionControllerTest {
             override suspend fun close() = Unit
         } })
         val failure = runCatching { runtime.callWithReceipt(first.ownerKey, "filter-forgery", SourceMethod.FILTERS) }.exceptionOrNull()
-        assertEquals("Source filters require their original compiled execution", failure?.message)
+        assertEquals("Source filters require their original installed execution", failure?.message)
         assertTrue(runCatching { filters.bind(SourceResourceAuthority(compiled.installation, "viewer", compiled.authoritySha256, "c".repeat(64)), {}, {}) }.isFailure)
     }
 

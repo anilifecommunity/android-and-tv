@@ -61,8 +61,9 @@ internal data class SourceBrowseState(
     val video: SourceVideoState? = null,
     val message: String? = null,
     val saveFailed: Boolean = false,
-    val filterOptions: KotatsuCatalogFilters? = null,
+    val filterOptions: SourceCatalogFilters? = null,
     val filters: SourceCatalogFilterSelection? = null,
+    val filtersLoading: Boolean = false,
 )
 
 internal data class SourceTitleAudioChoice(val category: String, val label: String, val count: Long)
@@ -102,6 +103,8 @@ internal class SourceBrowseViewModel(private val owner: String,
     val state = _state.asStateFlow()
     private val visible = MutableStateFlow(false)
     private var work: Job? = null
+    private var filterWork: Job? = null
+    private var filterGeneration = 0L
     private var generation = 0L
     private var resultStamp: Pair<String?, Long>? = null
     private val route = "source-browse:$owner"
@@ -225,7 +228,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         if (!keepVideo) _state.value.video?.let { videoProgress.release(it) }
         _state.value.imageReader?.close()
         _state.value.reader?.images?.close()
-        closeFilters()
+        filterGeneration++; filterWork?.cancel(); filterWork = null; closeFilters()
         visible.value = false; generation++; work?.cancel(); work = null; resultStamp = null
         _state.value = SourceBrowseState()
     }
@@ -234,20 +237,40 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun closeFilters() {
         listOfNotNull(_state.value.filterOptions, _state.value.filters?.snapshot).distinct().forEach { it.close() }
     }
-    fun loadFilters() = launch("Source filters could not be loaded. Reload the options or clear the applied filters.") { epoch, snapshot ->
-        var pending: KotatsuCatalogFilters? = catalogue.filters(owner, route, snapshot.first ?: "default")
-        try {
-            if (current(epoch, snapshot)) {
-                val previous = _state.value.filterOptions
-                if (previous !== _state.value.filters?.snapshot) previous?.close()
-                _state.update { it.copy(filterOptions = pending) }; pending = null
+    fun loadFilters() {
+        if (!visible.value) return
+        val request = ++filterGeneration; val snapshot = stamp()
+        fun currentFilter() = visible.value && filterGeneration == request && stamp() == snapshot
+        filterWork?.cancel()
+        val previousDraft = _state.value.filterOptions?.takeIf { it !== _state.value.filters?.snapshot }
+        previousDraft?.close()
+        _state.update { it.copy(filterOptions = null, filtersLoading = true, message = null) }
+        filterWork = viewModelScope.launch {
+            var pending: SourceCatalogFilters? = null
+            try {
+                // Free the previous draft's actual SDK slot before replacing it on low-memory
+                // devices; the separate applied window remains alive until Apply or Clear.
+                withContext(NonCancellable) { previousDraft?.closeAndJoin() }
+                currentCoroutineContext().ensureActive()
+                pending = catalogue.filters(owner, "$route:filters", snapshot.first ?: "default")
+                if (currentFilter()) {
+                    val previous = _state.value.filterOptions
+                    if (previous !== _state.value.filters?.snapshot) previous?.close()
+                    _state.update { it.copy(filterOptions = pending) }; pending = null
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (currentFilter()) _state.update { it.copy(message = "Source filters could not be loaded. Reload options or clear the applied filters.") } }
+            finally {
+                withContext(NonCancellable) { pending?.closeAndJoin() }
+                if (currentFilter()) _state.update { it.copy(filtersLoading = false) }
             }
-        } finally { pending?.close() }
+        }
     }
     fun dismissFilters() {
+        filterGeneration++; filterWork?.cancel(); filterWork = null
         val draft = _state.value.filterOptions
         if (draft !== _state.value.filters?.snapshot) draft?.close()
-        _state.update { it.copy(filterOptions = null) }
+        _state.update { it.copy(filterOptions = null, filtersLoading = false) }
     }
     fun applyFilters(values: kotlinx.serialization.json.JsonObject) {
         val options = requireNotNull(_state.value.filterOptions)
@@ -311,7 +334,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             val continuation = _state.value.continuation.takeIf { number > 1 }
             val filters = _state.value.filters
             // Sources without POPULAR keep their SEARCH window for subsequent empty-query pages.
-            val result = if (query.isNotEmpty() || continuation?.method == SourceMethod.SEARCH)
+            val result = if (filters != null || query.isNotEmpty() || continuation?.method == SourceMethod.SEARCH)
                 catalogue.search(owner, route, query, number, category, continuation, snapshot.first, filters) else {
                 val sections = if (number == 1) {
                     try { catalogue.homeSections(owner, route) }
@@ -627,6 +650,7 @@ internal class SourceBrowseViewModel(private val owner: String,
     suspend fun flushImagePosition() { imageProgress.flush()?.await() }
 
     override fun onCleared() {
+        filterGeneration++; filterWork?.cancel()
         closeFilters()
         videoProgress.cancelResolution(owner, route)
         _state.value.imageReader?.close(); _state.value.reader?.images?.close()
