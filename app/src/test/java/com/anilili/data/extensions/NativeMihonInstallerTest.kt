@@ -279,6 +279,10 @@ class NativeMihonInstallerTest {
             assertFalse("filters" in packages.load(profile, owner).source.capabilities) // legacy metadata is still accepted
             val filters = catalogue.filters(owner, "native-filters", profile).also { options = it }
             assertTrue(filters is MihonCatalogFilters)
+            val draft = catalogue.filters(owner, "native-filter-draft", profile)
+            try { assertTrue(runCatching { catalogue.filters(owner, "excess-filter-draft", profile) }.isFailure) }
+            finally { draft.closeAndJoin() }
+            catalogue.filters(owner, "replacement-filter-draft", profile).closeAndJoin()
             val application = requireNotNull(MihonFixtureCapture.application)
             assertTrue(runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isSuccess)
             val edited = buildJsonObject {
