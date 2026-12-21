@@ -116,8 +116,13 @@ class SourceBrowserCaptureTest {
         val operation = start(InterceptionConfig(8000, 1, Regex("/chapter")))
         val browser = browser(); val client = shadowOf(browser.view).webViewClient
         assertEquals("Original source UA", browser.view.settings.userAgentString)
-        assertFalse(client.shouldOverrideUrlLoading(browser.view, request("https://books.example/next")))
-        assertTrue(client.shouldOverrideUrlLoading(browser.view, request("file:///private")))
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            assertFalse(client.shouldOverrideUrlLoading(browser.view, request("https://books.example/next")))
+            assertTrue(client.shouldOverrideUrlLoading(browser.view, request("file:///private")))
+        } else {
+            assertFalse(client.shouldOverrideUrlLoading(browser.view, "https://books.example/next"))
+            assertTrue(client.shouldOverrideUrlLoading(browser.view, "file:///private"))
+        }
         assertNotNull(client.shouldInterceptRequest(browser.view, request("http://127.0.0.1/private")))
         assertNull(client.shouldInterceptRequest(browser.view, request("https://cdn.example/ignored")))
         val url = "https://cdn.example/chapter?token=fixture"

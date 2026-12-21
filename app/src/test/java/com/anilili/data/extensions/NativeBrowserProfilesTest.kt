@@ -119,17 +119,18 @@ class NativeBrowserProfilesTest {
         assertEquals(listOf(one), profiles.records().map { it.name }); assertTrue(one in platform.present)
     }
 
-    @Test fun compiledOwnerWithoutNativeApkHistoryStillRequiresSafeBrowserCleanup() = runBlocking<Unit> {
+    @Test fun compiledBrowserReceiptParticipatesInCleanupWithoutAPackageGrant() = runBlocking<Unit> {
         val name = reserve(); platform.present += name; platform.busy += name
         assertFalse(profiles.retire(name, platform)); platform.busy.clear()
         val preferences = NativeSourcePreferences(context) { "other-viewer" }
         val registry = ExtensionRepositoryRegistry(database)
         val packages = registry.nativePackages(preferences)
-        assertTrue(packages.historicalPackages("viewer").isEmpty())
+        assertNull(packages.parent(first.packageKey))
+        assertEquals(listOf(first.packageKey), packages.historicalPackages("viewer"))
         val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             // A live/unknown process is deliberately rejected before invoking any platform API.
-            // Previously, the missing native history silently skipped this compiled-owner row.
+            // The existing historical owner union must include this browser-only receipt.
             for (present in listOf(true, null)) {
                 val broker = NativeSettingsBroker(context, packages, preferences, NativeExtensionFiles(context), registry.changes,
                     lifetime, quiesce = { error("Cleanup must not load a source") }, processPresent = { present })
