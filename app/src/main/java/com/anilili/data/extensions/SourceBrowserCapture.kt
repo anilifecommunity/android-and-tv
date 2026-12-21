@@ -82,7 +82,7 @@ internal class SourceBrowserCapture(private val owner: NativeSourcePreferences.N
                     view.webChromeClient = object : WebChromeClient() {
                         override fun onConsoleMessage(consoleMessage: ConsoleMessage?) = true
                     }
-                    view.webViewClient = object : WebViewClient() {
+                    open class OwnedClient : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, incoming: WebResourceRequest): WebResourceResponse? = try {
                             runBlocking(callbacks) {
                                 current(operation)
@@ -104,7 +104,19 @@ internal class SourceBrowserCapture(private val owner: NativeSourcePreferences.N
                                 if (allowed(operation, Uri.parse(page))) view.evaluateJavascript(script, null)
                             }
                         }
+                        override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError?) {
+                            handler.cancel()
+                            finished.completeExceptionally(IllegalStateException("Source browser secure connection failed"))
+                        }
                     }
+                    @android.annotation.TargetApi(26)
+                    class ModernClient : OwnedClient() {
+                        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                            finished.completeExceptionally(IllegalStateException("Source browser renderer ended"))
+                            return true
+                        }
+                    }
+                    view.webViewClient = if (android.os.Build.VERSION.SDK_INT >= 26) ModernClient() else OwnedClient()
                 }
                 val browser = requireNotNull(operation.browser)
                 collector = launch {

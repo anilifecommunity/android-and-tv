@@ -254,6 +254,29 @@ class SourceBrowserCaptureTest {
         assertEquals(1, browser.closes)
     }
 
+    @Test fun sourceTlsFailureRejectsTheCertificateAndClosesTheCapture() {
+        val operation = start(); val browser = browser()
+        val handler = org.robolectric.util.ReflectionHelpers.newInstance(android.webkit.SslErrorHandler::class.java)
+        shadowOf(browser.view).webViewClient.onReceivedSslError(browser.view, handler, null)
+        pump { operation.isCompleted }
+        assertTrue(runBlocking { runCatching { operation.await() }.isFailure })
+        val shadow = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowSslErrorHandler>(handler)
+        assertTrue(shadow.wasCancelCalled()); assertFalse(shadow.wasProceedCalled())
+        assertEquals(1, browser.closes)
+    }
+
+    @Test fun supportedRendererFailureFinishesAndDisposesOnlyThisCapture() {
+        if (android.os.Build.VERSION.SDK_INT < 26) return
+        val operation = start(); val browser = browser()
+        val detail = object : android.webkit.RenderProcessGoneDetail() {
+            override fun didCrash() = true
+            override fun rendererPriorityAtExit() = WebView.RENDERER_PRIORITY_BOUND
+        }
+        assertTrue(shadowOf(browser.view).webViewClient.onRenderProcessGone(browser.view, detail))
+        pump { operation.isCompleted }
+        assertTrue(runBlocking { runCatching { operation.await() }.isFailure }); assertEquals(1, browser.closes)
+    }
+
     @Test fun actualCompiledCatalogueControllerUsesTheBoundParserHeadersAndCaptureHost() {
         val inventory = KotatsuBundledInventory.decode(File("src/main/assets/extensions/kotatsu-sources.json").readBytes())
         val source = inventory.sources.first { !it.broken && it.locale == "en" && it.contentType == "MANGA" }

@@ -64,6 +64,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     var removingCompiled by remember { mutableStateOf<SourceInventoryItem?>(null) }
     var configuring by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var configuringCompiled by remember { mutableStateOf<CompiledSourceInventory?>(null) }
+    var website by remember { mutableStateOf<CompiledSourceInventory?>(null) }
     var browsingOwner by rememberSaveable { mutableStateOf<String?>(null) }
     val browsing = state.items.firstNotNullOfOrNull { it.installation?.takeIf { source -> source.ownerKey == browsingOwner } }
     var removingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
@@ -149,6 +150,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                             else MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
                             if (installed.previousEntrySha256 != null) MidnightQuietAction("Roll back", { vm.rollback(installed) }, enabled = item.key !in busy)
                         }
+                        if (compiled != null) MidnightQuietAction("Source website", { website = compiled }, enabled = enabled && item.key !in busy)
                     }
                     if (item.key in installing) MidnightQuietAction("Cancel installation", { vm.cancelInstall(item.key) })
                     if (!duplicates[item.key].isNullOrEmpty()) MidnightQuietAction("Compare possible duplicate offers", { comparing = item }, enabled = item.key !in busy)
@@ -276,6 +278,9 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     configuring?.let { source -> key(source.ownerKey, source.lifecycle) { SourceSettingsDialog(source, { configuring = null }) } }
     configuringCompiled?.let { source -> key(source.profileId, source.source.ownerKey, source.choice.lifecycle) {
         CompiledSourceSettingsDialog(source, { configuringCompiled = null })
+    } }
+    website?.let { source -> key(source.profileId, source.source.ownerKey, source.choice.lifecycle) {
+        CompiledSourceBrowserDialog(source, { website = null })
     } }
     browsing?.let { source -> key(source.ownerKey, source.lifecycle) {
         SourceBrowseDialog(source, { browsingOwner = null }, onVideoReady = onVideo)

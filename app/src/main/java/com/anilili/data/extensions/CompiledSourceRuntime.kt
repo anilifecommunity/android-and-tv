@@ -3,6 +3,9 @@ package com.anilili.data.extensions
 import com.anilili.data.settings.CompiledSourceChoice
 import com.anilili.data.settings.CompiledSourceChoices
 import com.lagradost.cloudstream3.PluginBrowserFactory
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -99,6 +102,41 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
     }
 
     fun prepare(installed: CompiledInstalledSource): SourceSession = Session(installed)
+
+    suspend fun openBrowser(installed: CompiledInstalledSource, register: suspend (CompiledSourceBrowserVisit) -> Unit,
+        release: suspend () -> Unit): CompiledSourceBrowserVisit {
+        var owner: NativeSourcePreferences.NativePreferenceContext? = null
+        var context: KotatsuLoaderContext? = null
+        var pending: CompiledSourceBrowserVisit? = null
+        try { return withContext(Dispatchers.IO) { withTimeout(15_000) {
+            current(installed)
+            val privateOwner = preferences.open(installed.profileId, installed.source.ownerKey).also { owner = it }
+            check(privateOwner.stamp().configurationRevision == installed.configurationRevision)
+            val compiled = compiledCatalogue(); val source = compiled.source(installed.source.metadata.originalName)
+            val agent = userAgent()
+            val factory = requireNotNull(browserFactory(privateOwner)) { "Private source browser unavailable" }
+            val privateContext = KotatsuLoaderContext(privateOwner, source, compiled.bundleForHost(), agent, conservativeMemory,
+                factory).also { context = it }
+            val parser = parserFactory(privateContext, source).also { privateContext.bindParser(it) }
+            val address = (parser.domain.toHttpUrlOrNull() ?: "https://${parser.domain}".toHttpUrl()).also(::requireSourceUrl)
+            val headers = parser.getRequestHeaders()
+            val request = Request.Builder().url(address).headers(headers).get().build()
+            privateContext.closeAndJoin(); context = null // no parser/script/network held during human interaction
+            current(installed); privateOwner.requireCurrent()
+            val visit = CompiledSourceBrowserVisit(installed, privateOwner, factory, request, headers["User-Agent"] ?: agent,
+                release).also { pending = it }
+            register(visit); visit.open()
+            current(installed); currentCoroutineContext().ensureActive()
+            visit
+        } } } catch (failure: Throwable) {
+            withContext(NonCancellable) {
+                val visit = pending
+                if (visit != null) visit.closeAndJoin()
+                else try { context?.closeAndJoin() } finally { try { owner?.close() } finally { release() } }
+            }
+            throw failure
+        }
+    }
 
     /** Caller holds the existing controller settings admission; only the selected parser is read. */
     suspend fun openSettings(installed: CompiledInstalledSource,
