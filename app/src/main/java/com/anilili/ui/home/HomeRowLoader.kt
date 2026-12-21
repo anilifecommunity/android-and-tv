@@ -76,7 +76,8 @@ internal class HomeRowLoader(
 private const val HOME_ROW_REVALIDATE_MS = 2L * 60 * 60 * 1000
 
 internal fun homeRowsNearViewport(drawn: List<HomeRow>, visibleKeys: Set<Any>): Set<HomeRow> {
-    val visible = drawn.indices.filter { drawn[it].key in visibleKeys }
+    val visibleRows = visibleKeys.mapNotNull(::homeRowForViewportKey).toSet()
+    val visible = drawn.indices.filter { drawn[it] in visibleRows }
     val rows = if (visible.isEmpty()) drawn.take(2)
         else drawn.subList(visible.first(), (visible.last() + 2).coerceAtMost(drawn.size))
     return rows.toSet() + listOfNotNull(HomeRow.TRENDING.takeIf { "hero" in visibleKeys && it in drawn })
