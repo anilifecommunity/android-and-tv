@@ -160,6 +160,13 @@ class SourceSessionControllerTest {
         assertTrue(chapter.closed); assertEquals(1, chapter.joined)
     }
 
+    @Test fun signedBackendCannotAcquireTheInternalManagedArtworkOperation() = runBlocking<Unit> {
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> error("Managed artwork cannot prepare a signed backend") })
+        val failure = runCatching { runtime.callWithReceipt(first.ownerKey, "artwork-forgery", SourceMethod.ARTWORK) }.exceptionOrNull()
+        assertEquals("Managed artwork requires its compiled backend", failure?.message)
+        assertEquals(0, created.get()); assertEquals(0, live.get())
+    }
+
     @Test fun signedBackendCannotMintTypedNativeVideoResources() = runBlocking<Unit> {
         val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
             override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement = JsonNull

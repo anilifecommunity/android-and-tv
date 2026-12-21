@@ -125,6 +125,28 @@ internal class SourceSessionController(
 
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
 
+    /** A temporary SDK artwork handle, through normal admission; generic transport is unchanged. */
+    suspend fun copyManagedArtwork(image: SourcePageImage, output: java.io.OutputStream): Boolean {
+        val authority = requireNotNull(image.authority)
+        if (!authority.installation.identity.startsWith("kotatsu:")) return false
+        require(image.native == null)
+        requireCurrent(authority)
+        val arguments = buildJsonArray { add(buildJsonObject {
+            put("url", image.url)
+            put("headers", buildJsonObject { image.headers.names().forEach { put(it, image.headers.values(it).joinToString(", ")) } })
+        }) }
+        val result = callWithReceipt(authority.installation.ownerKey, "compiled-artwork", SourceMethod.ARTWORK, arguments,
+            background = true, expectedProfile = authority.profileId, expectedConfiguration = authority.configurationSha256)
+        val chapter = requireNotNull(result.nativeImages)
+        try {
+            check(result.installation == authority.installation && result.authoritySha256 == authority.authoritySha256)
+            requireCurrent(authority)
+            chapter.copy(0, output)
+            requireCurrent(authority)
+            return true
+        } finally { withContext(NonCancellable) { chapter.closeAndJoin() } }
+    }
+
     /** Public inventory only. Saved titles retain their exact owner across engine types. */
     suspend fun installedSources(expectedProfile: String): List<InstalledExtensionSource> {
         check(expectedProfile == profileId()) { "Source inventory profile changed" }
@@ -212,6 +234,7 @@ internal class SourceSessionController(
                                 native != null -> Execution(null, native)
                                 else -> Execution(registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi), null)
                             }
+                            check(method != SourceMethod.ARTWORK || installed.compiled != null) { "Managed artwork requires its compiled backend" }
                             expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.source).requireOwned(it) }
                             val values = configurationValues(installed.installation)
                             check(expectedConfiguration == null || configuration(values) == expectedConfiguration) { "Source request configuration changed" }
@@ -231,9 +254,10 @@ internal class SourceSessionController(
                             suspend fun accept(invocation: SourceInvocation): SourceCallResult {
                                 val images = (invocation as? SourceInvocation.NativeImages)?.chapter
                                 produced = images
-                                check(images == null || method == SourceMethod.PAGES && when (images) {
-                                    is MihonImageChapter -> installed.native?.let { images.belongsTo(it) } == true
-                                    is KotatsuImageChapter -> installed.compiled?.let { images.belongsTo(it) } == true
+                                check(images == null || when (images) {
+                                    is MihonImageChapter -> method == SourceMethod.PAGES && installed.native?.let { images.belongsTo(it) } == true
+                                    is KotatsuImageChapter -> method in setOf(SourceMethod.PAGES, SourceMethod.ARTWORK)
+                                        && installed.compiled?.let { images.belongsTo(it) } == true
                                     else -> false
                                 }) {
                                     "Typed native images require their original installed execution"

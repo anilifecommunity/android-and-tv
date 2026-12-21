@@ -9,6 +9,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.*
 import okhttp3.Headers
 import okhttp3.Protocol
 import okhttp3.Response
@@ -224,6 +225,43 @@ class CompiledSourceRuntimeTest {
         assertEquals(0, requests.get())
         val staging = File(RuntimeEnvironment.getApplication().cacheDir, "source-page-staging")
         assertTrue(staging.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun managedArtworkUsesActualParserAndPrivateStagingThenJoinsItsTemporaryExecution() = runBlocking<Unit> {
+        val requests = AtomicInteger()
+        configure = { api ->
+            api.rows = api.rows.map { it.copy(coverUrl = "https://images.example/original-cover") }
+            api.headers = Headers.Builder().add("X-Cover-Fixture", "original").build()
+            api.interceptorOverride = { chain ->
+                assertEquals("https://images.example/original-cover", chain.request().url.toString())
+                assertEquals("original", chain.request().header("X-Cover-Fixture"))
+                requests.incrementAndGet()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(png().toResponseBody()).build()
+            }
+        }
+        val owner = metadata().ownerKey
+        val cover = SourceCatalogRepository(controller).search(owner, "cover-fixture", "query", 1).items.single().cover!!
+        assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
+        val images = SourceImageRepository(RuntimeEnvironment.getApplication(), true, controller::requireCurrent,
+            managedArtwork = controller::copyManagedArtwork, broker = { error("Compiled covers must not use generic/account HTTP") })
+        images.load(cover).use { assertTrue(it.file.readBytes().contentEquals(png())) }
+        assertEquals(1, requests.get()); assertEquals(2, constructed.get())
+        assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
+        images.load(cover).close()
+        assertEquals(1, requests.get()); assertEquals(2, constructed.get())
+        disabled += owner
+        assertTrue(runCatching { images.load(cover) }.isFailure)
+        assertEquals(1, requests.get())
+    }
+
+    @Test fun managedArtworkUsesTheExistingUrlHeaderAndAuthorityValidation() = runBlocking<Unit> {
+        val owner = metadata().ownerKey
+        for (url in listOf("http://images.example/cover", "https://127.0.0.1/cover", "file:///private/cover")) {
+            val arguments = buildJsonArray { add(buildJsonObject { put("url", url) }) }
+            assertTrue(runCatching { controller.callWithReceipt(owner, "invalid-cover", SourceMethod.ARTWORK, arguments) }.isFailure)
+        }
+        assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
     }
 
     private suspend fun readerPages(): List<SourcePageImage> {

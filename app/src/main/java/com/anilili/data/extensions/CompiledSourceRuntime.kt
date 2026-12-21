@@ -104,16 +104,24 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
             }
 
         override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation {
-            if (method != SourceMethod.PAGES) return SourceInvocation.Json(call(method, arguments, timeoutMillis))
+            if (method !in setOf(SourceMethod.PAGES, SourceMethod.ARTWORK)) return SourceInvocation.Json(call(method, arguments, timeoutMillis))
             var pending: KotatsuImageChapter? = null
             try {
                 return execute(method, arguments, timeoutMillis) { execution, root ->
                     val source = execution.parser.source
-                    val chapter = KotatsuModelCodec.chapter(source, arguments[0].extensionString(8192))
-                    val pages = execution.parser.getPages(chapter)
-                    val retained = root.retain()
-                    try { KotatsuImageChapter(installed, retained, source, chapter, pages).also { pending = it } }
-                    catch (failure: Throwable) { retained.closeAndJoin(); throw failure }
+                    if (method == SourceMethod.PAGES) {
+                        val chapter = KotatsuModelCodec.chapter(source, arguments[0].extensionString(8192))
+                        val pages = execution.parser.getPages(chapter)
+                        val retained = root.retain()
+                        try { KotatsuImageChapter.pages(installed, retained, source, chapter, pages).also { pending = it } }
+                        catch (failure: Throwable) { retained.closeAndJoin(); throw failure }
+                    } else {
+                        require(arguments.size == 1)
+                        val image = decodeSourcePages(arguments).single()
+                        val retained = root.retain()
+                        try { KotatsuImageChapter.artwork(installed, retained, image).also { pending = it } }
+                        catch (failure: Throwable) { retained.closeAndJoin(); throw failure }
+                    }
                 }.let { SourceInvocation.NativeImages(it) }
             } catch (failure: Throwable) { withContext(NonCancellable) { pending?.closeAndJoin() }; throw failure }
         }
