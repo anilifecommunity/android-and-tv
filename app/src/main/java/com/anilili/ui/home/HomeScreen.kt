@@ -40,7 +40,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.pager.HorizontalPager
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,12 +87,15 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -549,6 +554,7 @@ private fun HomeContent(
     // several expand at once turns the feed into several screens of poster grid with a rail lost
     // somewhere between them, which is the state the tabs existed to prevent.
     var expandedRail by rememberSaveable { mutableStateOf<String?>(null) }
+    val contentScope = rememberCoroutineScope()
 
     LaunchedEffect(data, history.size) {
         DiagnosticsLog.event(
@@ -594,12 +600,21 @@ private fun HomeContent(
         )
         val shown = drag.order ?: layout
         val drawnRows = shown.visible.filter { drawnKeys[it] != null }
+        val expandedRow = expandedRail?.let { name -> drawnRows.firstOrNull { it.catalogSection?.name == name } }
+        val expandedCount = expandedRow?.catalogSection?.let { data.section(it).size } ?: 0
+        LaunchedEffect(drag.active) { if (drag.active) expandedRail = null }
         ObserveHomeViewport(listState, drawnRows, onVisibleRows)
 
         // What's new (ui/tour): starts once Home has settled, and scrolls the row a step points at
         // to just below the top bar. Item 0 is the spotlight; the rows follow in drawn order.
         StartWhatsNewTourWhenSettled()
         val tourTopPx = with(LocalDensity.current) { (topOverlay + 12.dp).roundToPx() }
+        fun collapseExpanded(row: HomeRow?) {
+            expandedRail = null
+            val index = row?.let { homeRowListIndex(drawnRows, it, null, 0, columns) } ?: return
+            contentScope.launch { listState.scrollToItem(index, -tourTopPx) }
+        }
+        BackHandler(expandedRail != null) { collapseExpanded(expandedRow) }
         RegisterTourScroller { target ->
             val row = when (target) {
                 TourTarget.FOR_YOU -> HomeRow.FOR_YOU
@@ -607,8 +622,8 @@ private fun HomeContent(
                 TourTarget.ROW_HANDLE -> drawnRows.firstOrNull()
                 else -> null
             }
-            val at = row?.let(drawnRows::indexOf)?.takeIf { it >= 0 } ?: return@RegisterTourScroller
-            listState.animateScrollToItem(1 + at, -tourTopPx)
+            val at = row?.let { homeRowListIndex(drawnRows, it, expandedRow, expandedCount, columns) } ?: return@RegisterTourScroller
+            listState.animateScrollToItem(at, -tourTopPx)
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -642,13 +657,13 @@ private fun HomeContent(
                 // HomeRowDrag.kt. Rows animate their moves only while a drag is on, so loading and
                 // expanding behave exactly as they did.
                 drawnRows.forEach { row ->
-                    val key = drawnKeys.getValue(row)!!
-                    item(key = key) {
+                    val headerKey = drawnKeys.getValue(row)!!
+                    item(key = headerKey) {
                         if (!row.hasContent(data, personal, showContinue)) {
                             PendingHomeRow(row, isTv = false)
                             return@item
                         }
-                        val handle = Modifier.homeRowDragHandle(drag, row, key, layout, drawnRows)
+                        val handle = Modifier.homeRowDragHandle(drag, row, headerKey, layout, drawnRows)
                             // The first row's title line, handle and all, is what the tour's
                             // "Make Home yours" step points at.
                             .then(if (row == drawnRows.first()) Modifier.tourTarget(TourTarget.ROW_HANDLE) else Modifier)
@@ -704,16 +719,42 @@ private fun HomeContent(
                                         cardWidth = cardWidth,
                                         isExpanded = expandedRail == section.name,
                                         onToggleExpand = {
-                                            expandedRail = section.name.takeIf { it != expandedRail }
+                                            if (expandedRail == section.name) collapseExpanded(row)
+                                            else expandedRail = section.name
                                         },
                                         isLoadingMore = section in loadingMore,
                                         onLoadMore = { onLoadMore(section) }.takeIf { section !in exhausted },
-                                        columns = columns,
-                                        gridSpacing = gridSpacing,
                                         dragHandle = handle,
                                     )
                                 }
                             }
+                        }
+                    }
+                    val section = row.catalogSection
+                    val expandedMedia = section?.takeIf { expandedRail == it.name }?.let { data.section(it) }.orEmpty()
+                    if (section != null && expandedMedia.isNotEmpty()) {
+                        val chunks = expandedHomeChunkCount(expandedMedia.size, columns)
+                        items(count = chunks,
+                            key = { expandedHomeChunkKey(row, expandedMedia[it * columns].id) },
+                            contentType = { "home-poster-row" }) { chunk ->
+                            // Count/visibility drive demand; a failed request never becomes an automatic retry loop.
+                            LaunchedEffect(section, chunk, expandedMedia.size) {
+                                if (catalogueNearEnd(chunk, chunks, 2) && section !in exhausted) onLoadMore(section)
+                            }
+                            Row(Modifier.fillMaxWidth().padding(horizontal = device.pagePadding),
+                                horizontalArrangement = Arrangement.spacedBy(gridSpacing)) {
+                                val start = chunk * columns
+                                val end = minOf(start + columns, expandedMedia.size)
+                                for (index in start until end) {
+                                    val media = expandedMedia[index]
+                                    key(media.id) { AnimeCard(media, { onAnimeClick(media.id) }, Modifier.weight(1f)) }
+                                }
+                                repeat(columns - (end - start)) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                        item(key = expandedHomeFooterKey(row)) {
+                            HomeExpandedFooter(row.label(false), section in loadingMore,
+                                { onLoadMore(section) }.takeIf { section !in exhausted })
                         }
                     }
                 }
@@ -1378,12 +1419,21 @@ private fun MediaRail(
     onToggleExpand: (() -> Unit)? = null,
     isLoadingMore: Boolean = false,
     onLoadMore: (() -> Unit)? = null,
-    columns: Int = 3,
-    gridSpacing: Dp = 9.dp,
     /** Hold-to-drag on the title and the handle; see [homeRowDragHandle]. Null draws neither. */
     dragHandle: Modifier? = null,
 ) {
     val device = LocalAppDeviceProfile.current
+    val railState = rememberLazyListState()
+    val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+    // A completed/failed request alone must not start another request. Demand changes only when
+    // the viewer scrolls, the result count changes, or this rail returns from its expanded grid.
+    LaunchedEffect(railState, media.size, isExpanded) {
+        if (!isExpanded) {
+            snapshotFlow { railState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .distinctUntilChanged()
+                .collect { last -> if (catalogueNearEnd(last, media.size)) latestOnLoadMore?.invoke() }
+        }
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -1410,68 +1460,11 @@ private fun MediaRail(
                 }
             }
         }
-        if (isExpanded) {
-            val cardRows = media.chunked(columns)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(gridSpacing),
-            ) {
-                cardRows.forEach { row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = device.pagePadding),
-                        horizontalArrangement = Arrangement.spacedBy(gridSpacing),
-                    ) {
-                        row.forEach { item ->
-                            AnimeCard(
-                                media = item,
-                                onClick = { onAnimeClick(item.id) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        repeat(columns - row.size) {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-                if (onLoadMore != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val controlFocus7 = rememberFocusFill()
-                        OutlinedButton(
-                            colors = controlFocus7.buttonColors(ButtonDefaults.outlinedButtonColors()),
-                            onClick = onLoadMore,
-                            enabled = !isLoadingMore,
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.focusFill(controlFocus7, RoundedCornerShape(20.dp)),
-                        ) {
-                            if (isLoadingMore) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            // Follows the rail's own title: this is a generic rail, and hardcoding
-                            // one section's name here is what made it read "Trending" after the
-                            // rail started showing something else.
-                            Text(
-                                if (isLoadingMore) "Loading…" else "Load More $title",
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
+        // Expanded posters are separate lazy items in HomeContent's outer list, not an eager
+        // Column nested inside this one item. The header remains mounted for arrange/tour controls.
+        if (!isExpanded) {
             LazyRow(
+                state = railState,
                 modifier = Modifier.focusGroup(),
                 contentPadding = PaddingValues(horizontal = device.pagePadding, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (device.isTv) 18.dp else 10.dp),
@@ -1521,6 +1514,27 @@ private fun MediaRail(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HomeExpandedFooter(title: String, busy: Boolean, onLoadMore: (() -> Unit)?) {
+    if (onLoadMore == null) return
+    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+        val focus = rememberFocusFill()
+        OutlinedButton(
+            colors = focus.buttonColors(ButtonDefaults.outlinedButtonColors()),
+            onClick = onLoadMore,
+            enabled = !busy,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.focusFill(focus, RoundedCornerShape(20.dp)),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(if (busy) "Loading…" else "Load More $title", fontWeight = FontWeight.Bold)
         }
     }
 }
