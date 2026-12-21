@@ -1353,6 +1353,8 @@ object SettingsStore {
     val libraryViewNames = _libraryViewNames.asStateFlow()
     private val _contentSelection = MutableStateFlow(ContentSelection())
     internal val contentSelection = _contentSelection.asStateFlow()
+    private val _sourceHomeChoices = MutableStateFlow<Map<ContentMode, String>>(emptyMap())
+    internal val sourceHomeChoices = _sourceHomeChoices.asStateFlow()
     private val _contentAvailability = MutableStateFlow(ContentAvailability())
     internal val contentAvailability = _contentAvailability.asStateFlow()
     private val _hiddenLibraryCustomListKeys = MutableStateFlow("")
@@ -1892,6 +1894,7 @@ object SettingsStore {
         inherited -= CONTENT_MODE
         inherited -= CONTENT_STREAMING_KIND
         inherited -= CONTENT_COMIC_FORMAT
+        inherited -= SOURCE_HOME_CHOICES
         inherited -= CONTENT_MOVIES_TV_ENABLED
         inherited -= CONTENT_COMICS_ENABLED
         migrateLayoutPreferences(inherited)
@@ -1939,6 +1942,16 @@ object SettingsStore {
         if ((prefs[APP_LAYOUT_MIGRATION_VERSION] ?: 0) >= 1) return
         prefs[APP_LAYOUT_MODE] = AppLayoutMode.LEGACY.storedValue
         prefs[APP_LAYOUT_MIGRATION_VERSION] = 1
+    }
+
+    internal suspend fun setSourceHomeChoice(mode: ContentMode, owner: String, expectedProfileId: String) {
+        require(com.anilili.data.extensions.EXTENSION_HASH.matches(owner))
+        awaitLoaded()
+        store.edit { prefs ->
+            check(expectedProfileId == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Content profile changed" }
+            check(contentAvailability(prefs).allows(mode)) { "Enable this content mode in Settings first" }
+            prefs[SOURCE_HOME_CHOICES] = encodeSourceHomeChoices(decodeSourceHomeChoices(prefs[SOURCE_HOME_CHOICES]) + (mode to owner))
+        }
     }
 
     internal suspend fun setContentSelection(value: ContentSelection, expectedProfileId: String) {
@@ -2547,6 +2560,7 @@ object SettingsStore {
         _libraryViewNames.value = prefs[LIBRARY_VIEW_NAMES]
         val availability = contentAvailability(prefs)
         _contentSelection.value = availability.effective(ContentSelection.fromStored(prefs[CONTENT_MODE], prefs[CONTENT_STREAMING_KIND], prefs[CONTENT_COMIC_FORMAT]))
+        _sourceHomeChoices.value = decodeSourceHomeChoices(prefs[SOURCE_HOME_CHOICES])
         _contentAvailability.value = availability
         _hiddenLibraryCustomListKeys.value = prefs[HIDDEN_LIBRARY_CUSTOM_LIST_KEYS].orEmpty()
         _leanbackLauncherSeen.value = prefs[LEANBACK_LAUNCHER_SEEN] ?: false
@@ -2738,6 +2752,7 @@ object SettingsStore {
     private val CONTENT_MODE = stringPreferencesKey("content_mode")
     private val CONTENT_STREAMING_KIND = stringPreferencesKey("content_streaming_kind")
     private val CONTENT_COMIC_FORMAT = stringPreferencesKey("content_comic_format")
+    private val SOURCE_HOME_CHOICES = stringPreferencesKey("source_home_choices_v1")
     private val CONTENT_MOVIES_TV_ENABLED = booleanPreferencesKey("content_movies_tv_enabled")
     private val CONTENT_COMICS_ENABLED = booleanPreferencesKey("content_comics_enabled")
     private val HIDDEN_LIBRARY_CUSTOM_LIST_KEYS = stringPreferencesKey("hidden_library_custom_list_keys")
@@ -2874,6 +2889,7 @@ object SettingsStore {
         CONTENT_MODE,
         CONTENT_STREAMING_KIND,
         CONTENT_COMIC_FORMAT,
+        SOURCE_HOME_CHOICES,
         LIBRARY_VIEW_NAMES,
         HIDDEN_LIBRARY_CUSTOM_LIST_KEYS,
         DIAGNOSTIC_DETAIL,

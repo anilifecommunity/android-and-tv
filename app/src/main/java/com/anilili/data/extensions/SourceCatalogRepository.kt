@@ -25,15 +25,17 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         }, decode = ::decodeSourceMediaPage)
     }
 
-    suspend fun homeSections(owner: String, route: String): List<SourceHomeSection> =
-        read(owner, route, SourceMethod.INFO, JsonArray(emptyList()), decode = ::decodeSourceHomeSections)
+    suspend fun homeSections(owner: String, route: String, expectedProfile: String? = null): List<SourceHomeSection> =
+        read(owner, route, SourceMethod.INFO, JsonArray(emptyList()), expectedProfile = expectedProfile, decode = ::decodeSourceHomeSections)
 
-    suspend fun popular(owner: String, route: String, page: Int, category: String = "sub", section: SourceHomeSection? = null): SourceMediaPage {
+    suspend fun popular(owner: String, route: String, page: Int, category: String = "sub", section: SourceHomeSection? = null,
+        expectedProfile: String? = null): SourceMediaPage {
         require(page in 1..10_000 && category in setOf("sub", "dub"))
+        require(expectedProfile == null || section == null || section.authority.profileId == expectedProfile)
         section?.let { require(it.authority.installation.ownerKey == owner); sessions.requireCurrent(it.authority) }
         val result = read(owner, route, SourceMethod.POPULAR, buildJsonArray { add(buildJsonObject {
             put("page", page); put("category", category); put("dateRange", 7); section?.let { put("section", it.id) }
-        }) }, expectedProfile = section?.authority?.profileId, expectedConfiguration = section?.authority?.configurationSha256,
+        }) }, expectedProfile = section?.authority?.profileId ?: expectedProfile, expectedConfiguration = section?.authority?.configurationSha256,
             decode = ::decodeSourceMediaPage)
         section?.let { sessions.requireCurrent(it.authority) }
         return result
