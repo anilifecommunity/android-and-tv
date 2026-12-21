@@ -53,6 +53,7 @@ internal class SourceSessionController(
     private val imageLock = Any()
     private val imageChapters = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SourceImageChapter, Boolean>())
     private val filterSnapshots = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SourceCatalogFilters, Boolean>())
+    private val browserVisits = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<CompiledSourceBrowserVisit, Boolean>())
     @Volatile private var closed = false
     @Volatile private var paused = false
     @Volatile private var settingsOwner: Any? = null
@@ -113,6 +114,11 @@ internal class SourceSessionController(
                     catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive(); filters.closeAndJoin() }
                     catch (_: Exception) { filters.closeAndJoin() }
                 }
+                for (browser in synchronized(imageLock) { browserVisits.toList() }) {
+                    try { browser.validate() }
+                    catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive(); runCatching { browser.closeAndJoin() } }
+                    catch (_: Exception) { runCatching { browser.closeAndJoin() } }
+                }
             }
         }
     }
@@ -133,6 +139,21 @@ internal class SourceSessionController(
     }
 
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
+
+    /** The existing exclusive settings admission owns visible source-browser work too. */
+    suspend fun retainCompiledBrowser(visit: CompiledSourceBrowserVisit) = mutex.withLock {
+        val token = requireNotNull(settingsOwner) { "Source browser needs exclusive admission" }
+        val runtime = requireNotNull(compiledRuntime)
+        suspend fun current() {
+            check(!closed && !paused && settingsOwner === token && visit.profileId == profileId())
+            check(isEnabled(visit.ownerKey))
+            check(visit.belongsTo(requireNotNull(runtime.load(visit.profileId, visit.ownerKey))))
+        }
+        current()
+        visit.admit(::current, register = {
+            synchronized(imageLock) { check(browserVisits.isEmpty()); browserVisits.add(visit) }
+        }, onRemoved = { synchronized(imageLock) { browserVisits.remove(visit) } })
+    }
 
     /** A temporary SDK artwork handle, through normal admission; generic transport is unchanged. */
     suspend fun copyManagedArtwork(image: SourcePageImage, output: java.io.OutputStream): Boolean {
@@ -411,6 +432,8 @@ internal class SourceSessionController(
     })
 
     private suspend fun closeOwnedSourceResources() {
+        val browsers = synchronized(imageLock) { browserVisits.toList() }
+        browsers.forEach { it.close() }; browsers.forEach { it.closeAndJoin() }
         val filters = synchronized(imageLock) { filterSnapshots.toList() }
         filters.forEach { it.close() }; filters.forEach { it.closeAndJoin() }
         val chapters = synchronized(imageLock) { imageChapters.toList() }

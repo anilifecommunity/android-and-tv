@@ -329,6 +329,19 @@ object AppGraph {
         { KotatsuBundledInventory.read(applicationContext) }, SettingsStore::compiledChoicesForProfile,
         { Profiles.activeId.value ?: "default" }, hasConservativeMemoryBudget(applicationContext),
         browserFactory = { NativeSourceBrowserFactory(it, browserProfiles = nativePackages.browserProfiles) }) }
+    internal suspend fun openCompiledSourceBrowser(original: CompiledSourceInventory): com.anilili.data.extensions.CompiledSourceBrowserVisit {
+        withContext(Dispatchers.Main.immediate) {
+            check(original.profileId == (Profiles.activeId.value ?: "default"))
+            if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.quiesceForSettings()
+            com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
+        }
+        val admission = sourceSessions.freezeForSettings()
+        try {
+            val installed = requireNotNull(compiledSources.load(original.profileId, original.source.ownerKey))
+            check(installed.installation == original.installation && SettingsStore.isExtensionSourceEnabled(original.source.ownerKey))
+            return compiledSources.openBrowser(installed, sourceSessions::retainCompiledBrowser, admission::release)
+        } catch (failure: Throwable) { withContext(NonCancellable) { admission.release() }; throw failure }
+    }
     internal suspend fun openCompiledSourceSettings(original: CompiledSourceInventory): CompiledSourceSettingsVisit {
         withContext(Dispatchers.Main.immediate) {
             check(original.profileId == (Profiles.activeId.value ?: "default"))
