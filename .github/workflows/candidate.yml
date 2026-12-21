@@ -83,6 +83,9 @@ jobs:
       - name: Build release APKs
         run: ./gradlew :app:assembleMobileRelease :app:assembleTvRelease --max-workers=2 --no-configuration-cache --console=plain
 
+      - name: Verify resolved parser binary
+        run: python3 scripts/kotatsu_artifact_receipt.py --cache-root "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1" --output app/build/reports/kotatsu-intake.json --require-reviewed
+
       - name: Generate CycloneDX SBOM
         run: |
           ./gradlew :app:cyclonedxDirectBom --max-workers=2 --no-configuration-cache --console=plain
@@ -101,6 +104,7 @@ jobs:
             Anilife_tv_armeabi-v7a.apk
           )
           mkdir -p dist
+          cp app/build/reports/kotatsu-intake.json dist/KOTATSU-ARTIFACT.json
           fingerprints=()
           for name in "${expected[@]}"; do
             mapfile -t matches < <(find app/build/outputs/apk -type f -name "$name")
