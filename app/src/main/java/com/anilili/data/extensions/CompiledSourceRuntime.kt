@@ -2,6 +2,7 @@ package com.anilili.data.extensions
 
 import com.anilili.data.settings.CompiledSourceChoice
 import com.anilili.data.settings.CompiledSourceChoices
+import com.lagradost.cloudstream3.PluginBrowserFactory
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,6 +42,7 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
     private val catalogueFactory: () -> KotatsuCompiledCatalog = KotatsuCompiledCatalog::load,
     private val userAgent: () -> String = { UserAgents.FIREFOX_MOBILE },
     private val parserFactory: (KotatsuLoaderContext, ParserMangaSource) -> MangaParser = { context, source -> context.newParserInstance(source) },
+    private val browserFactory: (NativeSourcePreferences.NativePreferenceContext) -> PluginBrowserFactory? = { null },
 ) {
     private val metadata by lazy(inventory)
     private val descriptions by lazy { metadata.sources.filter { it.contentType != "NOVEL" }
@@ -110,8 +112,9 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
             check(privateOwner.stamp().configurationRevision == installed.configurationRevision)
             val compiled = compiledCatalogue()
             val source = compiled.source(installed.source.metadata.originalName)
-            val privateContext = KotatsuLoaderContext(privateOwner, source, compiled.bundleForHost(), userAgent(), conservativeMemory).also { context = it }
-            val parser = parserFactory(privateContext, source)
+            val privateContext = KotatsuLoaderContext(privateOwner, source, compiled.bundleForHost(), userAgent(), conservativeMemory,
+                browserFactory(privateOwner)).also { context = it }
+            val parser = parserFactory(privateContext, source).also { privateContext.bindParser(it) }
             val keys = mutableListOf<org.koitharu.kotatsu.parsers.config.ConfigKey<*>>()
             parser.onCreateConfig(keys)
             current(installed); privateContext.requireCurrent()
@@ -202,8 +205,9 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
                 check(privateOwner.stamp().configurationRevision == installed.configurationRevision)
                 val compiled = compiledCatalogue()
                 val source = compiled.source(installed.source.metadata.originalName)
-                val privateContext = KotatsuLoaderContext(privateOwner, source, compiled.bundleForHost(), userAgent(), conservativeMemory).also { context = it }
-                val parser = parserFactory(privateContext, source)
+                val privateContext = KotatsuLoaderContext(privateOwner, source, compiled.bundleForHost(), userAgent(), conservativeMemory,
+                    browserFactory(privateOwner)).also { context = it }
+                val parser = parserFactory(privateContext, source).also { privateContext.bindParser(it) }
                 current(installed); privateContext.requireCurrent()
                 val execution = KotatsuSourceExecution(privateOwner, privateContext, parser) { current(installed) }
                 val root = execution.acquire()

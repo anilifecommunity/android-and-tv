@@ -237,7 +237,7 @@ internal class SourceSessionController(
                     signal()
                 }
                 try {
-                    withTimeout(timeoutMillis.toLong()) {
+                    withSourceOperationTimeout(timeoutMillis) {
                         val entry = acquire(request)
                         entry.use.withLock {
                             ensureActive()

@@ -40,6 +40,7 @@ import com.anilili.data.extensions.CompiledSourceRuntime
 import com.anilili.data.extensions.KotatsuBundledInventory
 import com.anilili.data.extensions.CompiledSourceInventory
 import com.anilili.data.extensions.CompiledSourceSettingsVisit
+import com.anilili.data.extensions.NativeSourceBrowserFactory
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
@@ -326,7 +327,8 @@ object AppGraph {
         nativePluginLoader, mihonPluginLoader, MihonArchiveInspector(applicationContext)) }
     internal val compiledSources by lazy { CompiledSourceRuntime(nativeSourcePreferences,
         { KotatsuBundledInventory.read(applicationContext) }, SettingsStore::compiledChoicesForProfile,
-        { Profiles.activeId.value ?: "default" }, hasConservativeMemoryBudget(applicationContext)) }
+        { Profiles.activeId.value ?: "default" }, hasConservativeMemoryBudget(applicationContext),
+        browserFactory = { NativeSourceBrowserFactory(it, browserProfiles = nativePackages.browserProfiles) }) }
     internal suspend fun openCompiledSourceSettings(original: CompiledSourceInventory): CompiledSourceSettingsVisit {
         withContext(Dispatchers.Main.immediate) {
             check(original.profileId == (Profiles.activeId.value ?: "default"))
