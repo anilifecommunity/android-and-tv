@@ -249,7 +249,9 @@ internal class SourceSessionController(
                                 native != null -> Execution(null, native)
                                 else -> Execution(registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi), null)
                             }
-                            check(method != SourceMethod.ARTWORK || installed.compiled != null) { "Managed artwork requires its compiled backend" }
+                            check(method !in setOf(SourceMethod.ARTWORK, SourceMethod.SELECTED_LINK) || installed.compiled != null) {
+                                "This internal operation requires its compiled backend"
+                            }
                             if (filters != null) {
                                 require(when (val snapshot = filters.snapshot) {
                                     is KotatsuCatalogFilters -> installed.compiled?.let { snapshot.belongsTo(it) } == true

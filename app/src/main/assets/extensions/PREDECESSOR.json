@@ -109,7 +109,7 @@
       "upstreamBlob": "4209352529d625d5685556c3a1d0c6cf5b64c425",
       "originalSha256": "2440805464d01e74751af7bacb954f8742cab1b10f35227ae054eb19d8e4af99",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceCatalogRepository.kt",
-      "adaptedSha256": "f34c11da31f5e3e16995e538c54713ac37e3a7d1111e35b649cd690b87e07419"
+      "adaptedSha256": "f704254960692b6e6291ff1ca5df838aacadd486663f6210ba8a477c47f9ecd0"
     }
   ],
   "compatibilityPorts": [

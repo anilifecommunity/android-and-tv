@@ -48,6 +48,7 @@ internal class QuickJsSourceSession(
             require(timeoutMillis in 1..60_000)
             mutex.withLock {
                 check(!closed) { "Source session is closed" }
+                if (method in setOf(SourceMethod.ARTWORK, SourceMethod.SELECTED_LINK)) throw SourceMethodUnavailable(method)
                 if (method.capability?.let { it !in source.capabilities } == true) throw SourceMethodUnavailable(method)
                 coroutineScope {
                     operation = currentCoroutineContext().job
@@ -171,7 +172,7 @@ internal class QuickJsSourceSession(
     }
 
     private fun registration(): String {
-        val exports = SourceMethod.entries.filterNot { it == SourceMethod.ARTWORK }
+        val exports = SourceMethod.entries.filterNot { it in setOf(SourceMethod.ARTWORK, SourceMethod.SELECTED_LINK) }
             .flatMap { listOfNotNull(it.function, it.fallback) }.distinct()
             .joinToString(",") { "$it: typeof $it === 'function' ? $it : null" }
         return "__providers[${JsonPrimitive(source.sourceId)}] = {$exports}; null;"

@@ -29,6 +29,14 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         } catch (failure: Throwable) { kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { result.filters?.closeAndJoin() }; throw failure }
     }
 
+    /** Explicit selected-source lookup; a URL is never promoted to a canonical title ID. */
+    suspend fun selectedLink(owner: String, route: String, url: String, expectedProfile: String): SourceMediaItem? =
+        read(owner, route, SourceMethod.SELECTED_LINK, buildJsonArray { add(url) }, expectedProfile = expectedProfile) { origin, value ->
+            val items = decodeSourceMediaPage(origin, value).items
+            require(items.size <= 1)
+            items.singleOrNull()
+        }
+
     private suspend fun filterAuthority(owner: String, filters: SourceCatalogFilterSelection?, expectedProfile: String?): SourceResourceAuthority? {
         if (filters == null) return null
         filters.snapshot.validate()

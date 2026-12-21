@@ -137,6 +137,8 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                     else if (state.homeSections.size > 1) MidnightQuietAction("Catalogue: ${state.homeSection?.label ?: "Choose"}",
                         { homePicker = true }, enabled = !state.busy)
                     MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
+                    if (source.identity.startsWith("kotatsu:") && state.query.trim().startsWith("https://", ignoreCase = true))
+                        MidnightQuietAction("Open pasted link", vm::openPastedLink, enabled = !state.busy)
                     if (source.identity.startsWith("kotatsu:") || source.identity.startsWith("mihon:")) MidnightQuietAction(if (state.filters == null) "Filters" else "Filters (applied)",
                         { filtersOpen = true; vm.loadFilters() }, enabled = !state.busy && !state.filtersLoading)
                 }
