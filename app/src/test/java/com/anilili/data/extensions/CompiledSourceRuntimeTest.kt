@@ -271,6 +271,26 @@ class CompiledSourceRuntimeTest {
         assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
     }
 
+    @Test fun actualSettingsIntrospectionClosesTheParserWhileTheOriginalSettingsAdmissionStaysHeld() = runBlocking<Unit> {
+        val owner = metadata().ownerKey
+        val installed = runtime.load(profile, owner)!!
+        val admission = controller.freezeForSettings()
+        val visit = runtime.openSettings(installed, transaction = { action ->
+            val choice = decisions.value.choice(owner)
+            check(profile == installed.profileId && choice.installed && choice.lifecycle == installed.installation.lifecycle)
+            action()
+        }, release = { admission.release() })
+        try {
+            assertEquals(listOf("domain"), visit.schema.fields.map { it.key })
+            assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
+            assertTrue(runCatching { SourceCatalogRepository(controller).search(owner, "settings-frozen", "query", 1) }.isFailure)
+            visit.save(buildJsonObject { put("domain", "mirror.example") })
+        } finally { visit.closeAndJoin() }
+        preferences.open(profile, owner).use { assertEquals("mirror.example", KotatsuSourceConfig(it, metadata().originalName).get(
+            org.koitharu.kotatsu.parsers.config.ConfigKey.Domain("books.example"))) }
+        assertEquals(1, SourceCatalogRepository(controller).search(owner, "settings-released", "query", 1).items.size)
+    }
+
     private suspend fun readerPages(): List<SourcePageImage> {
         val catalogue = SourceCatalogRepository(controller); val owner = metadata().ownerKey
         val item = catalogue.search(owner, "reader-fixture", "query", 1).items.single()

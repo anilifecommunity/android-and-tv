@@ -98,6 +98,41 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
 
     fun prepare(installed: CompiledInstalledSource): SourceSession = Session(installed)
 
+    /** Caller holds the existing controller settings admission; only the selected parser is read. */
+    suspend fun openSettings(installed: CompiledInstalledSource,
+        transaction: suspend (suspend () -> Unit) -> Unit, release: suspend () -> Unit): CompiledSourceSettingsVisit {
+        var owner: NativeSourcePreferences.NativePreferenceContext? = null
+        var context: KotatsuLoaderContext? = null
+        var pending: CompiledSourceSettingsVisit? = null
+        try { return withContext(Dispatchers.IO) { withTimeout(15_000) {
+            current(installed)
+            val privateOwner = preferences.open(installed.profileId, installed.source.ownerKey, NativePreferencePurpose.USER_SETTINGS).also { owner = it }
+            check(privateOwner.stamp().configurationRevision == installed.configurationRevision)
+            val compiled = compiledCatalogue()
+            val source = compiled.source(installed.source.metadata.originalName)
+            val privateContext = KotatsuLoaderContext(privateOwner, source, compiled.bundleForHost(), userAgent(), conservativeMemory).also { context = it }
+            val parser = parserFactory(privateContext, source)
+            val keys = mutableListOf<org.koitharu.kotatsu.parsers.config.ConfigKey<*>>()
+            parser.onCreateConfig(keys)
+            current(installed); privateContext.requireCurrent()
+            // The supplied existing install-choice transaction owns lifecycle/profile admission.
+            // Do not re-enter its DataStore edit from an installation lookup during that batch.
+            val visit = CompiledSourceSettingsVisit(privateOwner, source.name, keys,
+                { preferences.requireActiveProfile(installed.profileId) }, transaction, release).also { pending = it }
+            // Editing needs only the encrypted owner, never a live parser/script/network context.
+            privateContext.closeAndJoin(); context = null
+            currentCoroutineContext().ensureActive()
+            visit
+        } } } catch (failure: Throwable) {
+            withContext(NonCancellable) {
+                try { context?.closeAndJoin() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+                try { pending?.closeAndJoin() ?: owner?.close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            }
+            if (failure is NotImplementedError) throw SourceMethodUnavailable(SourceMethod.SETTINGS)
+            throw failure
+        }
+    }
+
     private class OwnedCall(var context: NativeSourcePreferences.NativePreferenceContext? = null,
         var lease: KotatsuSourceExecution.Lease? = null)
 

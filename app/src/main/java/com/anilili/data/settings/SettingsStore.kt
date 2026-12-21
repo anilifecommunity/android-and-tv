@@ -2274,6 +2274,21 @@ object SettingsStore {
         }
     }
 
+    /** Hold the existing install-choice transaction through an encrypted source settings batch. */
+    internal suspend fun <T> withCompiledSourceInstalled(owner: String, expectedLifecycle: Long, expectedProfile: String,
+        action: suspend () -> T): T {
+        require(EXTENSION_HASH.matches(owner))
+        awaitLoaded()
+        var result: Result<T>? = null
+        store.edit { prefs ->
+            check(expectedProfile == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Bundled source profile changed" }
+            val choice = requireNotNull(decodeCompiledSourceChoices(prefs[COMPILED_SOURCE_CHOICES])).choice(owner)
+            check(choice.installed && choice.lifecycle == expectedLifecycle) { "Bundled source installation changed" }
+            result = Result.success(action())
+        }
+        return requireNotNull(result).getOrThrow()
+    }
+
     internal suspend fun setExtensionSourceEnabled(ownerKey: String, enabled: Boolean) {
         require(EXTENSION_HASH.matches(ownerKey))
         awaitLoaded()
