@@ -20,6 +20,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.koitharu.kotatsu.parsers.model.MangaPage
+import org.koitharu.kotatsu.parsers.model.MangaTag
+import org.koitharu.kotatsu.parsers.model.MangaListFilterOptions
+import org.koitharu.kotatsu.parsers.model.MangaListFilterCapabilities
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -289,6 +292,36 @@ class CompiledSourceRuntimeTest {
         preferences.open(profile, owner).use { assertEquals("mirror.example", KotatsuSourceConfig(it, metadata().originalName).get(
             org.koitharu.kotatsu.parsers.config.ConfigKey.Domain("books.example"))) }
         assertEquals(1, SourceCatalogRepository(controller).search(owner, "settings-released", "query", 1).items.size)
+    }
+
+    @OptIn(org.koitharu.kotatsu.parsers.InternalParsersApi::class)
+    @Test fun filterSnapshotsUseActualControllerAuthorityAndCannotCrossAChangedWindowOrRestoreBarrier() = runBlocking<Unit> {
+        val calls = mutableListOf<Pair<Int, Set<String>>>()
+        configure = { api ->
+            api.filterCapabilities = MangaListFilterCapabilities(isMultipleTagsSupported = true, isSearchSupported = true, isSearchWithFiltersSupported = true)
+            api.options = MangaListFilterOptions(availableTags = setOf(MangaTag("Action", "action", api.source), MangaTag("Romance", "romance", api.source)))
+            api.getListOverride = { offset, _, filter -> calls += offset to filter.tags.map { it.key }.toSet(); api.rows }
+        }
+        val owner = metadata().ownerKey; val catalogue = SourceCatalogRepository(controller)
+        val options = catalogue.filters(owner, "filter-fixture", profile)
+        try {
+            assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
+            val selection = options.select(buildJsonObject { put("tags", buildJsonArray { add("action") }) }, "query")
+            val page = catalogue.search(owner, "filter-fixture", "query", 1, filters = selection)
+            val next = catalogue.search(owner, "filter-fixture", "query", 2, continuation = page.continuation, filters = selection)
+            assertEquals(2, next.continuation!!.rawOffset)
+            assertEquals(listOf(0 to setOf("action"), 1 to setOf("action")), calls)
+            val changed = options.select(buildJsonObject { put("tags", buildJsonArray { add("romance") }) }, "query")
+            assertTrue(runCatching { catalogue.search(owner, "filter-fixture", "query", 2, continuation = page.continuation, filters = changed) }.isFailure)
+            assertEquals(2, calls.size)
+            val other = inventory.sources.first { !it.broken && it.ownerKey != owner }
+            assertTrue(runCatching { catalogue.search(other.ownerKey, "filter-fixture", "query", 1, filters = selection) }.isFailure)
+            controller.pauseForProfileSwitch { preferences.pause() }
+            preferences.resume(); controller.resumeAfterFailedProfileSwitch()
+            assertTrue(runCatching { catalogue.search(owner, "filter-fixture", "query", 1, filters = selection) }.isFailure)
+            assertEquals(2, calls.size)
+        } finally { options.close() }
+        catalogue.filters(owner, "filter-fixture", profile).close()
     }
 
     private suspend fun readerPages(): List<SourcePageImage> {

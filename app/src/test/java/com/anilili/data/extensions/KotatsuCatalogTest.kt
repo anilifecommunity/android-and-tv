@@ -28,7 +28,7 @@ class KotatsuCatalogTest {
     private fun provider(type: ContentType = ContentType.MANGA, name: String = "FIXTURE") =
         object : ParserMangaSource(name, "Fixture", "en", type, false) {}
     internal class Api(override val source: ParserMangaSource) : MangaParser {
-        override val availableSortOrders = setOf(SortOrder.POPULARITY, SortOrder.UPDATED, SortOrder.RELEVANCE)
+        override var availableSortOrders = setOf(SortOrder.POPULARITY, SortOrder.UPDATED, SortOrder.RELEVANCE)
         override val searchQueryCapabilities: MangaSearchQueryCapabilities get() = error("Legacy query must not run")
         override var filterCapabilities = MangaListFilterCapabilities(isSearchSupported = true)
         override val config = object : MangaSourceConfig { override fun <T> get(key: ConfigKey<T>) = key.defaultValue }
@@ -42,6 +42,8 @@ class KotatsuCatalogTest {
         var pageUrlOverride: (suspend (MangaPage) -> String)? = null
         var interceptorOverride: ((Interceptor.Chain) -> Response)? = null
         var headers = Headers.Builder().build()
+        var options = MangaListFilterOptions()
+        var seenFilter: MangaListFilter? = null
         var details: ((Manga) -> Manga) = { it.copy(description = "Fresh details", chapters = listOf(
             MangaChapter(Long.MIN_VALUE, null, 12.5f, 2, "opaque:chapter", "Team", 0, "English", source))) }
         fun manga(id: Long = 9007199254740993L) = Manga(id, "Original", emptySet(), "/original", "https://books.example/original",
@@ -49,12 +51,13 @@ class KotatsuCatalogTest {
         override suspend fun getList(query: MangaSearchQuery): List<Manga> = error("Legacy query must not run")
         override suspend fun getList(offset: Int, order: SortOrder, filter: MangaListFilter): List<Manga> {
             seenOffset = offset; seenOrder = order; seenQuery = filter.query
+            seenFilter = filter
             return getListOverride?.invoke(offset, order, filter) ?: rows
         }
         override suspend fun getDetails(manga: Manga) = details(manga)
         override suspend fun getPages(chapter: MangaChapter): List<MangaPage> = pagesOverride?.invoke(chapter) ?: error("Catalogue must not fetch pages")
         override suspend fun getPageUrl(page: MangaPage): String = pageUrlOverride?.invoke(page) ?: error("Catalogue must not resolve images")
-        override suspend fun getFilterOptions() = MangaListFilterOptions()
+        override suspend fun getFilterOptions() = options
         override suspend fun getFavicons(): Favicons = error("No favicon request")
         override fun onCreateConfig(keys: MutableCollection<ConfigKey<*>>) { keys += configKeyDomain }
         override suspend fun getRelatedManga(seed: Manga): List<Manga> = error("Related catalogue is demand-owned")

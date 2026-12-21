@@ -24,7 +24,7 @@ internal class KotatsuSourceDescription(val metadata: KotatsuSourceMetadata,
     override val humanLanguages = listOf(metadata.locale.ifBlank { "und" })
     // Stable image kind: a source's format/label update cannot transfer canonical title identities.
     override val contentKinds = setOf(MediaKind.MANGA)
-    override val capabilities = setOf("search", "detail", "chapters", "pages", "settings")
+    override val capabilities = setOf("search", "detail", "chapters", "pages", "settings", "filters")
     override val visibility = if (metadata.contentType == "HENTAI") "adult" else "unknown-conservative"
     val ownerKey = metadata.ownerKey
     val format = when (metadata.contentType) {
@@ -45,7 +45,7 @@ internal fun kotatsuHomeId(order: SortOrder) = extensionSha256(extensionCanonica
 }))
 
 internal suspend fun kotatsuCall(api: MangaParser, source: KotatsuSourceDescription,
-    method: SourceMethod, arguments: JsonArray): JsonElement {
+    method: SourceMethod, arguments: JsonArray, filters: SourceCatalogFilterSelection? = null): JsonElement {
     require(api.source.name == source.metadata.originalName)
     val orders = api.availableSortOrders.toList().also { require(it.isNotEmpty() && it.size <= 32) }
     val homeOrders = orders.filterNot { it == SortOrder.RELEVANCE }.ifEmpty { orders }
@@ -66,10 +66,11 @@ internal suspend fun kotatsuCall(api: MangaParser, source: KotatsuSourceDescript
             val offset = opts["offset"]?.extensionInteger(0, 3_000_000)?.toInt()
                 ?: 0.also { require(page == 1) { "Comics offset continuation is required" } }
             if (query.isNotEmpty() && !api.filterCapabilities.isSearchSupported) throw SourceMethodUnavailable(SourceMethod.SEARCH)
-            val order = if (method == SourceMethod.SEARCH) orders.firstOrNull { it == SortOrder.RELEVANCE } ?: orders.first()
+            val applied = filters?.snapshot?.resolve(api, filters, query)
+            val order = applied?.first ?: if (method == SourceMethod.SEARCH) orders.firstOrNull { it == SortOrder.RELEVANCE } ?: orders.first()
                 else opts.sourceText("section", 64)?.let { id -> requireNotNull(homeOrders.firstOrNull { kotatsuHomeId(it) == id }) }
                     ?: homeOrders.first()
-            val raw = api.getList(offset, order, MangaListFilter(query = query.takeIf { it.isNotEmpty() }))
+            val raw = api.getList(offset, order, applied?.second ?: MangaListFilter(query = query.takeIf { it.isNotEmpty() }))
             require(raw.size <= 300) { "Comics catalogue page limit" }
             buildJsonObject {
                 put("hasMore", raw.isNotEmpty())

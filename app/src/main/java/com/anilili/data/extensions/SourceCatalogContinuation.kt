@@ -5,10 +5,10 @@ import kotlinx.serialization.json.add
 
 /** An ephemeral catalogue window, never a portable locator or a source's mutable page counter. */
 internal class SourceCatalogRequest(val owner: String, val route: String, val method: SourceMethod,
-    query: String, category: String, sectionId: String?) {
+    query: String, category: String, sectionId: String?, filters: String? = null) {
     init { require(method == SourceMethod.SEARCH || method == SourceMethod.POPULAR) }
     val fingerprint = extensionSha256(buildJsonArray {
-        add(owner); add(route); add(method.name); add(query); add(category); add(sectionId)
+        add(owner); add(route); add(method.name); add(query); add(category); add(sectionId); add(filters)
     }.toString().toByteArray(Charsets.UTF_8))
     override fun toString() = "SourceCatalogRequest"
 }

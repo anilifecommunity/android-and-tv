@@ -147,6 +147,13 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
             }
 
         override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation {
+            if (method == SourceMethod.FILTERS) {
+                var pending: KotatsuCatalogFilters? = null
+                try { return execute(method, arguments, timeoutMillis) { execution, _ ->
+                    KotatsuCatalogFilters.load(installed, execution.parser).also { pending = it }
+                }.let { SourceInvocation.Filters(it) } }
+                catch (failure: Throwable) { pending?.close(); throw failure }
+            }
             if (method !in setOf(SourceMethod.PAGES, SourceMethod.ARTWORK)) return SourceInvocation.Json(call(method, arguments, timeoutMillis))
             var pending: KotatsuImageChapter? = null
             try {
@@ -167,6 +174,17 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
                     }
                 }.let { SourceInvocation.NativeImages(it) }
             } catch (failure: Throwable) { withContext(NonCancellable) { pending?.closeAndJoin() }; throw failure }
+        }
+
+        override suspend fun invokeFiltered(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
+            filters: SourceCatalogFilterSelection?): SourceInvocation {
+            if (filters == null) return invoke(method, arguments, timeoutMillis)
+            require(method in setOf(SourceMethod.SEARCH, SourceMethod.POPULAR) && filters.snapshot.belongsTo(installed))
+            filters.snapshot.validate()
+            return execute(method, arguments, timeoutMillis) { execution, _ ->
+                SourceInvocation.Json(kotatsuCall(execution.parser, installed.source, method, arguments, filters)
+                    .also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) })
+            }.also { filters.snapshot.validate() }
         }
 
         private suspend fun <T> execute(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
