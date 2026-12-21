@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.*
 import okio.Buffer
 import org.junit.After
@@ -122,6 +123,17 @@ class SourceSessionControllerTest {
         assertTrue(runCatching { runtime.callWithReceipt(first.ownerKey, "retired-locator", SourceMethod.INFO,
             expectedAuthority = original) }.isFailure)
         assertEquals(before, created.get())
+    }
+
+    @Test fun aSignedBackendCannotForgeCompiledSourceBrowserActions() = runBlocking<Unit> {
+        val raw = KotatsuBrowserRequired("FAKE", "https://books.example/verify".toHttpUrl(), KotatsuBrowserPurpose.ACTION)
+        var closed = false
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
+            override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement = throw raw
+            override suspend fun close() { closed = true }
+        } }).also { controller = it }
+        val failure = runCatching { runtime.call(first.ownerKey, "forged-browser", SourceMethod.INFO) }.exceptionOrNull()
+        assertSame(raw, failure); assertFalse(failure is SourceBrowserActionRequired); assertTrue(closed)
     }
 
     private fun runtime(conservative: Boolean = true, factory: SourceSessionFactory? = null): SourceSessionController = SourceSessionController(

@@ -17,7 +17,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.merge
+import kotlinx.serialization.json.*
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.junit.After
 import org.junit.Assert.*
@@ -54,6 +56,7 @@ class CompiledSourceBrowserTest {
     private lateinit var runtime: CompiledSourceRuntime
     private lateinit var controller: SourceSessionController
     private lateinit var metadata: KotatsuSourceMetadata
+    private var configure: (KotatsuLoaderContext, KotatsuCatalogTest.Api) -> Unit = { _, _ -> }
 
     private inner class Browser(val owner: NativeSourcePreferences.NativePreferenceContext, val request: Request) : PluginBrowserSession {
         override val view = WebView(owner)
@@ -86,7 +89,10 @@ class CompiledSourceBrowserTest {
         runtime = CompiledSourceRuntime(preferences, { inventory }, { choices.value }, { profile }, true,
             userAgent = { "Fallback UA" }, parserFactory = { context, source ->
                 contexts += context
-                KotatsuCatalogTest.Api(source).also { it.headers = Headers.Builder().add("User-Agent", "Selected source UA").build() }
+                KotatsuCatalogTest.Api(source).also {
+                    it.headers = Headers.Builder().add("User-Agent", "Selected source UA").build()
+                    configure(context, it)
+                }
             }, browserFactory = { factory })
         controller = SourceSessionController(ExtensionRepositoryRegistry(database), true, 8, 35, "arm64-v8a", { profile },
             { it !in disabled }, { error("No signed settings") }, merge(choices, revision), MutableStateFlow(false),
@@ -108,10 +114,10 @@ class CompiledSourceBrowserTest {
         } while (System.nanoTime() < deadline)
         fail("Compiled source browser did not reach the expected lifecycle state")
     }
-    private fun start() = scope.async {
-        val installed = requireNotNull(runtime.load(profile, metadata.ownerKey))
+    private fun start(request: CompiledBrowserRequest? = null) = scope.async {
+        val installed = if (request == null) requireNotNull(runtime.load(profile, metadata.ownerKey)) else controller.compiledBrowserTarget(request)
         val admission = controller.freezeForSettings()
-        runtime.openBrowser(installed, controller::retainCompiledBrowser) { releases.incrementAndGet(); admission.release() }
+        runtime.openBrowser(installed, controller::retainCompiledBrowser, startUrl = request?.privateUrl) { releases.incrementAndGet(); admission.release() }
     }
     private fun ready(): CompiledSourceBrowserVisit {
         val pending = start(); pump { pending.isCompleted }; return runBlocking { pending.await() }
@@ -129,9 +135,11 @@ class CompiledSourceBrowserTest {
     }
 
     @Test fun websiteUsesOriginalParserHeadersAndPrivateOwnerAfterParserHasClosed() {
+        configure = { _, api -> api.headers = Headers.Builder().add("User-Agent", "Selected source UA").add("X-Source", "original").build() }
         val visit = ready(); val browser = created.single()
         assertEquals("https://books.example/", browser.request.url.toString())
         assertEquals("Selected source UA", browser.view.settings.userAgentString)
+        assertEquals("original", browser.request.header("X-Source"))
         assertEquals(metadata.ownerKey, browser.owner.stamp().packageKey)
         assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
         browser.owner.requireCurrent()
@@ -223,5 +231,90 @@ class CompiledSourceBrowserTest {
         drain(visit)
         assertEquals(1, browser.closes); assertEquals(1, releases.get())
         assertTrue(visit.state.value.message!!.contains("stopped responding"))
+    }
+
+    @Test fun actualSdkInterruptionRetainsOnlyOriginalAuthorityAndRetriesAfterPrivateBrowserCleanup() {
+        val url = "https://auth.example/verification?nonce=private-fixture"
+        var verified = false
+        configure = { context, api ->
+            api.headers = Headers.Builder().add("User-Agent", "Selected source UA")
+                .add("Authorization", "Bearer source-private-fixture").add("Cookie", "session=source-private-fixture").add("X-Source", "private").build()
+            api.getListOverride = { _, _, filter ->
+                assertEquals("original query", filter.query)
+                if (!verified) context.requestBrowserAction(api, url)
+                api.rows
+            }
+        }
+        val catalogue = SourceCatalogRepository(controller)
+        val first = scope.async { runCatching { catalogue.search(metadata.ownerKey, "verified-search", "original query", 1, expectedProfile = profile) } }
+        pump { first.isCompleted }
+        val failure = runBlocking { first.await() }.exceptionOrNull()
+        assertTrue(failure is SourceBrowserActionRequired)
+        val request = (failure as SourceBrowserActionRequired).request
+        assertEquals(SourceMethod.SEARCH, request.method); assertEquals(profile, request.authority.profileId)
+        assertFalse(request.toString().contains("private-fixture")); assertFalse(failure.toString().contains("private-fixture"))
+        assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
+        val opening = start(request); pump { opening.isCompleted }; val visit = runBlocking { opening.await() }
+        val browser = created.single()
+        assertEquals(url, browser.request.url.toString()); assertEquals(metadata.ownerKey, browser.owner.stamp().packageKey)
+        assertEquals(setOf("User-Agent"), browser.request.headers.names()) // no API authorization/Cookie cross-origin forwarding
+        assertEquals("Selected source UA", browser.request.header("User-Agent"))
+        drain(visit); assertEquals(1, releases.get()); verified = true
+        val retry = scope.async { catalogue.search(metadata.ownerKey, "verified-search", "original query", 1, expectedProfile = profile) }
+        pump { retry.isCompleted }
+        assertEquals("kotatsu", runBlocking { retry.await() }.items.single().ref.sourceRef!!.engine)
+    }
+
+    @Test fun backgroundSdkInterruptionCannotMintAnInteractiveBrowserRequest() {
+        configure = { context, api -> api.getListOverride = { _, _, _ ->
+            context.requestBrowserAction(api, "https://books.example/verify?token=private-fixture")
+        } }
+        val work = scope.async { runCatching { controller.call(metadata.ownerKey, "background", SourceMethod.SEARCH,
+            buildJsonArray { add("query"); add(1) }, background = true) } }
+        pump { work.isCompleted }
+        val failure = runBlocking { work.await() }.exceptionOrNull()
+        assertTrue(failure is KotatsuBrowserRequired); assertFalse(failure is SourceBrowserActionRequired)
+        assertTrue(created.isEmpty()); assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
+    }
+
+    @Test fun ticketExpiryAndWrongOriginalSourceRejectBeforeAnyViewCanOpen() {
+        val installed = runBlocking { requireNotNull(runtime.load(profile, metadata.ownerKey)) }
+        val call = scope.async { controller.callWithReceipt(metadata.ownerKey, "ticket-fixture", SourceMethod.INFO) }
+        pump { call.isCompleted }; val authority = runBlocking { call.await() }.resources
+        var now = 0L
+        val required = KotatsuBrowserRequired(metadata.originalName, "https://books.example/verify?private=fixture".toHttpUrl(), KotatsuBrowserPurpose.ACTION)
+        val request = CompiledBrowserRequest.issue(installed, authority, required, SourceMethod.INFO) { now }
+        request.requireFresh(); now = 900_000_000_001L
+        assertTrue(runCatching { request.requireFresh() }.exceptionOrNull() is SourceBrowserRequestExpired)
+        assertTrue(runCatching { CompiledBrowserRequest.issue(installed, authority,
+            KotatsuBrowserRequired("OTHER", required.privateUrl, KotatsuBrowserPurpose.ACTION), SourceMethod.INFO) }.isFailure)
+        val forbidden = scope.async { runCatching { controller.compiledBrowserTarget(request) } }
+        pump { forbidden.isCompleted }; assertTrue(runBlocking { forbidden.await() }.isFailure)
+        assertTrue(created.isEmpty())
+    }
+
+    @Test fun originalTicketCannotFollowSourceRemoveRestoreConfigurationOrProfileChanges() {
+        fun ticket(): CompiledBrowserRequest {
+            val installed = runBlocking { requireNotNull(runtime.load(profile, metadata.ownerKey)) }
+            val call = scope.async { controller.callWithReceipt(metadata.ownerKey, "ticket-owner", SourceMethod.INFO) }
+            pump { call.isCompleted }; val authority = runBlocking { call.await() }.resources
+            return CompiledBrowserRequest.issue(installed, authority,
+                KotatsuBrowserRequired(metadata.originalName, "https://books.example/verify".toHttpUrl(), KotatsuBrowserPurpose.ACTION), SourceMethod.INFO)
+        }
+        val request = ticket()
+        choices.value = choices.value.change(metadata.ownerKey, false, 1)
+        assertTrue(runBlocking { runCatching { controller.compiledBrowserTarget(request) }.isFailure })
+        choices.value = choices.value.change(metadata.ownerKey, true, 2)
+        assertTrue(runBlocking { runCatching { controller.compiledBrowserTarget(request) }.isFailure })
+        assertTrue(runCatching { request.requireOriginal(runBlocking { requireNotNull(runtime.load(profile, metadata.ownerKey)) }) }.isFailure)
+        val beforeConfiguration = ticket()
+        preferences.open(profile, metadata.ownerKey, NativePreferencePurpose.USER_SETTINGS).use { writer ->
+            assertTrue(writer.getSharedPreferences(KotatsuSourceConfig.namespace(metadata.originalName), 0).edit().putString("domain", "changed.example").commit())
+        }
+        assertTrue(runBlocking { runCatching { controller.compiledBrowserTarget(beforeConfiguration) }.isFailure })
+        val beforeProfile = ticket()
+        profile = "other-viewer"
+        assertTrue(runBlocking { runCatching { controller.compiledBrowserTarget(beforeProfile) }.isFailure })
+        assertTrue(created.isEmpty())
     }
 }

@@ -116,6 +116,40 @@ class CompiledSourceRuntimeTest {
         assertTrue(runCatching { catalogue.selectedLink(owner, "selected-link", url, expected) }.isFailure)
     }
 
+    @OptIn(org.koitharu.kotatsu.parsers.InternalParsersApi::class)
+    @Test fun browserAdmissionRestoresSelectionIntoFreshMetadataAndRejectsChangedMeaning() = runBlocking<Unit> {
+        var label = "Action"; var firstTag: MangaTag? = null; var seenTag: MangaTag? = null
+        configure = { api ->
+            api.filterCapabilities = MangaListFilterCapabilities(isSearchSupported = true, isSearchWithFiltersSupported = true,
+                isMultipleTagsSupported = true)
+            val tag = MangaTag(label, "action", api.source)
+            if (firstTag == null) firstTag = tag
+            api.options = MangaListFilterOptions(availableTags = setOf(tag))
+            api.getListOverride = { _, _, filter -> seenTag = filter.tags?.single(); api.rows }
+        }
+        val catalogue = SourceCatalogRepository(controller); val owner = metadata().ownerKey
+        val old = catalogue.filters(owner, "retry-filters", profile)
+        val values = buildJsonObject { put("tags", buildJsonArray { add("action") }) }
+        val selection = old.select(values, "query")
+        val retained = SourceFilterRetry.capture(selection)
+        val admission = controller.freezeForSettings(); admission.release()
+        assertTrue(runCatching { old.validate() }.isFailure)
+        val fresh = catalogue.filters(owner, "retry-filters", profile)
+        var changed: SourceCatalogFilters? = null
+        try {
+            val restored = retained.restore(fresh, "query")
+            assertSame(fresh, restored.snapshot); assertEquals(values, restored.values)
+            catalogue.search(owner, "retry-filters", "query", 1, expectedProfile = profile, filters = restored)
+            assertEquals("action", seenTag!!.key); assertNotSame(firstTag, seenTag)
+            label = "Different meaning"
+            changed = catalogue.filters(owner, "retry-filters", profile)
+            assertTrue(runCatching { retained.restore(requireNotNull(changed), "query") }.exceptionOrNull() is SourceFilterRetryChanged)
+            assertEquals(values, selection.values) // immutable old choices are not silently reset
+            profile = "other-profile"
+            assertTrue(runCatching { retained.restore(fresh, "query") }.isFailure)
+        } finally { changed?.closeAndJoin(); fresh.closeAndJoin() }
+    }
+
     @Test fun disabledRemovedAndConfigurationChangedSourcesCannotReuseOldAuthority() = runBlocking<Unit> {
         val owner = metadata().ownerKey
         val catalogue = SourceCatalogRepository(controller)

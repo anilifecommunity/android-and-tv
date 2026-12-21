@@ -27,6 +27,9 @@ internal fun SourceFiltersDialog(options: SourceCatalogFilters?, applied: Source
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         failure?.let { MidnightInlineNotice(it) }
         message?.let { MidnightInlineNotice(it) }
+        if (options != null && (values.keys.any { key -> options.schema.fields.none { it.key == key } } ||
+            options.schema.fields.any { field -> values[field.key]?.let { field.value(it) != it } == true }))
+            MidnightInlineNotice("Some previous selections are no longer available. Choose current options or Reset before applying.")
         if (options?.schema?.skipped?.let { it > 0 } == true)
             MidnightInlineNotice("Some source controls cannot be displayed. Their original defaults are preserved.")
         if (options != null && options.schema.fields.isEmpty()) Text("This source has no additional catalogue filters.")

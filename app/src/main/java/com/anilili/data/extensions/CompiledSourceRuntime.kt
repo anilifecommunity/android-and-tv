@@ -6,6 +6,8 @@ import com.lagradost.cloudstream3.PluginBrowserFactory
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
+import okhttp3.HttpUrl
+import okhttp3.Headers
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -104,6 +106,7 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
     fun prepare(installed: CompiledInstalledSource): SourceSession = Session(installed)
 
     suspend fun openBrowser(installed: CompiledInstalledSource, register: suspend (CompiledSourceBrowserVisit) -> Unit,
+        startUrl: HttpUrl? = null,
         release: suspend () -> Unit): CompiledSourceBrowserVisit {
         var owner: NativeSourcePreferences.NativePreferenceContext? = null
         var context: KotatsuLoaderContext? = null
@@ -118,9 +121,13 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
             val privateContext = KotatsuLoaderContext(privateOwner, source, compiled.bundleForHost(), agent, conservativeMemory,
                 factory).also { context = it }
             val parser = parserFactory(privateContext, source).also { privateContext.bindParser(it) }
-            val address = (parser.domain.toHttpUrlOrNull() ?: "https://${parser.domain}".toHttpUrl()).also(::requireSourceUrl)
+            val domain = (parser.domain.toHttpUrlOrNull() ?: "https://${parser.domain}".toHttpUrl()).also(::requireSourceUrl)
+            val address = (startUrl ?: domain).also(::requireSourceUrl)
             val headers = parser.getRequestHeaders()
-            val request = Request.Builder().url(address).headers(headers).get().build()
+            // A separate sign-in origin must not inherit source API authorization/explicit Cookie headers.
+            val initialHeaders = if (address.host == domain.host && address.port == domain.port) headers
+                else Headers.Builder().add("User-Agent", headers["User-Agent"] ?: agent).build()
+            val request = Request.Builder().url(address).headers(initialHeaders).get().build()
             privateContext.closeAndJoin(); context = null // no parser/script/network held during human interaction
             current(installed); privateOwner.requireCurrent()
             val visit = CompiledSourceBrowserVisit(installed, privateOwner, factory, request, headers["User-Agent"] ?: agent,
