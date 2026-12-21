@@ -52,6 +52,7 @@ internal data class SourceBrowseState(
     val query: String = "", val submittedQuery: String = "", val items: List<SourceMediaItem> = emptyList(),
     val homeSections: List<SourceHomeSection> = emptyList(), val homeSection: SourceHomeSection? = null,
     val page: Int = 0, val more: Boolean = false, val busy: Boolean = false,
+    val continuation: SourceCatalogContinuation? = null,
     val detailsOpen: Boolean = false, val detail: SourceMediaDetail? = null, val units: List<SourceMediaUnit>? = null,
     val audioCategory: String? = null,
     val reconnecting: Boolean = false,
@@ -80,6 +81,7 @@ internal fun SourceBrowseState.withPage(result: SourceMediaPage, number: Int, hi
     val sourceHasMore = result.hasMore ?: result.items.isNotEmpty()
     val hiddenUnclassified = hideAdult && result.items.any { it.isAdult == null && (selection == null || selection.matches(it.ref)) }
     return copy(items = merged.take(2000), page = number, more = sourceHasMore && !limited && number < 10_000,
+        continuation = result.continuation.takeIf { sourceHasMore && !limited && number < 10_000 },
         message = when {
             limited && sourceHasMore -> "Narrow your search to see additional results."
             hiddenUnclassified -> "Some titles have no age classification and are hidden by your content filter. Review your content settings if you want to include unclassified titles."
@@ -267,12 +269,15 @@ internal class SourceBrowseViewModel(private val owner: String,
                 _state.value.video?.let { videoProgress.release(it) }
                 _state.value.imageReader?.close()
                 _state.value.reader?.images?.close()
-                _state.update { it.copy(items = emptyList(), page = 0, more = false, detailsOpen = false, detail = null, units = null,
+                _state.update { it.copy(items = emptyList(), page = 0, more = false, continuation = null, detailsOpen = false, detail = null, units = null,
                     audioCategory = null,
                     reader = null, imageReader = null, video = null, submittedQuery = query) }
             }
             val category = if (SettingsStore.preferDub.value) "dub" else "sub"
-            val result = if (query.isNotEmpty()) catalogue.search(owner, route, query, number, category) else {
+            val continuation = _state.value.continuation.takeIf { number > 1 }
+            // Sources without POPULAR keep their SEARCH window for subsequent empty-query pages.
+            val result = if (query.isNotEmpty() || continuation?.method == SourceMethod.SEARCH)
+                catalogue.search(owner, route, query, number, category, continuation, snapshot.first) else {
                 val sections = if (number == 1) {
                     try { catalogue.homeSections(owner, route) }
                     catch (_: SourceMethodUnavailable) { emptyList() }
@@ -280,8 +285,8 @@ internal class SourceBrowseViewModel(private val owner: String,
                 if (!current(epoch, snapshot)) return@launch
                 val section = sections.firstOrNull { it.id == sectionId } ?: sections.firstOrNull()
                 _state.update { it.copy(homeSections = sections, homeSection = section) }
-                try { catalogue.popular(owner, route, number, category, section) }
-                catch (_: SourceMethodUnavailable) { catalogue.search(owner, route, "", number, category) }
+                try { catalogue.popular(owner, route, number, category, section, snapshot.first, continuation) }
+                catch (_: SourceMethodUnavailable) { catalogue.search(owner, route, "", number, category, continuation, snapshot.first) }
             }
             if (current(epoch, snapshot)) {
                 resultStamp = snapshot

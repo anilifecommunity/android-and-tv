@@ -13,7 +13,8 @@ internal class SourceMediaItem(val profileId: String, val configurationSha256: S
     override fun toString(): String = "SourceMediaItem"
 }
 
-internal class SourceMediaPage(val items: List<SourceMediaItem>, val hasMore: Boolean?)
+internal class SourceMediaPage(val items: List<SourceMediaItem>, val hasMore: Boolean?,
+    val continuation: SourceCatalogContinuation? = null)
 internal class SourceCastMember(val name: String, val role: String?, val image: SourcePageImage?,
     val voiceActor: String?, val voiceImage: SourcePageImage?) {
     override fun toString(): String = "SourceCastMember"

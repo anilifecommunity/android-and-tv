@@ -47,6 +47,9 @@ class SourceSessionControllerTest {
         var count = 0;
         function getInfo(){return ++count}
         async function search(query, page, opts){
+            if (query === 'catalogue-offset-fixture') return {items:(page === 1 ? ['a','a','hidden'] : ['b']).map(function(id){
+                return {id:id,title:id+'-offset-'+opts.offset,url:'https://books.example/'+id,type:'novel',isAdult:id==='hidden'};
+            }),hasMore:true};
             if (query === 'catalogue-fixture') return {items:[{id:'book',title:'native-'+page+'-'+opts.category,
                 url:'https://books.example/book?sourceToken=private-fixture',type:'novel',cover:'https://images.example/cover'}],hasMore:true};
             var reply = await fetch(query);
@@ -228,6 +231,28 @@ class SourceSessionControllerTest {
         try { runtime.requireCurrent(result); fail("Stale configuration receipt accepted") } catch (_: IllegalStateException) { }
         profile = "another-profile"
         try { runtime.requireCurrent(result); fail("Stale profile receipt accepted") } catch (_: IllegalStateException) { }
+    }
+
+    @Test fun catalogueContinuationAdvancesByRawRowsAndRejectsChangedWindowOrAccountBeforeExecution() = runBlocking<Unit> {
+        val catalogue = SourceCatalogRepository(runtime())
+        val firstPage = catalogue.search(first.ownerKey, "offset-window", "catalogue-offset-fixture", 1, "sub")
+        val cursor = requireNotNull(firstPage.continuation)
+        assertEquals(3, firstPage.items.size)
+        assertEquals(1, firstPage.items.filter { it.isAdult == false }.distinctBy { it.ref.target }.size)
+        assertEquals(3, cursor.rawOffset)
+        val next = catalogue.search(first.ownerKey, "offset-window", "catalogue-offset-fixture", 2, "sub", cursor)
+        assertEquals("b-offset-3", next.items.single().title)
+        assertEquals(4, requireNotNull(next.continuation).rawOffset)
+        val before = created.get()
+        try { catalogue.search(first.ownerKey, "other-window", "catalogue-offset-fixture", 2, "sub", cursor); fail("Foreign window") }
+        catch (_: IllegalArgumentException) { }
+        configurations[first.baseUrl] = buildJsonObject { put("token", "changed-private-account") }
+        try { catalogue.search(first.ownerKey, "offset-window", "catalogue-offset-fixture", 2, "sub", cursor); fail("Stale configuration") }
+        catch (_: IllegalStateException) { }
+        profile = "other-profile"
+        try { catalogue.search(first.ownerKey, "offset-window", "catalogue-offset-fixture", 2, "sub", cursor); fail("Stale profile") }
+        catch (_: IllegalStateException) { }
+        assertEquals(before, created.get())
     }
 
     @Test fun typedCatalogueUsesNativeArgumentsAndCannotSendPrivateLocatorsToAnotherSourceOrProfile() = runBlocking<Unit> {
