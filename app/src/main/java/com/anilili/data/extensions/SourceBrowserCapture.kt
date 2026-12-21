@@ -89,7 +89,7 @@ internal class SourceBrowserCapture(private val owner: NativeSourcePreferences.N
                                 val captured = record(incoming)
                                 // Cookie ownership uses URL scope, not a fabricated POST body.
                                 browser.beforeRequest(cookieRequest(captured), relevant = false)
-                                if (config.urlPattern == null || config.urlPattern.containsMatchIn(captured.url)) {
+                                if (config.urlPattern?.containsMatchIn(captured.url) != false) {
                                     if (!events.trySend(captured).isSuccess) finished.completeExceptionally(IllegalStateException("Source browser request limit"))
                                 }
                                 null
@@ -100,7 +100,9 @@ internal class SourceBrowserCapture(private val owner: NativeSourcePreferences.N
                         @Deprecated("Deprecated in Android")
                         override fun shouldOverrideUrlLoading(view: WebView, next: String) = !allowed(operation, Uri.parse(next))
                         override fun onPageFinished(view: WebView, page: String) {
-                            if (config.pageScript != null && allowed(operation, Uri.parse(page))) view.evaluateJavascript(config.pageScript, null)
+                            config.pageScript?.let { script ->
+                                if (allowed(operation, Uri.parse(page))) view.evaluateJavascript(script, null)
+                            }
                         }
                     }
                 }
