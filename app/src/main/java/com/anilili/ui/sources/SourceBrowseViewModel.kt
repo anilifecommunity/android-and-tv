@@ -242,10 +242,16 @@ internal class SourceBrowseViewModel(private val owner: String,
         val request = ++filterGeneration; val snapshot = stamp()
         fun currentFilter() = visible.value && filterGeneration == request && stamp() == snapshot
         filterWork?.cancel()
-        _state.update { it.copy(filtersLoading = true, message = null) }
+        val previousDraft = _state.value.filterOptions?.takeIf { it !== _state.value.filters?.snapshot }
+        previousDraft?.close()
+        _state.update { it.copy(filterOptions = null, filtersLoading = true, message = null) }
         filterWork = viewModelScope.launch {
             var pending: SourceCatalogFilters? = null
             try {
+                // Free the previous draft's actual SDK slot before replacing it on low-memory
+                // devices; the separate applied window remains alive until Apply or Clear.
+                withContext(NonCancellable) { previousDraft?.closeAndJoin() }
+                currentCoroutineContext().ensureActive()
                 pending = catalogue.filters(owner, "$route:filters", snapshot.first ?: "default")
                 if (currentFilter()) {
                     val previous = _state.value.filterOptions
