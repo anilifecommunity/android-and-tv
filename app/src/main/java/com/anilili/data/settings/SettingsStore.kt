@@ -2416,8 +2416,14 @@ object SettingsStore {
         BACKUP_STRING_KEYS.forEach { key -> values[key.name]?.let {
             require(it is JsonPrimitive && it.isString) { "Invalid backup text preference" }
         } }
+        validateCompiledSourceBackup(values)
+    }
+
+    private fun validateCompiledSourceBackup(values: JsonObject) {
         values[COMPILED_SOURCE_CHOICES.name]?.let { value ->
-            require(decodeCompiledSourceChoices((value as JsonPrimitive).content) != null) { "Invalid bundled source choices" }
+            require(value is JsonPrimitive && value.isString && decodeCompiledSourceChoices(value.content) != null) {
+                "Invalid bundled source choices"
+            }
         }
     }
 
@@ -2429,6 +2435,9 @@ object SettingsStore {
     }
 
     internal fun applyRestoredSettings(prefs: MutablePreferences, values: JsonObject): Int {
+        // Direct settings restore also reaches this writer without whole-document preflight.
+        // Validate execution choices before clearing any key; legacy presentation coercions stay unchanged.
+        validateCompiledSourceBackup(values)
         var applied = 0
         backupKeys.forEach { prefs -= it }
         BACKUP_BOOLEAN_KEYS.forEach { key ->
