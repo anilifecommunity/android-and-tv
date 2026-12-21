@@ -6,6 +6,7 @@ import com.anilili.data.storage.AccountScope
 import java.io.IOException
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -107,6 +108,34 @@ class SourceImageStripTest {
             strip.rememberViewport(root, 0, 0.0)
             assertSame(retained, strip.viewport)
         } finally { strip.closeAndJoin(); workers.cancel() }
+    }
+
+    @Test fun preparationCompletionImmediatelyAdmitsTheNextChapterInsteadOfDroppingTheRequest() = runBlocking<Unit> {
+        val workers = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val nextStarted = CompletableDeferred<Unit>(); val releaseNext = CompletableDeferred<Unit>()
+        val root = reader(0)
+        val strip = SourceImageStrip(root, workers, load = { unit ->
+            if (unit === units[2]) { nextStarted.complete(Unit); releaseNext.await() }
+            reader(units.indexOf(unit))
+        }, flush = {}, verify = {})
+        var prepared = false
+        val collector = launch(Dispatchers.Unconfined) {
+            strip.preparing.collect { busy ->
+                if (busy) prepared = true
+                else if (prepared && strip.snapshot.value.chapters.size == 2) {
+                    // Runs from the ready notification itself, while old finally used to own work.
+                    strip.prepare(strip.snapshot.value.pages.last())
+                }
+            }
+        }
+        try {
+            strip.prepare(strip.snapshot.value.pages.last())
+            withTimeout(5000) { nextStarted.await() }
+            assertTrue(strip.preparing.value)
+            releaseNext.complete(Unit)
+            val result = withTimeout(5000) { strip.snapshot.first { it.chapters.size == 3 } }
+            assertEquals(listOf(units[0], units[1], units[2]), result.chapters.map { it.unit })
+        } finally { releaseNext.complete(Unit); collector.cancelAndJoin(); strip.closeAndJoin(); workers.cancel() }
     }
 
     @Test fun pagedNavigationUpdatesTheControllerAnchorBeforeEnteringAContinuousLayout() = runBlocking<Unit> {

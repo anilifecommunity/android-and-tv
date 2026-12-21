@@ -10,12 +10,13 @@ internal enum class SourceMethod(val function: String, val fallback: String? = n
     INFO("getInfo"), SETTINGS("getSettings"), HOME("getHome"), HOME_PAGE("getHomePage"),
     POPULAR("popular"), SEARCH("search"), DETAIL("getDetail"), EPISODES("getEpisodes", "getChapters"),
     STREAMS("getVideoSources"), PAGES("getPages"), CHAPTERS("getChapters", "getEpisodes"),
-    TEXT("getText", "getChapterContent"), ARTWORK("__compiledArtwork"), FILTERS("getFilters");
+    TEXT("getText", "getChapterContent"), ARTWORK("__compiledArtwork"), FILTERS("getFilters"),
+    SELECTED_LINK("__compiledSelectedLink");
 
     val capability: String? get() = when (this) {
         INFO -> null
         SETTINGS -> "settings"
-        HOME, HOME_PAGE, POPULAR, SEARCH -> "search"
+        HOME, HOME_PAGE, POPULAR, SEARCH, SELECTED_LINK -> "search"
         DETAIL -> "detail"
         EPISODES -> "episodes"
         STREAMS -> "streams"

@@ -302,6 +302,26 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun current(number: Long, snapshot: Pair<String?, Long>) = visible.value && generation == number && stamp() == snapshot
 
     fun refresh() { load(1, _state.value.query.trim()) }
+    fun openPastedLink() {
+        if (_state.value.busy) return
+        val url = _state.value.query.trim()
+        launch("This link could not be verified in the selected source. Search for the title here instead.") { epoch, snapshot ->
+            if (!saveBeforeNavigation(epoch, snapshot)) return@launch
+            val item = catalogue.selectedLink(owner, route, url, snapshot.first ?: "default")
+            if (!current(epoch, snapshot)) return@launch
+            if (item == null || (selection != null && !selection.matches(item.ref)) ||
+                (SettingsStore.hideAdultContent.value && item.isAdult != false)) {
+                _state.update { it.copy(message = "No unique visible title matched this link. Search for the title in this source instead.") }
+                return@launch
+            }
+            val category = if (SettingsStore.preferDub.value) "dub" else "sub"
+            val detail = catalogue.detail(owner, route, item, category)
+            check(!SettingsStore.hideAdultContent.value || detail.item.isAdult == false)
+            if (!current(epoch, snapshot)) return@launch
+            resultStamp = snapshot
+            _state.update { it.copy(detailsOpen = true, detail = detail, units = detail.units, audioCategory = category) }
+        }
+    }
     fun reconnectSavedTitle() {
         val item = initialItem ?: return
         if (_state.value.busy || _state.value.reconnecting || _state.value.detail != null) return

@@ -53,6 +53,11 @@ internal suspend fun kotatsuCall(api: MangaParser, source: KotatsuSourceDescript
         requireNotNull(buildJsonObject { put("query", arguments[0]) }.sourceText("query", 512)) else ""
     fun options() = arguments.getOrNull(if (method == SourceMethod.SEARCH) 2 else 0)?.extensionObject() ?: JsonObject(emptyMap())
     return when (method) {
+        SourceMethod.SELECTED_LINK -> {
+            require(arguments.size == 1)
+            val match = kotatsuSelectedLink(api, arguments[0].extensionString(8192))
+            buildJsonObject { put("items", buildJsonArray { match?.let { add(kotatsuItem(api, source, it)) } }) }
+        }
         SourceMethod.INFO -> buildJsonObject {
             put("name", source.name); put("id", source.sourceId); put("supportsSearch", api.filterCapabilities.isSearchSupported)
             put("homeSections", buildJsonArray { homeOrders.forEach { order -> add(buildJsonObject {

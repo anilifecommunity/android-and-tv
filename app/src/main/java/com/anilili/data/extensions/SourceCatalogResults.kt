@@ -9,7 +9,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 internal class SourceMediaItem(val profileId: String, val configurationSha256: String?, val ref: MediaRef, val locator: String, val title: String, val englishTitle: String?,
     val cover: SourcePageImage?, val banner: SourcePageImage?, val genres: List<String>, val status: String?,
     val isAdult: Boolean?, val score: Double?, val quality: String?, val dubBadge: String?,
-    val subCount: Long?, val dubCount: Long?, val claimedAliases: List<MediaAlias>) {
+    val subCount: Long?, val dubCount: Long?, val claimedAliases: List<MediaAlias>,
+    val authority: SourceResourceAuthority? = null) {
     override fun toString(): String = "SourceMediaItem"
 }
 
@@ -27,7 +28,7 @@ internal class SourceMediaDetail(val item: SourceMediaItem, val description: Str
 }
 internal class SourceMediaUnit(val profileId: String, val configurationSha256: String?, val media: MediaRef, val unitId: String, val locator: String, val title: String,
     val ordinal: String?, val season: Long?, val scanlator: String?, val date: String?, val thumbnail: SourcePageImage?,
-    val description: String?, val filler: Boolean?, val unavailable: String?) {
+    val description: String?, val filler: Boolean?, val unavailable: String?, val authority: SourceResourceAuthority? = null) {
     val ref = MediaUnitRef(media.target, unitId)
     val scanlatorLabel: String? get() = scanlator?.filterNot { it in '\u200b'..'\u200f' || it == '\ufeff' }
     override fun toString(): String = "SourceMediaUnit"
@@ -132,7 +133,7 @@ private suspend fun mediaItem(origin: SourceCatalogOrigin, value: JsonElement, e
     }
     return SourceMediaItem(origin.profileId, origin.configurationSha256, ref, locator, title, row.sourceText("englishTitle"), row.artwork("cover", authority = origin.resourceAuthority), row.artwork("banner", "bannerHeaders", origin.resourceAuthority),
         genres, row.sourceText("status", 64), adult, score, row.sourceText("quality", 128), row.sourceText("dubBadge", 128),
-        row.sourceCount("subCount"), row.sourceCount("dubCount"), aliases)
+        row.sourceCount("subCount"), row.sourceCount("dubCount"), aliases, origin.resourceAuthority)
 }
 
 internal suspend fun decodeSourceMediaPage(origin: SourceCatalogOrigin, value: JsonElement): SourceMediaPage = decodeCatalog {
@@ -185,7 +186,7 @@ internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: 
         val unitId = "u-" + extensionSha256(extensionCanonical(JsonArray(identity)))
         SourceMediaUnit(origin.profileId, origin.configurationSha256, media, unitId, locator, row.sourceText("title")?.takeIf { it.isNotBlank() } ?: "Untitled unit", ordinal,
             season, scanlator, row.sourceText("date", 256), row.artwork("thumbnail", "thumbnailHeaders", origin.resourceAuthority),
-            row.sourceText("description", 128 * 1024), row.sourceBoolean("filler"), row.sourceText("unavailable", 1024))
+            row.sourceText("description", 128 * 1024), row.sourceBoolean("filler"), row.sourceText("unavailable", 1024), origin.resourceAuthority)
     }
     // Reused IDs with different locators are ambiguous; keep them separate rather than guessing a resume match.
     val ambiguous = if (video) units.groupBy { it.unitId }.filterValues { group -> group.map { it.locator }.distinct().size > 1 }.keys else emptySet()
@@ -193,7 +194,7 @@ internal suspend fun decodeSourceMediaUnits(origin: SourceCatalogOrigin, media: 
         if (unit.unitId !in ambiguous) unit else {
             val id = "u-" + extensionSha256(extensionCanonical(JsonArray(listOf(JsonPrimitive(unit.unitId), JsonPrimitive(unit.locator)))))
             SourceMediaUnit(unit.profileId, unit.configurationSha256, unit.media, id, unit.locator, unit.title, unit.ordinal,
-                unit.season, unit.scanlator, unit.date, unit.thumbnail, unit.description, unit.filler, unit.unavailable)
+                unit.season, unit.scanlator, unit.date, unit.thumbnail, unit.description, unit.filler, unit.unavailable, unit.authority)
         }
     }.distinctBy { it.unitId }.let { if (video) orderedSourceVideoUnits(it) else it }
 }

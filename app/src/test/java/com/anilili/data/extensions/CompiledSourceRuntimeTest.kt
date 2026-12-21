@@ -86,6 +86,36 @@ class CompiledSourceRuntimeTest {
         assertEquals(3, constructed.get())
     }
 
+    @Test fun selectedSharedLinksKeepActualCatalogueIdentityAndExistingControllerAuthority() = runBlocking<Unit> {
+        val url = "https://books.example/title/original"
+        configure = { api -> api.rows = listOf(api.manga(9007199254740993L).copy(publicUrl = url)) }
+        val owner = metadata().ownerKey
+        val catalogue = SourceCatalogRepository(controller)
+        val item = requireNotNull(catalogue.selectedLink(owner, "selected-link", url, profile))
+        assertEquals(9007199254740993L, KotatsuModelCodec.title(
+            KotatsuCompiledCatalog.load().source(metadata().originalName), item.locator).id)
+        assertEquals("kotatsu", item.ref.sourceRef!!.engine); assertEquals(profile, item.profileId)
+        val detail = catalogue.detail(owner, "selected-link", item)
+        assertEquals(item.ref.target, detail.item.ref.target)
+        val unit = detail.units!!.single()
+        assertNotNull(item.authority); assertNotNull(unit.authority)
+        disabled += owner
+        assertTrue(runCatching { catalogue.selectedLink(owner, "selected-link", url, profile) }.isFailure)
+        disabled.clear(); decisions.value = decisions.value.change(owner, false, 1)
+        assertTrue(runCatching { catalogue.selectedLink(owner, "selected-link", url, profile) }.isFailure)
+        decisions.value = decisions.value.change(owner, true, 2)
+        val before = constructed.get()
+        assertTrue(runCatching { catalogue.detail(owner, "selected-link", item) }.isFailure)
+        assertTrue(runCatching { catalogue.units(owner, "selected-link", item) }.isFailure)
+        assertTrue(runCatching { catalogue.pages(owner, "selected-link", unit) }.isFailure)
+        assertEquals(before, constructed.get()) // old locators reject before any new SDK parser starts
+        val fresh = requireNotNull(catalogue.selectedLink(owner, "selected-link", url, profile))
+        assertEquals(item.ref.target, fresh.ref.target)
+        assertEquals(unit.unitId, catalogue.detail(owner, "selected-link", fresh).units!!.single().unitId)
+        val expected = profile; profile = "other-profile"
+        assertTrue(runCatching { catalogue.selectedLink(owner, "selected-link", url, expected) }.isFailure)
+    }
+
     @Test fun disabledRemovedAndConfigurationChangedSourcesCannotReuseOldAuthority() = runBlocking<Unit> {
         val owner = metadata().ownerKey
         val catalogue = SourceCatalogRepository(controller)

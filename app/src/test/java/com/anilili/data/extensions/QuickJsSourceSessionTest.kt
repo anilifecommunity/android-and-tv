@@ -14,6 +14,16 @@ import okhttp3.OkHttpClient
 class QuickJsSourceSessionTest {
     private val bootstrap = File("src/main/assets/extensions/predecessor-bootstrap.js").readText()
 
+    @Test fun compiledInternalOperationsCannotExecuteSignedScriptExports() = runBlocking<Unit> {
+        val runtime = session("function __compiledSelectedLink(){throw new Error('must not execute')}; function __compiledArtwork(){throw new Error('must not execute')}")
+        try {
+            for (method in listOf(SourceMethod.SELECTED_LINK, SourceMethod.ARTWORK)) {
+                val failure = runCatching { runtime.call(method) }.exceptionOrNull()
+                assertTrue(failure is SourceMethodUnavailable)
+            }
+        } finally { runtime.close() }
+    }
+
     @Test fun sourceSettingsSchemaAndSavedEditsReachTheActualNativeRuntime() = runBlocking<Unit> {
         val code = """
             function getSettings() { return [

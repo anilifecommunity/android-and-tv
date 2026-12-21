@@ -104,6 +104,26 @@ class SourceSessionControllerTest {
         return registry.commitPackage(registry.stagePackage(publisher.base, source.identity, source.entrySha256, 7, 22, "armeabi-v7a"), 7, 22, "armeabi-v7a")
     }
 
+    @Test fun compiledSharedLinkMethodRejectsSignedBackendsBeforePreparingSourceCode() = runBlocking<Unit> {
+        val runtime = runtime().also { controller = it }
+        assertTrue(runCatching { SourceCatalogRepository(runtime).selectedLink(first.ownerKey, "selected-link",
+            "https://books.example/title", profile) }.isFailure)
+        assertEquals(0, created.get())
+    }
+
+    @Test fun originalLocatorAuthorityCannotBeReusedForAnotherSourceOrProfile() = runBlocking<Unit> {
+        val runtime = runtime().also { controller = it }
+        val original = runtime.callWithReceipt(first.ownerKey, "original-locator", SourceMethod.INFO).resources
+        val before = created.get()
+        assertTrue(runCatching { runtime.callWithReceipt(second.ownerKey, "foreign-locator", SourceMethod.INFO,
+            expectedAuthority = original) }.isFailure)
+        assertEquals(before, created.get())
+        profile = "other-profile"
+        assertTrue(runCatching { runtime.callWithReceipt(first.ownerKey, "retired-locator", SourceMethod.INFO,
+            expectedAuthority = original) }.isFailure)
+        assertEquals(before, created.get())
+    }
+
     private fun runtime(conservative: Boolean = true, factory: SourceSessionFactory? = null): SourceSessionController = SourceSessionController(
         registry, conservative, 7, 22, "armeabi-v7a", { profile }, { it !in disabled },
         { configurations[it.baseUrl] ?: buildJsonObject { put("token", "$profile:${it.baseUrl}") } }, revision, playing,
