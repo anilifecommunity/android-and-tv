@@ -38,6 +38,10 @@ class KotatsuCatalogTest {
         var seenOffset = -1; var seenOrder: SortOrder? = null; var seenQuery: String? = null
         var rows = listOf(manga())
         var getListOverride: (suspend (Int, SortOrder, MangaListFilter) -> List<Manga>)? = null
+        var pagesOverride: (suspend (MangaChapter) -> List<MangaPage>)? = null
+        var pageUrlOverride: (suspend (MangaPage) -> String)? = null
+        var interceptorOverride: ((Interceptor.Chain) -> Response)? = null
+        var headers = Headers.Builder().build()
         var details: ((Manga) -> Manga) = { it.copy(description = "Fresh details", chapters = listOf(
             MangaChapter(Long.MIN_VALUE, null, 12.5f, 2, "opaque:chapter", "Team", 0, "English", source))) }
         fun manga(id: Long = 9007199254740993L) = Manga(id, "Original", emptySet(), "/original", "https://books.example/original",
@@ -48,14 +52,14 @@ class KotatsuCatalogTest {
             return getListOverride?.invoke(offset, order, filter) ?: rows
         }
         override suspend fun getDetails(manga: Manga) = details(manga)
-        override suspend fun getPages(chapter: MangaChapter): List<MangaPage> = error("Catalogue must not fetch pages")
-        override suspend fun getPageUrl(page: MangaPage): String = error("Catalogue must not resolve images")
+        override suspend fun getPages(chapter: MangaChapter): List<MangaPage> = pagesOverride?.invoke(chapter) ?: error("Catalogue must not fetch pages")
+        override suspend fun getPageUrl(page: MangaPage): String = pageUrlOverride?.invoke(page) ?: error("Catalogue must not resolve images")
         override suspend fun getFilterOptions() = MangaListFilterOptions()
         override suspend fun getFavicons(): Favicons = error("No favicon request")
         override fun onCreateConfig(keys: MutableCollection<ConfigKey<*>>) { keys += configKeyDomain }
         override suspend fun getRelatedManga(seed: Manga): List<Manga> = error("Related catalogue is demand-owned")
-        override fun getRequestHeaders() = Headers.Builder().build()
-        override fun intercept(chain: Interceptor.Chain): Response = chain.proceed(chain.request())
+        override fun getRequestHeaders() = headers
+        override fun intercept(chain: Interceptor.Chain): Response = interceptorOverride?.invoke(chain) ?: chain.proceed(chain.request())
     }
     private fun description(api: Api) = KotatsuSourceDescription(KotatsuSourceMetadata(api.source), 1796343643, "22e1c623c9")
     private fun origin(source: SourceDescriptor) = SourceCatalogOrigin(KOTATSU_SOURCE_ORIGIN, source)

@@ -231,8 +231,11 @@ internal class SourceSessionController(
                             suspend fun accept(invocation: SourceInvocation): SourceCallResult {
                                 val images = (invocation as? SourceInvocation.NativeImages)?.chapter
                                 produced = images
-                                check(images == null || method == SourceMethod.PAGES && images is MihonImageChapter
-                                    && installed.native?.let { images.belongsTo(it) } == true) {
+                                check(images == null || method == SourceMethod.PAGES && when (images) {
+                                    is MihonImageChapter -> installed.native?.let { images.belongsTo(it) } == true
+                                    is KotatsuImageChapter -> installed.compiled?.let { images.belongsTo(it) } == true
+                                    else -> false
+                                }) {
                                     "Typed native images require their original installed execution"
                                 }
                                 check(invocation !is SourceInvocation.NativeVideo || installed.native != null && method == SourceMethod.STREAMS) {

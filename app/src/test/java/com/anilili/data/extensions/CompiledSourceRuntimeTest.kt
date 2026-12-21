@@ -5,17 +5,24 @@ import com.anilili.data.auth.SecureTokenStore
 import com.anilili.data.settings.CompiledSourceChoices
 import com.anilili.data.storage.MediaDatabase
 import java.io.File
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.Headers
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.koitharu.kotatsu.parsers.model.MangaPage
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBitmapFactory
 
 /** Real controller/registry/private owners with an inert SDK provider, never live site execution. */
 @RunWith(RobolectricTestRunner::class)
@@ -31,7 +38,9 @@ class CompiledSourceRuntimeTest {
     private lateinit var controller: SourceSessionController
     private lateinit var inventory: KotatsuBundledInventory
     private var configure: (KotatsuCatalogTest.Api) -> Unit = {}
+    private val contexts = mutableListOf<KotatsuLoaderContext>()
     @Before fun open() = runBlocking<Unit> {
+        ShadowBitmapFactory.setAllowInvalidImageData(false)
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
         check(context.getDatabasePath("compiled-runtime.db").parentFile!!.let { it.isDirectory || it.mkdirs() })
@@ -39,7 +48,8 @@ class CompiledSourceRuntimeTest {
         preferences = NativeSourcePreferences(context) { profile }
         inventory = KotatsuBundledInventory.decode(File("src/main/assets/extensions/kotatsu-sources.json").readBytes())
         runtime = CompiledSourceRuntime(preferences, { inventory }, { expected -> check(expected == profile); decisions.value }, { profile }, true,
-            userAgent = { "Fixture UA" }, parserFactory = { _, source ->
+            userAgent = { "Fixture UA" }, parserFactory = { context, source ->
+                contexts += context
                 constructed.incrementAndGet(); KotatsuCatalogTest.Api(source).also(configure)
             })
         controller = SourceSessionController(ExtensionRepositoryRegistry(database), true, 8, 35, "arm64-v8a", { profile },
@@ -103,4 +113,128 @@ class CompiledSourceRuntimeTest {
         release.complete(Unit)
         assertTrue(withTimeout(5000) { call.await() }.isFailure)
     }
+
+    @Test fun actualPagesRetainOriginalExecutionAndUseLateGuardedImageCopy() = runBlocking<Unit> {
+        val resolved = AtomicInteger(); val requests = AtomicInteger()
+        configure = { api ->
+            api.headers = Headers.Builder().add("X-Source-Fixture", "original").build()
+            api.pagesOverride = { chapter ->
+                assertEquals(Long.MIN_VALUE, chapter.id)
+                listOf(MangaPage(Long.MIN_VALUE, "opaque:first", null, api.source),
+                    MangaPage(9007199254740993L, "opaque:second", null, api.source))
+            }
+            api.pageUrlOverride = { page -> resolved.incrementAndGet(); "https://images.example/${page.id}?transient=one" }
+            api.interceptorOverride = { chain ->
+                assertEquals("original", chain.request().header("X-Source-Fixture"))
+                requests.incrementAndGet()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(png().toResponseBody()).build()
+            }
+        }
+        val pages = readerPages()
+        try {
+            assertEquals(0, resolved.get()); assertEquals(0, requests.get())
+            assertTrue(pages[0].url.endsWith(":${Long.MIN_VALUE}:${Long.MIN_VALUE}"))
+            assertTrue(pages[1].url.endsWith(":${Long.MIN_VALUE}:9007199254740993"))
+            assertTrue(pages.all { it.native?.chapter is KotatsuImageChapter && it.headers.size == 0 })
+            val context = contexts.last()
+            context.requireCurrent() // catalogue session has closed; this exact parser remains leased
+            val images = SourceImageRepository(RuntimeEnvironment.getApplication(), true, controller::requireCurrent,
+                broker = { error("Account/general HTTP must not copy compiled pages") })
+            images.load(pages[0]).use { assertTrue(it.width > 0 && it.height > 0); assertTrue(it.file.readBytes().contentEquals(png())) }
+            assertEquals(1, resolved.get()); assertEquals(1, requests.get())
+            images.load(pages[0]).close()
+            assertEquals(1, resolved.get()) // same generation cache is private and verified
+            images.load(pages[1]).close()
+            assertEquals(2, resolved.get()); assertEquals(2, requests.get())
+            closeSourcePageResourcesAndJoin(pages)
+            assertTrue(runCatching { context.requireCurrent() }.isFailure)
+            assertTrue(runCatching { images.load(pages[0]) }.isFailure)
+        } finally { closeSourcePageResourcesAndJoin(pages) }
+    }
+
+    @Test fun pageIdentityBoundsAndForeignSourcesRejectBeforeAnyImageResolution() = runBlocking<Unit> {
+        val resolved = AtomicInteger()
+        configure = { api ->
+            api.pagesOverride = { listOf(MangaPage(1, "opaque:first", null, api.source), MangaPage(1, "opaque:duplicate", null, api.source)) }
+            api.pageUrlOverride = { resolved.incrementAndGet(); error("Invalid pages must not resolve") }
+        }
+        assertTrue(runCatching { readerPages() }.isFailure)
+        configure = { api -> api.pagesOverride = { emptyList() } }
+        assertTrue(runCatching { readerPages() }.isFailure)
+        configure = { api -> api.pagesOverride = { List(2001) { MangaPage(it.toLong(), "opaque:$it", null, api.source) } } }
+        assertTrue(runCatching { readerPages() }.isFailure)
+        configure = { api -> api.pagesOverride = {
+            val compiled = KotatsuCompiledCatalog.load()
+            val foreign = compiled.source(compiled.sources.first { it.originalName != api.source.name }.originalName)
+            listOf(MangaPage(1, "opaque:foreign", null, foreign))
+        } }
+        assertTrue(runCatching { readerPages() }.isFailure)
+        assertEquals(0, resolved.get())
+        assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
+    }
+
+    @Test fun removedDisabledChangedConfigurationAndProfileCannotReadRetainedPages() = runBlocking<Unit> {
+        configure = { api -> api.pagesOverride = { listOf(MangaPage(1, "opaque:page", null, api.source)) } }
+        val owner = metadata().ownerKey
+        val disabledPages = readerPages()
+        disabled += owner
+        assertTrue(runCatching { disabledPages.single().native!!.chapter.validate() }.isFailure)
+        closeSourcePageResourcesAndJoin(disabledPages); disabled.clear()
+        val removed = readerPages()
+        decisions.value = decisions.value.change(owner, false, 1)
+        assertTrue(runCatching { removed.single().native!!.chapter.validate() }.isFailure)
+        closeSourcePageResourcesAndJoin(removed)
+        decisions.value = decisions.value.change(owner, true, 2)
+        val changed = readerPages()
+        preferences.open(profile, owner, NativePreferencePurpose.USER_SETTINGS).use {
+            assertTrue(it.getSharedPreferences(KotatsuSourceConfig.namespace(metadata().originalName), 0).edit().putString("domain", "changed.example").commit())
+        }
+        assertTrue(runCatching { changed.single().native!!.chapter.validate() }.isFailure)
+        closeSourcePageResourcesAndJoin(changed)
+        val switched = readerPages()
+        controller.pauseForProfileSwitch { preferences.pause() }
+        profile = "other-profile"
+        assertTrue(runCatching { switched.single().native!!.chapter.validate() }.isFailure)
+        closeSourcePageResourcesAndJoin(switched)
+        assertTrue(contexts.all { runCatching { it.requireCurrent() }.isFailure })
+    }
+
+    @Test fun profileBarrierJoinsAnActualRetainedLateImageOperationBeforeReturning() = runBlocking<Unit> {
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val requests = AtomicInteger()
+        configure = { api ->
+            api.pagesOverride = { listOf(MangaPage(1, "opaque:page", null, api.source)) }
+            api.pageUrlOverride = {
+                entered.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+                "https://images.example/late"
+            }
+            api.interceptorOverride = { requests.incrementAndGet(); error("Retired page must not make a request") }
+        }
+        val pages = readerPages()
+        val images = SourceImageRepository(RuntimeEnvironment.getApplication(), true, controller::requireCurrent)
+        val read = async { runCatching { images.load(pages.single()) } }
+        withTimeout(15_000) { entered.await() }
+        val barrier = async { controller.pauseForProfileSwitch { preferences.pause() } }
+        try {
+            withTimeout(5000) { while (runCatching { contexts.last().requireCurrent() }.isSuccess) yield() }
+            assertFalse(barrier.isCompleted) // the SDK callback is still alive, even though its context is revoked
+        } finally { release.complete(Unit) }
+        assertTrue(withTimeout(5000) { read.await() }.isFailure)
+        withTimeout(5000) { barrier.await() }
+        closeSourcePageResourcesAndJoin(pages)
+        assertEquals(0, requests.get())
+        val staging = File(RuntimeEnvironment.getApplication().cacheDir, "source-page-staging")
+        assertTrue(staging.listFiles().orEmpty().isEmpty())
+    }
+
+    private suspend fun readerPages(): List<SourcePageImage> {
+        val catalogue = SourceCatalogRepository(controller); val owner = metadata().ownerKey
+        val item = catalogue.search(owner, "reader-fixture", "query", 1).items.single()
+        val unit = catalogue.units(owner, "reader-fixture", item).single()
+        return catalogue.pages(owner, "reader-fixture", unit)
+    }
+
+    private fun png() = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
 }
