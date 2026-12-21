@@ -166,7 +166,8 @@ class CompiledSourceRuntimeTest {
         configure = { api -> api.pagesOverride = { List(2001) { MangaPage(it.toLong(), "opaque:$it", null, api.source) } } }
         assertTrue(runCatching { readerPages() }.isFailure)
         configure = { api -> api.pagesOverride = {
-            val foreign = KotatsuCompiledCatalog.load().sources.first { it.name != api.source.name }
+            val compiled = KotatsuCompiledCatalog.load()
+            val foreign = compiled.source(compiled.sources.first { it.originalName != api.source.name }.originalName)
             listOf(MangaPage(1, "opaque:foreign", null, foreign))
         } }
         assertTrue(runCatching { readerPages() }.isFailure)
