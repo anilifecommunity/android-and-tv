@@ -25,8 +25,9 @@ internal data class SourceInventoryItem(
         + offers.flatMap { listOf(it.repository.displayName, it.repository.trust.baseUrl, it.source.identity) +
             it.source.humanLanguages + it.source.capabilities } + listOfNotNull(native?.parent?.repositoryUrl)
         + native?.source?.humanLanguages.orEmpty() + native?.source?.capabilities.orEmpty()
-        + nativeAlternatives.map { it.parent.repositoryUrl } + compiled?.source?.let { listOf(it.identity, "Kotatsu", KOTATSU_SOURCE_ORIGIN)
-            + it.humanLanguages + it.capabilities }.orEmpty()).joinToString("\n")
+        + nativeAlternatives.map { it.parent.repositoryUrl } + compiled?.source?.let {
+            listOf(it.identity, "Kotatsu", KOTATSU_SOURCE_ORIGIN) + it.humanLanguages + it.capabilities
+        }.orEmpty()).joinToString("\n")
 
     fun supportsContent(selection: ContentSelection) = kinds.isEmpty() || kinds.any { it in selection.kinds }
 
