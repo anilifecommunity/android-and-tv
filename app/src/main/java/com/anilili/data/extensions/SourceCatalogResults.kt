@@ -39,7 +39,7 @@ internal class SourceCatalogOrigin(val baseUrl: String, val source: SourceDescri
         require(EXTENSION_ID.matches(source.sourceId) && source.identity == "${source.engine}:${source.sourceId}")
         if (source.engine == "quickjs") require(normalizeExtensionRepositoryUrl(baseUrl) == baseUrl)
         else {
-            require(source.engine in setOf("cloudstream", "aniyomi", "mihon", "stremio", "lnreader", "mangayomi"))
+            require(source.engine in setOf("cloudstream", "aniyomi", "mihon", "stremio", "lnreader", "mangayomi", "kotatsu"))
             val address = baseUrl.toHttpUrl()
             require(baseUrl.length <= 512 && baseUrl == address.toString() && address.query == null
                 && baseUrl.none { it <= ' ' || it == '\\' || it == '\u007f' }) { "Invalid source repository identity" }
