@@ -23,6 +23,7 @@ import org.koitharu.kotatsu.parsers.model.MangaPage
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowBitmapFactory
 
 /** Real controller/registry/private owners with an inert SDK provider, never live site execution. */
 @RunWith(RobolectricTestRunner::class)
@@ -40,6 +41,7 @@ class CompiledSourceRuntimeTest {
     private var configure: (KotatsuCatalogTest.Api) -> Unit = {}
     private val contexts = mutableListOf<KotatsuLoaderContext>()
     @Before fun open() = runBlocking<Unit> {
+        ShadowBitmapFactory.setAllowInvalidImageData(false)
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
         check(context.getDatabasePath("compiled-runtime.db").parentFile!!.let { it.isDirectory || it.mkdirs() })
@@ -271,5 +273,5 @@ class CompiledSourceRuntimeTest {
         return catalogue.pages(owner, "reader-fixture", unit)
     }
 
-    private fun png() = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQ0AAAAASUVORK5CYII=")
+    private fun png() = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
 }
