@@ -47,6 +47,10 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     val retained by com.anilili.data.AppGraph.sourceVideoPlayback.state.collectAsState()
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
     var homePicker by remember { mutableStateOf(false) }
+    var filtersOpen by remember { mutableStateOf(false) }
+    if (filtersOpen) SourceFiltersDialog(state.filterOptions, state.filters, state.query.trim(), state.busy, state.message,
+        onDismiss = { filtersOpen = false; vm.dismissFilters() }, onApply = vm::applyFilters,
+        onReload = vm::loadFilters, onClear = vm::clearFilters)
     val resultsScroll = rememberLazyListState()
     val detailsScroll = key(state.detail?.item?.ref?.target) { rememberLazyListState() }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
@@ -132,6 +136,8 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                     if (state.homeSections.size > 1) MidnightQuietAction("Catalogue: ${state.homeSection?.label ?: "Choose"}",
                         { homePicker = true }, enabled = !state.busy)
                     MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
+                    if (source.identity.startsWith("kotatsu:")) MidnightQuietAction(if (state.filters == null) "Filters" else "Filters (applied)",
+                        { filtersOpen = true; vm.loadFilters() }, enabled = !state.busy)
                 }
                 items(state.items, key = { "${it.ref.kind.name}:${it.ref.mediaKey}" }) { item ->
                     val cover = item.cover

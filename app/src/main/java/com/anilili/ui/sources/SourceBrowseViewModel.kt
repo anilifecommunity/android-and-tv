@@ -61,6 +61,8 @@ internal data class SourceBrowseState(
     val video: SourceVideoState? = null,
     val message: String? = null,
     val saveFailed: Boolean = false,
+    val filterOptions: KotatsuCatalogFilters? = null,
+    val filters: SourceCatalogFilterSelection? = null,
 )
 
 internal data class SourceTitleAudioChoice(val category: String, val label: String, val count: Long)
@@ -223,10 +225,41 @@ internal class SourceBrowseViewModel(private val owner: String,
         if (!keepVideo) _state.value.video?.let { videoProgress.release(it) }
         _state.value.imageReader?.close()
         _state.value.reader?.images?.close()
+        closeFilters()
         visible.value = false; generation++; work?.cancel(); work = null; resultStamp = null
         _state.value = SourceBrowseState()
     }
     fun query(value: String) { _state.update { it.copy(query = value.take(512)) } }
+
+    private fun closeFilters() {
+        listOfNotNull(_state.value.filterOptions, _state.value.filters?.snapshot).distinct().forEach { it.close() }
+    }
+    fun loadFilters() = launch("Source filters could not be loaded. Reload the options or clear the applied filters.") { epoch, snapshot ->
+        var pending: KotatsuCatalogFilters? = catalogue.filters(owner, route, snapshot.first ?: "default")
+        try {
+            if (current(epoch, snapshot)) {
+                val previous = _state.value.filterOptions
+                if (previous !== _state.value.filters?.snapshot) previous?.close()
+                _state.update { it.copy(filterOptions = pending) }; pending = null
+            }
+        } finally { pending?.close() }
+    }
+    fun dismissFilters() {
+        val draft = _state.value.filterOptions
+        if (draft !== _state.value.filters?.snapshot) draft?.close()
+        _state.update { it.copy(filterOptions = null) }
+    }
+    fun applyFilters(values: kotlinx.serialization.json.JsonObject) {
+        val options = requireNotNull(_state.value.filterOptions)
+        val applied = options.select(values, _state.value.query.trim())
+        val previous = _state.value.filters?.snapshot
+        _state.update { it.copy(filters = applied) }
+        if (previous !== options) previous?.close()
+        refresh()
+    }
+    fun clearFilters() {
+        closeFilters(); _state.update { it.copy(filters = null, filterOptions = null) }; refresh()
+    }
 
     private fun launch(failure: String, keepVideoResolution: Boolean = false, operation: suspend (Long, Pair<String?, Long>) -> Unit) {
         if (!visible.value) return
@@ -276,9 +309,10 @@ internal class SourceBrowseViewModel(private val owner: String,
             }
             val category = if (SettingsStore.preferDub.value) "dub" else "sub"
             val continuation = _state.value.continuation.takeIf { number > 1 }
+            val filters = _state.value.filters
             // Sources without POPULAR keep their SEARCH window for subsequent empty-query pages.
             val result = if (query.isNotEmpty() || continuation?.method == SourceMethod.SEARCH)
-                catalogue.search(owner, route, query, number, category, continuation, snapshot.first) else {
+                catalogue.search(owner, route, query, number, category, continuation, snapshot.first, filters) else {
                 val sections = if (number == 1) {
                     try { catalogue.homeSections(owner, route) }
                     catch (_: SourceMethodUnavailable) { emptyList() }
@@ -286,8 +320,8 @@ internal class SourceBrowseViewModel(private val owner: String,
                 if (!current(epoch, snapshot)) return@launch
                 val section = sections.firstOrNull { it.id == sectionId } ?: sections.firstOrNull()
                 _state.update { it.copy(homeSections = sections, homeSection = section) }
-                try { catalogue.popular(owner, route, number, category, section, snapshot.first, continuation) }
-                catch (_: SourceMethodUnavailable) { catalogue.search(owner, route, "", number, category, continuation, snapshot.first) }
+                try { catalogue.popular(owner, route, number, category, section, snapshot.first, continuation, filters) }
+                catch (_: SourceMethodUnavailable) { catalogue.search(owner, route, "", number, category, continuation, snapshot.first, filters) }
             }
             if (current(epoch, snapshot)) {
                 resultStamp = snapshot
@@ -593,6 +627,7 @@ internal class SourceBrowseViewModel(private val owner: String,
     suspend fun flushImagePosition() { imageProgress.flush()?.await() }
 
     override fun onCleared() {
+        closeFilters()
         videoProgress.cancelResolution(owner, route)
         _state.value.imageReader?.close(); _state.value.reader?.images?.close()
     }

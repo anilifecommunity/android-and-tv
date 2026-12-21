@@ -167,6 +167,23 @@ class SourceSessionControllerTest {
         assertEquals(0, created.get()); assertEquals(0, live.get())
     }
 
+    @OptIn(org.koitharu.kotatsu.parsers.InternalParsersApi::class)
+    @Test fun signedBackendCannotMintTypedCompiledFilterOptions() = runBlocking<Unit> {
+        val source = object : org.koitharu.kotatsu.parsers.model.ParserMangaSource("FIXTURE", "Fixture", "en",
+            org.koitharu.kotatsu.parsers.model.ContentType.MANGA, false) {}
+        val compiled = CompiledInstalledSource("viewer", KotatsuSourceDescription(KotatsuSourceMetadata(source), 1796343643, "22e1c623c9"),
+            com.anilili.data.settings.CompiledSourceChoice(), 0)
+        val filters = KotatsuCatalogFilters.load(compiled, KotatsuCatalogTest.Api(source))
+        val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
+            override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement = JsonNull
+            override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int) = SourceInvocation.Filters(filters)
+            override suspend fun close() = Unit
+        } })
+        val failure = runCatching { runtime.callWithReceipt(first.ownerKey, "filter-forgery", SourceMethod.FILTERS) }.exceptionOrNull()
+        assertEquals("Source filters require their original compiled execution", failure?.message)
+        assertTrue(runCatching { filters.bind(SourceResourceAuthority(compiled.installation, "viewer", compiled.authoritySha256, "c".repeat(64)), {}, {}) }.isFailure)
+    }
+
     @Test fun signedBackendCannotMintTypedNativeVideoResources() = runBlocking<Unit> {
         val runtime = runtime(factory = SourceSessionFactory { _, _ -> object : SourceSession {
             override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement = JsonNull

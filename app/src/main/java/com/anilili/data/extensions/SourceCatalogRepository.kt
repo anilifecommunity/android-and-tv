@@ -10,12 +10,31 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
     private suspend fun <T> read(owner: String, route: String, method: SourceMethod, arguments: JsonArray,
         expectedMedia: MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
         background: Boolean = false,
+        filters: SourceCatalogFilterSelection? = null,
         decode: suspend (SourceCatalogOrigin, JsonElement) -> T): T {
         check(expectedMedia == null || expectedConfiguration != null) { "Private source locator needs a current configuration binding" }
-        val result = sessions.callWithReceipt(owner, route, method, arguments, background = background, expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration)
+        val result = sessions.callWithReceipt(owner, route, method, arguments, background = background, expectedMedia = expectedMedia, expectedProfile = expectedProfile,
+            expectedConfiguration = expectedConfiguration, filters = filters)
         val decoded = decode(SourceCatalogOrigin(result.installation.baseUrl, result.source, result.profileId, result.configurationSha256, result.resources), result.value)
         sessions.requireCurrent(result)
         return decoded
+    }
+
+    suspend fun filters(owner: String, route: String, expectedProfile: String): KotatsuCatalogFilters {
+        val result = sessions.callWithReceipt(owner, route, SourceMethod.FILTERS, expectedProfile = expectedProfile)
+        try {
+            val filters = requireNotNull(result.filters) { "This source does not expose supported filters" }
+            sessions.requireCurrent(result)
+            return filters
+        } catch (failure: Throwable) { result.filters?.close(); throw failure }
+    }
+
+    private suspend fun filterAuthority(owner: String, filters: SourceCatalogFilterSelection?, expectedProfile: String?): SourceResourceAuthority? {
+        if (filters == null) return null
+        filters.snapshot.validate()
+        return filters.snapshot.resources().also {
+            require(it.installation.ownerKey == owner && (expectedProfile == null || expectedProfile == it.profileId))
+        }
     }
 
     private suspend fun continuationOffset(request: SourceCatalogRequest, page: Int,
@@ -36,17 +55,20 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
     }
 
     suspend fun search(owner: String, route: String, query: String, page: Int, category: String = "",
-        continuation: SourceCatalogContinuation? = null, expectedProfile: String? = null): SourceMediaPage {
+        continuation: SourceCatalogContinuation? = null, expectedProfile: String? = null,
+        filters: SourceCatalogFilterSelection? = null): SourceMediaPage {
         require(query.length <= 512 && page in 1..10_000 && category in setOf("", "sub", "dub"))
-        val request = SourceCatalogRequest(owner, route, SourceMethod.SEARCH, query, category, null)
+        val applied = filterAuthority(owner, filters, expectedProfile)
+        val request = SourceCatalogRequest(owner, route, SourceMethod.SEARCH, query, category, null, filters?.fingerprint)
         val offset = continuationOffset(request, page, continuation, expectedProfile)
         val result = read(owner, route, SourceMethod.SEARCH, buildJsonArray {
             add(query); add(page); add(buildJsonObject { put("category", category); offset?.let { put("offset", it) } })
-        }, expectedProfile = continuation?.authority?.profileId ?: expectedProfile,
-            expectedConfiguration = continuation?.authority?.configurationSha256) { origin, value ->
+        }, expectedProfile = continuation?.authority?.profileId ?: applied?.profileId ?: expectedProfile,
+            expectedConfiguration = continuation?.authority?.configurationSha256 ?: applied?.configurationSha256, filters = filters) { origin, value ->
             cataloguePage(origin, value, request, page, offset)
         }
         continuation?.let { sessions.requireCurrent(it.authority) }
+        filters?.snapshot?.validate()
         return result
     }
 
@@ -54,21 +76,25 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         read(owner, route, SourceMethod.INFO, JsonArray(emptyList()), expectedProfile = expectedProfile, decode = ::decodeSourceHomeSections)
 
     suspend fun popular(owner: String, route: String, page: Int, category: String = "sub", section: SourceHomeSection? = null,
-        expectedProfile: String? = null, continuation: SourceCatalogContinuation? = null): SourceMediaPage {
+        expectedProfile: String? = null, continuation: SourceCatalogContinuation? = null,
+        filters: SourceCatalogFilterSelection? = null): SourceMediaPage {
         require(page in 1..10_000 && category in setOf("sub", "dub"))
         require(expectedProfile == null || section == null || section.authority.profileId == expectedProfile)
         section?.let { require(it.authority.installation.ownerKey == owner); sessions.requireCurrent(it.authority) }
-        val request = SourceCatalogRequest(owner, route, SourceMethod.POPULAR, "", category, section?.id)
+        val applied = filterAuthority(owner, filters, expectedProfile)
+        val request = SourceCatalogRequest(owner, route, SourceMethod.POPULAR, "", category, section?.id, filters?.fingerprint)
         val offset = continuationOffset(request, page, continuation, expectedProfile)
         val result = read(owner, route, SourceMethod.POPULAR, buildJsonArray { add(buildJsonObject {
             put("page", page); put("category", category); put("dateRange", 7); section?.let { put("section", it.id) }
             offset?.let { put("offset", it) }
-        }) }, expectedProfile = continuation?.authority?.profileId ?: section?.authority?.profileId ?: expectedProfile,
-            expectedConfiguration = continuation?.authority?.configurationSha256 ?: section?.authority?.configurationSha256) { origin, value ->
+        }) }, expectedProfile = continuation?.authority?.profileId ?: section?.authority?.profileId ?: applied?.profileId ?: expectedProfile,
+            expectedConfiguration = continuation?.authority?.configurationSha256 ?: section?.authority?.configurationSha256 ?: applied?.configurationSha256,
+            filters = filters) { origin, value ->
             cataloguePage(origin, value, request, page, offset)
         }
         section?.let { sessions.requireCurrent(it.authority) }
         continuation?.let { sessions.requireCurrent(it.authority) }
+        filters?.snapshot?.validate()
         return result
     }
 
