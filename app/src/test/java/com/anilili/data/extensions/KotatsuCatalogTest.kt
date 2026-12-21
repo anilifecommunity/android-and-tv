@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 class KotatsuCatalogTest {
     private fun provider(type: ContentType = ContentType.MANGA, name: String = "FIXTURE") =
         object : ParserMangaSource(name, "Fixture", "en", type, false) {}
-    private class Api(override val source: ParserMangaSource) : MangaParser {
+    internal class Api(override val source: ParserMangaSource) : MangaParser {
         override val availableSortOrders = setOf(SortOrder.POPULARITY, SortOrder.UPDATED, SortOrder.RELEVANCE)
         override val searchQueryCapabilities: MangaSearchQueryCapabilities get() = error("Legacy query must not run")
         override var filterCapabilities = MangaListFilterCapabilities(isSearchSupported = true)
@@ -37,13 +37,15 @@ class KotatsuCatalogTest {
         override val domain = "books.example"
         var seenOffset = -1; var seenOrder: SortOrder? = null; var seenQuery: String? = null
         var rows = listOf(manga())
+        var getListOverride: (suspend (Int, SortOrder, MangaListFilter) -> List<Manga>)? = null
         var details: ((Manga) -> Manga) = { it.copy(description = "Fresh details", chapters = listOf(
             MangaChapter(Long.MIN_VALUE, null, 12.5f, 2, "opaque:chapter", "Team", 0, "English", source))) }
         fun manga(id: Long = 9007199254740993L) = Manga(id, "Original", emptySet(), "/original", "https://books.example/original",
             .75f, ContentRating.SAFE, null, emptySet(), MangaState.ONGOING, setOf("Author"), source = source)
         override suspend fun getList(query: MangaSearchQuery): List<Manga> = error("Legacy query must not run")
         override suspend fun getList(offset: Int, order: SortOrder, filter: MangaListFilter): List<Manga> {
-            seenOffset = offset; seenOrder = order; seenQuery = filter.query; return rows
+            seenOffset = offset; seenOrder = order; seenQuery = filter.query
+            return getListOverride?.invoke(offset, order, filter) ?: rows
         }
         override suspend fun getDetails(manga: Manga) = details(manga)
         override suspend fun getPages(chapter: MangaChapter): List<MangaPage> = error("Catalogue must not fetch pages")

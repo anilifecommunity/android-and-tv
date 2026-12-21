@@ -37,6 +37,7 @@ internal class SourceSessionController(
     private val host: (ExtensionPackage) -> QuickJsSourceHost = { QuickJsHostBroker(it.sourceId) },
     private val sessionFactory: SourceSessionFactory? = null,
     private val nativeRuntime: NativeSourceRuntime? = null,
+    private val compiledRuntime: CompiledSourceRuntime? = null,
 ) {
     private val limit = if (conservativeMemory) 1 else 2
     private val imageLimit = if (conservativeMemory) 4 else 8
@@ -66,10 +67,10 @@ internal class SourceSessionController(
         @Volatile var binding: Binding? = null
     }
     private data class Binding(val installation: InstalledExtensionSource, val authority: String, val configuration: String)
-    private class Execution(val signed: InstalledExtensionPackage?, val native: NativeInstalledPackage?) {
-        val installation get() = signed?.installation ?: requireNotNull(native).installation
-        val source: SourceDescriptor get() = signed?.artifacts?.source ?: requireNotNull(native).source
-        val authoritySha256 get() = signed?.authoritySha256 ?: requireNotNull(native).authoritySha256
+    private class Execution(val signed: InstalledExtensionPackage?, val native: NativeInstalledPackage?, val compiled: CompiledInstalledSource? = null) {
+        val installation get() = signed?.installation ?: native?.installation ?: requireNotNull(compiled).installation
+        val source: SourceDescriptor get() = signed?.artifacts?.source ?: native?.source ?: requireNotNull(compiled).source
+        val authoritySha256 get() = signed?.authoritySha256 ?: native?.authoritySha256 ?: requireNotNull(compiled).authoritySha256
     }
     private class Request(val job: Job, val key: Pair<String, String>, val route: String, val background: Boolean) {
         var entry: Entry? = null
@@ -85,7 +86,8 @@ internal class SourceSessionController(
             }
         }
         scope.launch {
-            val settingsChanges = merge(preferenceChanges.map { Unit }, nativeRuntime?.configurationChanges?.map { Unit } ?: emptyFlow())
+            val settingsChanges = merge(preferenceChanges.map { Unit }, nativeRuntime?.configurationChanges?.map { Unit } ?: emptyFlow(),
+                compiledRuntime?.configurationChanges?.map { Unit } ?: emptyFlow())
             combine(registry.changes, settingsChanges) { _, _ -> Unit }.collect {
                 val active = mutex.withLock { entries.values.filter { !it.retiring && it.binding != null } }
                 for (entry in active) {
@@ -126,7 +128,8 @@ internal class SourceSessionController(
     /** Public inventory only. Saved titles retain their exact owner across engine types. */
     suspend fun installedSources(expectedProfile: String): List<InstalledExtensionSource> {
         check(expectedProfile == profileId()) { "Source inventory profile changed" }
-        val installed = registry.installedSources() + nativeRuntime?.installedSources(expectedProfile).orEmpty()
+        val installed = registry.installedSources() + nativeRuntime?.installedSources(expectedProfile).orEmpty() +
+            compiledRuntime?.installedSources(expectedProfile).orEmpty()
         check(expectedProfile == profileId()) { "Source inventory profile changed" }
         return installed
     }
@@ -202,9 +205,13 @@ internal class SourceSessionController(
                         entry.use.withLock {
                             ensureActive()
                             check(request.key.first == profileId() && isEnabled(ownerKey)) { "Source is disabled or profile changed" }
-                            val native = nativeRuntime?.load(request.key.first, ownerKey)
-                            val installed = if (native != null) Execution(null, native)
-                                else Execution(registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi), null)
+                            val compiled = compiledRuntime?.load(request.key.first, ownerKey)
+                            val native = if (compiled == null) nativeRuntime?.load(request.key.first, ownerKey) else null
+                            val installed = when {
+                                compiled != null -> Execution(null, null, compiled)
+                                native != null -> Execution(null, native)
+                                else -> Execution(registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi), null)
+                            }
                             expectedMedia?.let { SourceCatalogOrigin(installed.installation.baseUrl, installed.source).requireOwned(it) }
                             val values = configurationValues(installed.installation)
                             check(expectedConfiguration == null || configuration(values) == expectedConfiguration) { "Source request configuration changed" }
@@ -263,15 +270,18 @@ internal class SourceSessionController(
         mutex.withLock { requests.values.filter { it.route == route }.forEach { it.job.cancel(SourceWorkCancelled()) } }
     }
 
-    private suspend fun installedAuthority(owner: String): String = nativeRuntime?.load(profileId(), owner)?.authoritySha256
+    private suspend fun installedAuthority(owner: String): String = compiledRuntime?.load(profileId(), owner)?.authoritySha256
+        ?: nativeRuntime?.load(profileId(), owner)?.authoritySha256
         ?: registry.installedAuthority(owner)
 
     private suspend fun configurationValues(installation: InstalledExtensionSource): JsonObject =
-        if (installation.identity.startsWith("cloudstream:") || installation.identity.startsWith("mihon:"))
+        if (installation.identity.startsWith("kotatsu:")) requireNotNull(compiledRuntime).configuration(profileId(), installation.ownerKey)
+        else if (installation.identity.startsWith("cloudstream:") || installation.identity.startsWith("mihon:"))
             requireNotNull(nativeRuntime).configuration(profileId(), installation.ownerKey)
         else settings(installation)
 
     private suspend fun prepare(installed: Execution, values: JsonObject): SourceSession {
+        installed.compiled?.let { return requireNotNull(compiledRuntime).prepare(it) }
         installed.native?.let { return requireNotNull(nativeRuntime).prepare(it) }
         val signed = requireNotNull(installed.signed)
         sessionFactory?.let { return it.create(signed, values) }

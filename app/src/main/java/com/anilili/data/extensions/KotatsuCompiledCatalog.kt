@@ -57,6 +57,7 @@ internal class KotatsuCompiledCatalog private constructor(private val bundle: Pa
         require(originalName in names) { "Unknown compiled Comics source" }
         return requireNotNull(bundle.findSource(originalName)).also { check(it.name == originalName) }
     }
+    fun bundleForHost(): ParsersBundle = bundle
 
     /** No URLs, cookies, account data, source requests or speculative capability claims. */
     fun inventoryReceipt(): JsonObject = buildJsonObject {
