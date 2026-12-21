@@ -36,7 +36,11 @@ env:
 jobs:
   collect-dependency-sources:
     if: github.event_name == 'workflow_dispatch' && inputs.collect_dependency_sources
-    name: Collect reviewed upstream source candidates
+    name: Independently verify exact Beta 1 candidate
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -46,12 +50,21 @@ jobs:
           persist-credentials: false
       - name: Test source archive inspection boundaries
         run: python3 -m unittest discover -s scripts -p 'test_collect_dependency_sources.py'
-      - name: Collect exact upstream source archives without extraction
-        run: python3 scripts/collect_dependency_sources.py
+      - name: Set up JDK 17 for hosted APK verification
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install pinned Android build tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.1"'
+      - name: Verify existing protected candidate bytes without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/verify_beta1_candidate.py
       - name: Retain source archives and review inventory
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dependency-source-review-${{ github.sha }}
+          name: beta1-independent-verification-${{ github.sha }}
           path: dependency-source-review/
           if-no-files-found: error
           retention-days: 14
