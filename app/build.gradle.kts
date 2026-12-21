@@ -349,6 +349,8 @@ tasks.named("preBuild") { dependsOn(syncParityCorpus) }
 dependencies {
     implementation(project(":cloudstream-runtime"))
     implementation(project(":mihon-runtime"))
+    // Pinned parser intake; source-host activation and compatibility qualification are separate.
+    implementation(libs.kotatsu.parsers) { exclude(group = "org.json", module = "json") }
     implementation(libs.cloudstream.jsoup)
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.3")
 

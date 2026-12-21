@@ -22,6 +22,7 @@ dependencyResolutionManagement {
         maven {
             url = uri("https://jitpack.io")
             content {
+                includeModule("com.github.clquwu", "kotatsu-parsers-redo")
                 includeGroup("com.github.Blatzar")
                 includeGroup("com.github.teamnewpipe")
                 includeModule("com.github.TeamNewPipe", "nanojson")

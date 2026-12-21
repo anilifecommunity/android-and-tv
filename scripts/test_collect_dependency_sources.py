@@ -104,6 +104,19 @@ class DependencySourceCollectionTest(unittest.TestCase):
                 {"license": {"name": name}}]}]
             with self.assertRaises(ValueError): require_release_coverage([row], bom)
 
+    def test_resolved_kotatsu_component_requires_its_exact_reviewed_source_candidate(self):
+        rows = json.loads(Path(__file__).with_name("dependency_source_candidates.json").read_text(encoding="utf-8"))["sources"]
+        selected = next(row for row in rows if row["repository"] == "Kotatsu-Redo/kotatsu-parsers-redo")
+        self.assertEqual("22e1c623c995cfd56781244a140965e70c968225", selected["revision"])
+        self.assertEqual("https://codeload.github.com/Kotatsu-Redo/kotatsu-parsers-redo/tar.gz/" + selected["revision"], checked_candidate(selected))
+        bom = {"bomFormat": "CycloneDX", "metadata": {"component": {"bom-ref": "app"}}, "components": [
+            {"group": "com.github.clquwu", "name": "kotatsu-parsers-redo", "version": "22e1c623c9",
+             "licenses": [{"license": {"name": "GNU General Public License v3.0"}}]}]}
+        require_release_coverage(rows, bom)
+        with self.assertRaises(ValueError): require_release_coverage([row for row in rows if row is not selected], bom)
+        bom["components"][0]["version"] = "unreviewed"
+        with self.assertRaises(ValueError): require_release_coverage(rows, bom)
+
     def test_failed_or_oversized_download_removes_partial_without_overwriting_existing_files(self):
         directory = Path(self.temporary.name)
         reply = io.BytesIO(b"source bytes beyond a deliberately small bound")

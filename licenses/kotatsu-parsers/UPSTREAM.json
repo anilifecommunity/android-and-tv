@@ -1,0 +1,14 @@
+{
+  "format": "anilife.kotatsu-dependency-intake.v1",
+  "repository": "Kotatsu-Redo/kotatsu-parsers-redo",
+  "revision": "22e1c623c995cfd56781244a140965e70c968225",
+  "coordinate": "com.github.clquwu:kotatsu-parsers-redo:22e1c623c9",
+  "sourceArchive": {
+    "url": "https://codeload.github.com/Kotatsu-Redo/kotatsu-parsers-redo/tar.gz/22e1c623c995cfd56781244a140965e70c968225",
+    "bytes": 1186878,
+    "sha256": "4b5149c74e11f0db64d4a2c15800061ea2ce9fc043ea6c572a39bf9fb669086d"
+  },
+  "originalLicenseSha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+  "licenseEvidence": "GNU General Public License v3.0 in original LICENSE/POM; no only/or-later inference.",
+  "qualification": "Source identity intake. Static JAR SHA-256, resolved dependency graph, supported engine API and actual source-host activation require hosted qualification. No parser execution is activated by this intake."
+}

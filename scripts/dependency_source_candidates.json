@@ -44,6 +44,17 @@
       "sourceEvidence": "Google R8 commit361471e1f47a06dc239c2cc608d1d1ac792619f9 identifies this source for2.0.3 and the JDK11 Bazel target. Original VERSION_JDK11.txt declares2.0.3. External build dependencies are not bundled; no offline/full-toolchain or reproducible-binary assertion.",
       "requiredFiles": ["LICENSE", "ASSEMBLY_EXCEPTION", "THIRD_PARTY_README", "WORKSPACE", "BUILD", "jdk11/src/BUILD", "VERSION_JDK11.txt", "README.md"],
       "licenseFiles": ["LICENSE", "ASSEMBLY_EXCEPTION", "THIRD_PARTY_README"]
+    },
+    {
+      "name": "kotatsu-parsers-redo-22e1c623c9-source.tar.gz",
+      "repository": "Kotatsu-Redo/kotatsu-parsers-redo",
+      "revision": "22e1c623c995cfd56781244a140965e70c968225",
+      "coordinates": ["com.github.clquwu:kotatsu-parsers-redo:22e1c623c9"],
+      "license": "GNU General Public License v3.0 (upstream POM; only/or-later not inferred)",
+      "reviewedArchive": {"bytes": 1186878, "sha256": "4b5149c74e11f0db64d4a2c15800061ea2ce9fc043ea6c572a39bf9fb669086d"},
+      "sourceEvidence": "Original JitPack build metadata resolves the legacy coordinate to this canonical full commit. Complete archive identity/build/license entries are verified; no complete provider audit, binary reproducibility or static JAR hash claim.",
+      "requiredFiles": ["LICENSE", "build.gradle.kts", "settings.gradle.kts", "gradlew", "gradle/wrapper/gradle-wrapper.properties"],
+      "licenseFiles": ["LICENSE"]
     }
   ]
 }

@@ -42,6 +42,14 @@ copyright notices. This document does not claim ownership of third-party work.
 
 ## Other runtime dependencies
 
+- **Kotatsu parser library:** GNU General Public License v3.0 as recorded by the upstream POM;
+  original source repository [Kotatsu-Redo/kotatsu-parsers-redo](https://github.com/Kotatsu-Redo/kotatsu-parsers-redo),
+  exact revision `22e1c623c995cfd56781244a140965e70c968225`, dependency
+  `com.github.clquwu:kotatsu-parsers-redo:22e1c623c9`. Original license bytes and intake
+  identity are retained in `licenses/kotatsu-parsers/LICENSE` and `UPSTREAM.json`.
+  The dependency source archive is included by the source-bundle workflow. This notice
+  does not assert that every provider or Android version is supported.
+
 - **Android Java API backport 2.0.3:** Google's `desugar_jdk_libs` is used for
   older Android versions, under GNU GPL version 2 with the Classpath Exception,
   subject to the original per-file notices. Its complete upstream `LICENSE`,

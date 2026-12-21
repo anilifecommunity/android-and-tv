@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 COPIES = {
+    "licenses/kotatsu-parsers-GPL-3.0.txt": "licenses/kotatsu-parsers/LICENSE",
     "legal/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.md",
     "licenses/anilife-GPL-3.0.txt": "LICENSE",
     "licenses/cloudstream-GPL-3.0.txt": "cloudstream-runtime/upstream/LICENSE",
@@ -22,6 +23,7 @@ COPIES = {
     "licenses/desugar-configuration-AUTHORS.txt": "licenses/desugar_jdk_libs/R8-AUTHORS",
 }
 PINNED_SOURCES = {
+    "licenses/kotatsu-parsers/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "cloudstream-runtime/licenses/rhino-MPL-2.0.txt": "ada0787f27b581e024972a18b51db92c8e8508d0f05017d104a1c70a61b59951",
     "cloudstream-runtime/licenses/rhino-NOTICE.txt": "31a77e21118d03bc44cce490e260c09c25818fd8d3632814cfe3a9a5c4b45c68",
     "cloudstream-runtime/licenses/nanojson-NOTICE.txt": "a6b1afb22a9431551114a965100b8b3b2e884794b1c138b86ff3d7347e282a88",
