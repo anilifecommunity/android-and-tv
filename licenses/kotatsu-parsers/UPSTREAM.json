@@ -10,5 +10,9 @@
   },
   "originalLicenseSha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
   "licenseEvidence": "GNU General Public License v3.0 in original LICENSE/POM; no only/or-later inference.",
-  "qualification": "Source identity intake. Static JAR SHA-256, resolved dependency graph, supported engine API and actual source-host activation require hosted qualification. No parser execution is activated by this intake."
+  "binaryArtifact": {
+    "jarSha256": "9317cab7bb5de31c28f9dd1016cbac397549d2417f0eba5e0e156b7bfd059666",
+    "pomSha256": "01c3260075721b9b42057be87142745959fc795a086b30c22be38b609582d5d3"
+  },
+  "qualification": "Source and resolved artifact identity; both form receipts agree in hosted run50817743210. No reproducible-source build, provider execution, Android API minimum or actual source-host activation is claimed."
 }
