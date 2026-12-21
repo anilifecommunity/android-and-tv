@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.anilili.data.model.MediaKind
+import com.anilili.data.extensions.SourceMediaItem
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.ContentMode
 import com.anilili.data.settings.ContentSelection
@@ -33,69 +34,113 @@ internal fun ContentMode.label(language: MenuLanguage): String = when (this) {
 
 internal fun ComicFormat.label(): String = name.lowercase().replaceFirstChar { it.uppercase() }
 
-/** Cached inventory only; opening a chosen source starts its bounded catalogue request. */
+/** Home renders one selected provider's real title rows; Search retains explicit source scope. */
 @Composable
 internal fun SourceContentHome(selection: ContentSelection, onSources: () -> Unit, onVideo: () -> Unit,
     primaryFocus: TvFocusTarget? = null, search: Boolean = false, onSearch: (() -> Unit)? = null, vm: SourcesViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     val choices by SettingsStore.extensionSourceChoices.collectAsState()
+    val homeChoices by SettingsStore.sourceHomeChoices.collectAsState()
     val language by SettingsStore.menuLanguage.collectAsState()
     val activeProfile by Profiles.activeId.collectAsState()
     val profile = activeProfile ?: "default"
     val rows = remember(state.items, selection) { state.items.filter { it.installation != null && it.supportsContent(selection) } }
+    val available = remember(rows, choices, state.profileId, profile) {
+        if (state.profileId != profile || choices == null) emptyList() else rows.filter {
+            it.installation?.active == true && it.key !in requireNotNull(choices).disabled
+        }.sortedBy { choices?.priority?.indexOf(it.key)?.takeIf { rank -> rank >= 0 } ?: Int.MAX_VALUE }
+    }
+    val selected = available.firstOrNull { it.key == homeChoices[selection.mode] } ?: available.firstOrNull()
     var browsing by rememberSaveable(profile, selection) { mutableStateOf<String?>(null) }
     var library by rememberSaveable(profile, selection) { mutableStateOf(false) }
+    var sourcePicker by rememberSaveable(profile, selection.mode) { mutableStateOf(false) }
+    var openedItem by remember(profile, selection, selected?.key) { mutableStateOf<SourceMediaItem?>(null) }
     var saving by remember(profile) { mutableStateOf(false) }
     var message by remember(profile) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     if (library) SourceLibraryDialog({ library = false }, onVideo, contentSelection = selection)
-    rows.firstOrNull { it.installation?.ownerKey == browsing && it.installation?.active == true && choices?.disabled?.contains(it.key) == false }
+    available.firstOrNull { it.installation?.ownerKey == browsing }
         ?.installation?.let { source ->
             SourceBrowseDialog(source, { browsing = null }, onVideoReady = onVideo, selection = selection)
         }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp,
-        bottom = LocalAppChromeBottomInset.current + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text(if (search) "Search · ${selection.mode.label(language)}" else selection.mode.label(language), style = MaterialTheme.typography.headlineLarge) }
-        item {
-            Text(if (search) "Choose an installed source, then search its titles."
-                else "Browse an installed source to find titles. Sources are queried only when you open them.")
+    openedItem?.let { item -> selected?.installation?.let { source ->
+        SourceBrowseDialog(source, { openedItem = null }, onVideoReady = onVideo, initialItem = item, selection = selection)
+    } }
+    if (sourcePicker) MidnightModal(onDismiss = { if (!saving) sourcePicker = false }) {
+        MidnightModalTitle("Home catalogue", "${selection.mode.label(language)} · this profile", null)
+        LazyColumn(Modifier.weight(1f, fill = false)) {
+            items(available, key = { it.key }) { row ->
+                MidnightChoiceRow(row.name, selected = row.key == selected?.key, enabled = !saving, onSelect = {
+                    if (!saving) {
+                        saving = true; message = null
+                        scope.launch {
+                            try { SettingsStore.setSourceHomeChoice(selection.mode, row.key, profile); sourcePicker = false }
+                            catch (cancelled: CancellationException) { throw cancelled }
+                            catch (_: Exception) { message = "The catalogue choice could not be saved. Your previous choice is retained." }
+                            finally { saving = false }
+                        }
+                    }
+                })
+            }
+        }
+        message?.let { MidnightInlineNotice(it) }
+        MidnightFilledAction("Done", { sourcePicker = false }, enabled = !saving)
+    }
+    val header: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (search) "Search · ${selection.mode.label(language)}" else selection.mode.label(language), style = MaterialTheme.typography.headlineLarge)
+            if (search) Text("Choose an installed source, then search its titles.")
             if (selection.comicFormat != null && selection.mode == ContentMode.COMICS)
                 Text("Format filters use declared classifications. Unclassified reading titles remain available in Comics with All selected.")
-        }
-        item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { MidnightQuietAction("Sources", { if (!saving) onSources() }, modifier = Modifier.tvFocusTarget(primaryFocus), enabled = !saving) }
                 onSearch?.let { action -> item { MidnightQuietAction("Search titles", action, enabled = !saving) } }
                 item { MidnightQuietAction("Source library", { if (!saving) library = true }, enabled = !saving) }
-            }
-        }
-        if (selection.mode == ContentMode.MOVIE_TV || selection.mode == ContentMode.COMICS) item {
-            val filters = if (selection.mode == ContentMode.COMICS) listOf(selection.copy(comicFormat = null) to "All") +
-                ComicFormat.entries.map { selection.copy(comicFormat = it) to it.label() }
-            else listOf(null to "All", MediaKind.MOVIE to "Movies", MediaKind.TV to "TV").map { (kind, label) -> selection.copy(streamingKind = kind) to label }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filters) { (filter, label) ->
-                    FilterChip(selection == filter, {
-                        if (!saving) {
-                            saving = true; message = null
-                            scope.launch {
-                                try { SettingsStore.setContentSelection(filter, profile) }
-                                catch (cancelled: CancellationException) { throw cancelled }
-                                catch (_: Exception) { message = "The content filter could not be saved. Your previous choice is retained." }
-                                finally { saving = false }
-                            }
-                        }
-                    }, { Text(label) }, enabled = !saving, modifier = Modifier.focusHighlight())
+                if (!search && selected != null) item {
+                    MidnightQuietAction("Catalogue: ${selected.name}", { sourcePicker = true }, enabled = !saving)
                 }
             }
+            if (selection.mode == ContentMode.MOVIE_TV || selection.mode == ContentMode.COMICS) {
+                val filters = if (selection.mode == ContentMode.COMICS) listOf(selection.copy(comicFormat = null) to "All") +
+                    ComicFormat.entries.map { selection.copy(comicFormat = it) to it.label() }
+                else listOf(null to "All", MediaKind.MOVIE to "Movies", MediaKind.TV to "TV").map { (kind, label) -> selection.copy(streamingKind = kind) to label }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(filters) { (filter, label) ->
+                        FilterChip(selection == filter, {
+                            if (!saving) {
+                                saving = true; message = null
+                                scope.launch {
+                                    try { SettingsStore.setContentSelection(filter, profile) }
+                                    catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { message = "The content filter could not be saved. Your previous choice is retained." }
+                                    finally { saving = false }
+                                }
+                            }
+                        }, { Text(label) }, enabled = !saving, modifier = Modifier.focusHighlight())
+                    }
+                }
+            }
+            if (state.loading || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.loading) Text("Loading installed sources…")
+            if (saving) Text("Saving content preferences…")
+            message?.let { MidnightInlineNotice(it) }
+            state.message?.let { MidnightInlineNotice(it) }
+            if (!state.loading && available.isEmpty()) Text("No enabled installed sources are available for this view. Open Sources to review packages and repositories.")
         }
-        if (state.loading || saving) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-        if (state.loading) item { Text("Loading installed sources…") }
-        if (saving) item { Text("Saving content filter…") }
-        message?.let { text -> item { MidnightInlineNotice(text) } }
-        state.message?.let { text -> item { MidnightInlineNotice(text) } }
-        if (!state.loading && rows.isEmpty()) item { Text("No installed sources are available for this view. Open Sources to review available packages and repositories.") }
-        items(rows, key = { it.key }) { row ->
+    }
+    val source = selected?.installation
+    if (!search && source != null) {
+        key(profile, selection, source.ownerKey) {
+            SourceHomeFeed(source, profile, selection, state.inventoryRevision,
+                enabled = !saving && !library && !sourcePicker && openedItem == null && browsing == null,
+                header = header, onSelect = { item -> if (item.profileId == profile) openedItem = item })
+        }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 24.dp,
+        bottom = LocalAppChromeBottomInset.current + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { header() }
+        items(if (state.profileId == profile) rows else emptyList(), key = { it.key }) { row ->
             val enabled = choices?.disabled?.contains(row.key) == false && row.installation?.active == true
             MidnightSettingRow(row.name, onClick = { if (!saving && enabled) browsing = row.installation?.ownerKey }, enabled = enabled && !saving,
                 description = when {

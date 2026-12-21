@@ -21,15 +21,17 @@ import kotlinx.coroutines.*
 
 /** The browser owns route/visibility invalidation; only guarded local bytes reach Coil. */
 @Composable
-internal fun SourceArtwork(image: SourcePageImage, modifier: Modifier, account: AccountScope? = null) {
+internal fun SourceArtwork(image: SourcePageImage, modifier: Modifier, account: AccountScope? = null,
+    decodeWidth: Int = 256, decodeHeight: Int = 384) {
+    require(decodeWidth in 1..1024 && decodeHeight in 1..1024 && decodeWidth * decodeHeight <= 1024 * 1024)
     val context = LocalContext.current
-    val drawable by produceState<Drawable?>(null, image, account) {
+    val drawable by produceState<Drawable?>(null, image, account, decodeWidth, decodeHeight) {
         value = null
         try {
             val decoded = withContext(Dispatchers.IO) {
                 account?.let { AppGraph.requireReadingAccount(it) }
                 AppGraph.sourceImages.load(image).use { staged ->
-                    val request = ImageRequest.Builder(context).data(staged.file).size(256, 384).allowHardware(false)
+                    val request = ImageRequest.Builder(context).data(staged.file).size(decodeWidth, decodeHeight).allowHardware(false)
                         .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()
                     (context.imageLoader.execute(request) as? SuccessResult)?.drawable
                 }

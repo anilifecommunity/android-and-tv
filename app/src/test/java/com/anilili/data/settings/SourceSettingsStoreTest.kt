@@ -34,6 +34,35 @@ class SourceSettingsStoreTest {
         ReflectionHelpers.getStaticField<MutableStateFlow<Boolean>>(SettingsStore::class.java, "loaded").value = false
     }
 
+    @Test fun homeCatalogueIsIndependentPerModeDurableRestorableAndRejectsStaleProfilesAndFailedWrites() = runBlocking<Unit> {
+        SettingsStore.init(RuntimeEnvironment.getApplication())
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        val profile = com.anilili.data.profiles.Profiles.activeId.value ?: "default"
+        val comics = "a".repeat(64); val video = "b".repeat(64)
+        assertTrue(runCatching { SettingsStore.setSourceHomeChoice(ContentMode.COMICS, comics, profile) }.isFailure)
+        SettingsStore.setContentModeEnabled(ContentMode.COMICS, true, profile)
+        SettingsStore.setContentModeEnabled(ContentMode.MOVIE_TV, true, profile)
+        SettingsStore.setSourceHomeChoice(ContentMode.COMICS, comics, profile)
+        SettingsStore.setSourceHomeChoice(ContentMode.MOVIE_TV, video, profile)
+        val expected = mapOf(ContentMode.COMICS to comics, ContentMode.MOVIE_TV to video)
+        withTimeout(5000) { SettingsStore.sourceHomeChoices.first { it == expected } }
+        val backup = SettingsStore.backupSettings()
+        assertEquals(JsonPrimitive(encodeSourceHomeChoices(expected)), backup["source_home_choices_v1"])
+        assertTrue(runCatching { SettingsStore.setSourceHomeChoice(ContentMode.COMICS, video, "retired-profile") }.isFailure)
+        val original = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
+        val failing = object : DataStore<Preferences> by original {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw java.io.IOException("fixture")
+        }
+        ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", failing)
+        try {
+            assertTrue(runCatching { SettingsStore.setSourceHomeChoice(ContentMode.COMICS, video, profile) }.isFailure)
+            assertEquals(expected, SettingsStore.sourceHomeChoices.value)
+        } finally { ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", original) }
+        SettingsStore.restoreSettings(buildJsonObject { put("source_home_choices_v1", "comics:$video") })
+        withTimeout(5000) { SettingsStore.sourceHomeChoices.first { it == mapOf(ContentMode.COMICS to video) } }
+        assertEquals(ContentSelection(), SettingsStore.contentSelection.value)
+    }
+
     @Test fun contentModeIsDurableBackedUpAndRejectsRetiredProfilesAndFailedWrites() = runBlocking<Unit> {
         SettingsStore.init(RuntimeEnvironment.getApplication())
         withTimeout(5000) { SettingsStore.awaitLoaded() }
