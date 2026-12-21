@@ -54,7 +54,8 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     if (browserRequest != null) {
         if (browserOpen) CompiledSourceBrowserDialog(browserRequest,
             onDismiss = { browserOpen = false; vm.browserClosed(browserRequest, false) },
-            onDone = { browserOpen = false; vm.browserClosed(browserRequest, true) })
+            onDone = { browserOpen = false; vm.browserClosed(browserRequest, true) },
+            beforeOpen = { vm.prepareBrowserRequest(browserRequest) })
         else MidnightConfirmDialog(onDismiss = { vm.dismissBrowserRequest(browserRequest) }, kicker = "Source verification",
             title = browserRequest.name, body = "This source needs you to sign in or finish verification. Open its private website, then choose Done to retry your request.",
             confirmText = "Open source website", onConfirm = { browserOpen = vm.beginBrowserRequest(browserRequest) })
@@ -111,7 +112,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     }
     state.imageReader?.let { reader ->
         SourceImageReader(reader, reader.chapters, state.busy, state.message, vm::imagePosition, vm::flushImagePosition, vm::readImages, vm::back, { vm.retryReadingSave(reader.unit) },
-            if (state.saveFailed) ({ vm.leaveUnsavedReader(reader.unit) }) else null)
+            if (state.saveFailed) ({ vm.leaveUnsavedReader(reader.unit) }) else null, vm::verifyImage)
         return
     }
     if (downloadPicker) ReadingDownloadDialog(source.ownerKey, state.units.orEmpty(), vm::downloadChapters, { downloadPicker = false })
@@ -130,6 +131,8 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     }
     val back = { if (state.detailsOpen) vm.back() else onDismiss() }
     MidnightPage(onDismiss = back) {
+        if (state.imageRetry != null && state.browserRequest == null)
+            MidnightQuietAction("Resume original reading page", vm::retryImageChapter, enabled = !state.busy)
         Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
             style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),

@@ -74,7 +74,7 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
         initialized = true
     }
 
-    suspend fun load(image: SourcePageImage): SourceImageFile {
+    suspend fun load(image: SourcePageImage, allowBrowser: Boolean = false): SourceImageFile {
         var handedOff: SourceImageFile? = null
         try {
             return withContext(Dispatchers.IO) {
@@ -87,7 +87,11 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                 if (hit != null) { handedOff = hit; return@withContext hit }
                 val fresh = stage(validate = ::validate) { output ->
                     val native = image.native
-                    if (native != null) native.chapter.copy(native.index, output) else if (!managedArtwork(image, output)) {
+                    if (native != null) {
+                        val compiled = native.chapter as? KotatsuImageChapter
+                        if (allowBrowser && compiled != null) compiled.copyInteractive(native.index, output)
+                        else native.chapter.copy(native.index, output)
+                    } else if (!managedArtwork(image, output)) {
                         val owner = nativeContext(authority)
                         try { (if (owner == null) broker() else nativeBroker(owner)).use { it.copyImage(image, output) } }
                         finally { owner?.close() }
@@ -107,7 +111,8 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                     handedOff = result; transferred = true; result
                 } finally { if (!transferred) { runCatching { snapshot?.close() }; fresh.close() } }
             }.also { image.native?.chapter?.validate(); currentCoroutineContext().ensureActive() }
-        } catch (cancelled: CancellationException) { handedOff?.close(); throw cancelled }
+        } catch (required: SourceBrowserActionRequired) { handedOff?.close(); throw required }
+        catch (cancelled: CancellationException) { handedOff?.close(); throw cancelled }
         catch (_: OutOfMemoryError) { handedOff?.close(); throw IOException("Source image could not be loaded") }
         catch (_: Exception) { handedOff?.close(); throw IOException("Source image could not be loaded") }
     }

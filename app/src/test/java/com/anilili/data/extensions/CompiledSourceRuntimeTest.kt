@@ -225,6 +225,46 @@ class CompiledSourceRuntimeTest {
         } finally { closeSourcePageResourcesAndJoin(pages) }
     }
 
+    @Test fun onlyVisibleLatePageActionsRetainTypedVerificationAfterStagingCleanup() = runBlocking<Unit> {
+        var verified = false
+        configure = { api ->
+            api.pagesOverride = { listOf(MangaPage(17, "opaque:verification-page", null, api.source)) }
+            api.pageUrlOverride = {
+                if (!verified) contexts.last().requestBrowserAction(api, "https://books.example/verify?token=private-fixture")
+                "https://images.example/verified-page"
+            }
+            api.interceptorOverride = { chain -> Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(png().toResponseBody()).build() }
+        }
+        val pages = readerPages()
+        val images = SourceImageRepository(RuntimeEnvironment.getApplication(), true, controller::requireCurrent,
+            broker = { error("Compiled pages cannot use account/general HTTP") })
+        val staging = File(RuntimeEnvironment.getApplication().cacheDir, "source-page-staging")
+        try {
+            // These repeated failures also prove that partial files and bounded permits are released.
+            repeat(4) {
+                val quiet = runCatching { images.load(pages.single()) }.exceptionOrNull()
+                assertTrue(quiet is java.io.IOException); assertFalse(quiet is SourceBrowserActionRequired)
+                assertTrue(staging.listFiles().orEmpty().isEmpty())
+            }
+            val failure = runCatching { images.load(pages.single(), allowBrowser = true) }.exceptionOrNull()
+            assertTrue(failure is SourceBrowserActionRequired)
+            val request = (failure as SourceBrowserActionRequired).request
+            assertEquals(SourceMethod.PAGES, request.method)
+            assertSame(pages.single().authority, request.authority)
+            assertEquals(metadata().ownerKey, controller.compiledBrowserTarget(request).source.ownerKey)
+            assertTrue(staging.listFiles().orEmpty().isEmpty())
+            assertFalse(failure.toString().contains("private-fixture"))
+            // Concrete source authority is still valid; a completed browser retry uses fresh pages.
+            val admission = controller.freezeForSettings(); admission.release()
+            assertTrue(runCatching { pages.single().native!!.chapter.validate() }.isFailure)
+            verified = true
+            val fresh = readerPages()
+            try { images.load(fresh.single(), allowBrowser = true).use { assertArrayEquals(png(), it.file.readBytes()) } }
+            finally { closeSourcePageResourcesAndJoin(fresh) }
+        } finally { closeSourcePageResourcesAndJoin(pages) }
+    }
+
     @Test fun pageIdentityBoundsAndForeignSourcesRejectBeforeAnyImageResolution() = runBlocking<Unit> {
         val resolved = AtomicInteger()
         configure = { api ->

@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
 import com.anilili.data.AppGraph
+import com.anilili.data.extensions.CompiledBrowserRequest
+import com.anilili.data.extensions.SourceBrowserActionRequired
 import com.anilili.data.device.hasConservativeMemoryBudget
 import com.anilili.data.reading.*
 import com.anilili.ui.adaptive.focusHighlight
@@ -35,7 +37,7 @@ import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 
-internal suspend fun SourceImageReaderState.stripShape(page: Int, crop: Boolean): SourceStripShape = withContext(Dispatchers.IO) {
+internal suspend fun SourceImageReaderState.stripShape(page: Int, crop: Boolean, allowBrowser: Boolean = false): SourceStripShape = withContext(Dispatchers.IO) {
     verifyPage(page)
     val descriptor = (chapterSource?.manifest ?: archive?.manifest)?.pages?.getOrNull(page)
     if (!crop && descriptor?.width != null) {
@@ -43,7 +45,7 @@ internal suspend fun SourceImageReaderState.stripShape(page: Int, crop: Boolean)
         verifyPage(page)
         return@withContext shape
     }
-    val shape = loadPage(page).use { image ->
+    val shape = loadPage(page, allowBrowser).use { image ->
         if (!crop) SourceStripShape(image.width, image.height) else {
             val tiled = SourceTiledPage.open(image, 1024 * 1024)
             try { SourceStripShape(image.width, image.height, tiled.contentBounds()) } finally { tiled.close() }
@@ -66,6 +68,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
     onTranslationViewports: (List<ReaderTranslationPage>) -> Unit = {},
     onTranslationPage: (() -> ReaderTranslationPage?) -> Unit = {},
     onCursor: (SourceImageReaderState, Int, Double) -> Unit = { _, _, _ -> },
+    onVerification: (SourceImageReaderState, Int, Double, CompiledBrowserRequest) -> Unit = { _, _, _, _ -> },
     onPosition: (SourceImageReaderState, Int, Double) -> Unit) {
     val crop = preferences.flag("cropBorders")
     val strip = reader.strip
@@ -163,7 +166,7 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                 val tiled = pageHeight > height * 2.0
                 // Shared caches and evicted frame leases need separate transition headroom.
                 val budget = if (tiled) maxOf(4, allowance / 12) else layout.bitmapBudget(allowance, minOf(height.toDouble(), pageHeight).toInt().coerceAtLeast(1))
-                SourceTiledPage.open(source.reader.loadPage(source.page), budget, openRegion = { if (tiled) SourceTileDecoder.open(it) else null })
+                SourceTiledPage.open(source.reader.loadPage(source.page, allowBrowser = true), budget, openRegion = { if (tiled) SourceTileDecoder.open(it) else null })
             } }
             DisposableEffect(pages) { onDispose { pages.close() } }
             val restore = remember(reader, crop, width, height, zoom) { currentKey to currentFraction }
@@ -208,8 +211,13 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                 val key = pageIds[page]
                 if (!paused && shapes[key] == null) try {
                     val source = snapshot.pages[page]
-                    shapes[key] = source.reader.stripShape(source.page, crop); failed.remove("page:$key")
+                    shapes[key] = source.reader.stripShape(source.page, crop, allowBrowser = true); failed.remove("page:$key")
                 } catch (cancelled: CancellationException) { throw cancelled }
+                catch (required: SourceBrowserActionRequired) {
+                    failed["page:$key"] = true
+                    val source = snapshot.pages[page]
+                    onVerification(source.reader, source.page, restore.second, required.request)
+                }
                 catch (_: Exception) { failed["page:$key"] = true }
             }
             LaunchedEffect(reader, snapshot, crop, currentKey, restored, paused, ready, preferences.number("preloadCount")) {
@@ -338,8 +346,14 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                     val attempt = attempts[pageKey] ?: 0
                     LaunchedEffect(pageKey, crop, attempt, index in visible, paused) {
                         if (!paused && pageKey != restore.first && index in visible && shapes[pageKey] == null) try {
-                            shapes[pageKey] = source.reader.stripShape(source.page, crop); failed.remove("page:$pageKey")
+                            shapes[pageKey] = source.reader.stripShape(source.page, crop, allowBrowser = true); failed.remove("page:$pageKey")
                         } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (required: SourceBrowserActionRequired) {
+                            failed["page:$pageKey"] = true
+                            val cursor = strip?.viewport
+                            val fraction = cursor?.takeIf { it.reader === source.reader && it.page == source.page }?.fraction ?: 0.0
+                            onVerification(source.reader, source.page, fraction, required.request)
+                        }
                         catch (_: Exception) { failed["page:$pageKey"] = true }
                     }
                     Box(Modifier.fillMaxWidth().height(with(density) { band.height.toDp() }).clipToBounds()) {
@@ -353,6 +367,11 @@ internal fun SourceContinuousPages(reader: SourceImageReaderState, preferences: 
                                 .requiredWidth(with(density) { (width * zoom).toFloat().toDp() }).fillMaxHeight()
                                 .graphicsLayer { translationX = -horizontal.toFloat() }, factory = { context ->
                                 SourcePageView(context, open = { _, _ -> pages.acquire(pageKey) }, verify = { source.reader.verifyPage(source.page) }, initialFraction = 0.0,
+                                    verification = { required ->
+                                        val cursor = strip?.viewport
+                                        val fraction = cursor?.takeIf { it.reader === source.reader && it.page == source.page }?.fraction ?: 0.0
+                                        onVerification(source.reader, source.page, fraction, required.request)
+                                    },
                                     position = { painted[band.key] = true }, turn = { false }, failed = { failed[band.key] = true; painted.remove(band.key) },
                                     initialPreferences = fitted, loading = { if (it) painted.remove(band.key) }, contentOverride = band.content
                                 ).also { views[band.key] = it; it.isEnabled = false; it.isFocusable = false; it.contentDescription = "Page ${source.page + 1}" }

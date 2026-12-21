@@ -33,7 +33,8 @@ internal class SourceImageReaderState(val unit: SourceMediaUnit, val preview: Bo
     var strip: SourceImageStrip? = null
         internal set
     val pageCount: Int get() = pageIds.size
-    suspend fun loadPage(index: Int) = chapterSource?.page(index) ?: archive?.page(index) ?: AppGraph.sourceImages.load(pages[index])
+    suspend fun loadPage(index: Int, allowBrowser: Boolean = false) =
+        chapterSource?.page(index) ?: archive?.page(index) ?: AppGraph.sourceImages.load(pages[index], allowBrowser)
     suspend fun verifyPage(index: Int) {
         if (chapterSource != null) chapterSource.validate()
         else if (archive != null) archive.validate()
@@ -65,6 +66,7 @@ internal data class SourceBrowseState(
     val filters: SourceCatalogFilterSelection? = null,
     val filtersLoading: Boolean = false,
     val browserRequest: CompiledBrowserRequest? = null,
+    val imageRetry: SourceImageResumeAnchor? = null,
 )
 
 internal data class SourceTitleAudioChoice(val category: String, val label: String, val count: Long)
@@ -109,7 +111,8 @@ internal class SourceBrowseViewModel(private val owner: String,
     private var generation = 0L
     private var resultStamp: Pair<String?, Long>? = null
     private class BrowserPending(val request: CompiledBrowserRequest, val number: Long, val stamp: Pair<String?, Long>,
-        val retry: () -> Unit, val filters: SourceFilterRetry?, val query: String, val filterNumber: Long?, val account: AccountScope)
+        val retry: () -> Unit, val filters: SourceFilterRetry?, val query: String, val filterNumber: Long?, val account: AccountScope,
+        val imageAnchor: SourceImageResumeAnchor? = null)
     private var browserPending: BrowserPending? = null
     private val route = "source-browse:$owner"
     private val progress = AppGraph.sourceNovelProgress
@@ -315,6 +318,7 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
 
     private fun launch(failure: String, keepVideoResolution: Boolean = false, retry: (() -> Unit)? = null,
+        allowImageReader: Boolean = false, imageAnchor: SourceImageResumeAnchor? = null,
         operation: suspend (Long, Pair<String?, Long>) -> Unit) {
         if (!visible.value) return
         val number = ++generation
@@ -322,10 +326,11 @@ internal class SourceBrowseViewModel(private val owner: String,
         browserPending = null
         if (!keepVideoResolution) videoProgress.cancelResolution(owner, route)
         work?.cancel()
-        _state.update { it.copy(busy = true, message = null, browserRequest = null) }
+        _state.update { it.copy(busy = true, message = null, browserRequest = null, imageRetry = imageAnchor) }
         work = viewModelScope.launch {
             try { initialAccount?.let { AppGraph.requireReadingAccount(it) }; operation(number, snapshot) }
-            catch (required: SourceBrowserActionRequired) { offerBrowser(required.request, number, snapshot, retry) }
+            catch (required: SourceBrowserActionRequired) { offerBrowser(required.request, number, snapshot, retry,
+                imageAnchor = imageAnchor, allowImageReader = allowImageReader) }
             catch (_: TimeoutCancellationException) { if (current(number, snapshot)) _state.update { it.copy(message = failure) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (current(number, snapshot)) _state.update { it.copy(message = failure) } }
@@ -336,10 +341,10 @@ internal class SourceBrowseViewModel(private val owner: String,
 
     private suspend fun offerBrowser(request: CompiledBrowserRequest, number: Long, snapshot: Pair<String?, Long>, retry: (() -> Unit)?,
         filterNumber: Long? = null, retainedFilters: SourceFilterRetry? = null, originalQuery: String = _state.value.submittedQuery,
-        retainedAccount: AccountScope? = null) {
+        retainedAccount: AccountScope? = null, imageAnchor: SourceImageResumeAnchor? = null, allowImageReader: Boolean = false) {
         if (!current(number, snapshot) || filterNumber != null && filterGeneration != filterNumber) return
         val before = _state.value
-        if (retry == null || before.imageReader != null || before.reader != null || before.video != null) {
+        if (retry == null || before.imageReader != null && !allowImageReader || before.reader != null || before.video != null) {
             _state.update { it.copy(message = "This source needs verification. Open its website from Sources, then retry this action.") }
             return
         }
@@ -350,7 +355,7 @@ internal class SourceBrowseViewModel(private val owner: String,
             val filters = retainedFilters ?: before.filters?.let { SourceFilterRetry.capture(it) }
             if (!current(number, snapshot) || filterNumber != null && filterGeneration != filterNumber) return
             AppGraph.requireReadingAccount(account)
-            browserPending = BrowserPending(request, number, snapshot, retry, filters, originalQuery, filterNumber, account)
+            browserPending = BrowserPending(request, number, snapshot, retry, filters, originalQuery, filterNumber, account, imageAnchor)
             _state.update { it.copy(browserRequest = request, message = "This source needs sign-in or verification before continuing.") }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) {
@@ -372,11 +377,46 @@ internal class SourceBrowseViewModel(private val owner: String,
         // The user has handed off the options dialog. Its disposal/cancellation cannot retire
         // the independent browser action; new catalogue work still changes the main generation.
         browserPending = BrowserPending(pending.request, pending.number, pending.stamp, pending.retry, pending.filters,
-            pending.query, null, pending.account)
+            pending.query, null, pending.account, pending.imageAnchor)
         filterGeneration++; filterWork?.cancel(); filterWork = null
         _state.update { it.copy(filtersLoading = false) }
         return true
     }
+
+    /** Runs in the browser opening job, before exclusive controller admission retires resources. */
+    suspend fun prepareBrowserRequest(request: CompiledBrowserRequest) {
+        val pending = requireNotNull(browserPending?.takeIf { it.request === request })
+        check(current(pending.number, pending.stamp))
+        AppGraph.requireReadingAccount(pending.account)
+        AppGraph.sourceSessions.requireCurrent(request.authority)
+        check(saveBeforeNavigation(pending.number, pending.stamp))
+        val old = _state.value.imageReader
+        old?.closeAndJoin()
+        check(current(pending.number, pending.stamp) && browserPending === pending)
+        if (old != null) _state.update { it.copy(imageReader = null, imageRetry = pending.imageAnchor) }
+    }
+
+    fun verifyImage(reader: SourceImageReaderState, page: Int, fraction: Double, request: CompiledBrowserRequest) {
+        val root = _state.value.imageReader ?: return
+        if (_state.value.busy || browserPending != null || !visible.value || resultStamp != stamp() ||
+            (root !== reader && root.strip?.contains(reader) != true) || page !in reader.pages.indices ||
+            reader.pages[page].authority != request.authority) return
+        val anchor = runCatching { SourceImageResumeAnchor.capture(reader, page, fraction) }.getOrNull() ?: return
+        val number = generation; val snapshot = stamp()
+        viewModelScope.launch {
+            try {
+                reader.verifyPage(page)
+                if (_state.value.imageReader !== root || (root !== reader && root.strip?.contains(reader) != true)) return@launch
+                check(AppGraph.readingProgress.isProgressCurrent(reader.unit.profileId, reader.unit.media, anchor.origin))
+                offerBrowser(request, number, snapshot, { reopenImage(anchor) }, retainedAccount = anchor.account,
+                    imageAnchor = anchor, allowImageReader = true)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { if (current(number, snapshot)) _state.update { it.copy(message = "This reading session changed. Reopen the chapter before verifying the source.") } }
+        }
+    }
+
+    private fun reopenImage(anchor: SourceImageResumeAnchor) = openImages(anchor.unit, anchor.preview, anchor = anchor)
+    fun retryImageChapter() { _state.value.imageRetry?.let(::reopenImage) }
 
     /** Browser cleanup has completed before this callback. Never revive its retired filter window. */
     fun browserClosed(request: CompiledBrowserRequest, retry: Boolean) {
@@ -387,7 +427,8 @@ internal class SourceBrowseViewModel(private val owner: String,
         browserPending = null
         val number = ++generation; val snapshot = stamp()
         work?.cancel()
-        _state.update { it.copy(browserRequest = null, filterOptions = null, busy = true, message = null, more = false, continuation = null) }
+        _state.update { it.copy(browserRequest = null, filterOptions = null, busy = true, message = null, more = false,
+            continuation = null, imageRetry = pending.imageAnchor) }
         work = viewModelScope.launch {
             var options: SourceCatalogFilters? = null
             try {
@@ -407,7 +448,7 @@ internal class SourceBrowseViewModel(private val owner: String,
                 if (retry) pending.retry()
             } catch (required: SourceBrowserActionRequired) {
                 if (retry) offerBrowser(required.request, number, snapshot, pending.retry, retainedFilters = pending.filters,
-                    originalQuery = pending.query, retainedAccount = pending.account)
+                    originalQuery = pending.query, retainedAccount = pending.account, imageAnchor = pending.imageAnchor, allowImageReader = true)
                 else if (current(number, snapshot)) _state.update { it.copy(message = "Source verification canceled. Reload filters when you are ready.") }
             } catch (_: SourceFilterRetryChanged) {
                 if (current(number, snapshot)) {
@@ -736,21 +777,30 @@ internal class SourceBrowseViewModel(private val owner: String,
             privateSession = reader.privateSession || com.anilili.data.privacy.IncognitoMode.on, history = reader.history, origin = reader.origin))
     }
 
-    fun readImages(unit: SourceMediaUnit, preview: Boolean = false, cursor: SourceImageCursor? = null) {
+    fun readImages(unit: SourceMediaUnit, preview: Boolean = false, cursor: SourceImageCursor? = null) = openImages(unit, preview, cursor)
+    private fun openImages(unit: SourceMediaUnit, preview: Boolean, cursor: SourceImageCursor? = null,
+        anchor: SourceImageResumeAnchor? = null, privateSessionOverride: Boolean = false) {
         if (unit.media.kind !in setOf(MediaKind.MANGA, MediaKind.COMIC) || unit.unavailable != null ||
             unit !in _state.value.units.orEmpty() || resultStamp != stamp()) return
         val prior = _state.value.imageReader
         if (cursor != null && (prior == null || !cursor.belongsTo(prior) || cursor.reader.unit !== unit || cursor.reader.preview != preview)) return
+        val retained = anchor ?: cursor?.let { SourceImageResumeAnchor.capture(it.reader, it.page, it.fraction) }
         val chapters = _state.value.units.orEmpty()
-        val privateSession = cursor?.reader?.privateSession == true || com.anilili.data.privacy.IncognitoMode.on
-        launch("This chapter could not be loaded. Retry or return to the chapter list.") { epoch, snapshot ->
+        val privateSession = retained?.privateSession == true || privateSessionOverride || com.anilili.data.privacy.IncognitoMode.on
+        launch("This chapter or its original page could not be loaded. Retry or choose a chapter from the list.",
+            retry = { openImages(unit, preview, anchor = retained, privateSessionOverride = privateSession) },
+            allowImageReader = true, imageAnchor = retained) { epoch, snapshot ->
             if (!saveBeforeNavigation(epoch, snapshot)) return@launch
             val account = sourceAccount(unit.profileId)
+            if (retained != null) {
+                check(retained.account == account && retained.unit === unit && retained.preview == preview)
+                check(AppGraph.readingProgress.isProgressCurrent(unit.profileId, unit.media, retained.origin))
+            }
             if (cursor != null) check(_state.value.imageReader === prior && cursor.belongsTo(requireNotNull(prior)) && cursor.reader.account == account)
             _state.value.imageReader?.closeAndJoin(); _state.value.reader?.images?.closeAndJoin()
             _state.update { it.copy(imageReader = SourceImageReaderState(unit, preview), reader = null) }
             val ordered = withContext(Dispatchers.Default) { ascendingReadingChapters(chapters) }
-            val reader = imageChapter(unit, preview, ordered, account, true, privateSession, cursor)
+            val reader = imageChapter(unit, preview, ordered, account, true, privateSession, cursor, retained)
             if (current(epoch, snapshot)) {
                 if (reader.pageCount > 0) reader.strip = SourceImageStrip(reader, viewModelScope,
                     load = { next -> imageChapter(next, preview, ordered, account, false, privateSession) }, flush = ::flushImagePosition,
@@ -758,18 +808,19 @@ internal class SourceBrowseViewModel(private val owner: String,
                         check(current(epoch, snapshot) && _state.value.imageReader === reader)
                         AppGraph.mediaDatabase.transaction(unit.profileId) { requireAccountScope(account) }
                     })
-                _state.update { it.copy(imageReader = reader) }
-            }
+                _state.update { it.copy(imageReader = reader, imageRetry = null) }
+            } else reader.closeAndJoin()
         }
     }
 
     private suspend fun imageChapter(unit: SourceMediaUnit, preview: Boolean, ordered: List<SourceMediaUnit>, account: AccountScope,
-        resume: Boolean, privateSession: Boolean, cursor: SourceImageCursor? = null): SourceImageReaderState {
-        val origin = AppGraph.readingProgress.captureProgressOrigin(account)
+        resume: Boolean, privateSession: Boolean, cursor: SourceImageCursor? = null,
+        anchor: SourceImageResumeAnchor? = null): SourceImageReaderState {
+        val origin = anchor?.origin ?: AppGraph.readingProgress.captureProgressOrigin(account)
         val pages = catalogue.pages(owner, route, unit)
         try {
         val ids = withContext(Dispatchers.Default) { sourcePageIds(pages) }
-        val (page, fraction) = cursor?.resolve(ids)
+        val (page, fraction) = anchor?.resolve(unit, account, ids) ?: cursor?.resolve(ids)
             ?: if (resume && pages.isNotEmpty()) AppGraph.readingProgress.imageResume(unit.profileId, unit.media, unit.unitId, ids) else 0 to 0.0
         val index = ordered.indexOf(unit)
         check(index >= 0)
