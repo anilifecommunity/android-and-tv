@@ -66,8 +66,8 @@ internal suspend fun kotatsuCall(api: MangaParser, source: KotatsuSourceDescript
             val offset = opts["offset"]?.extensionInteger(0, 3_000_000)?.toInt()
                 ?: 0.also { require(page == 1) { "Comics offset continuation is required" } }
             if (query.isNotEmpty() && !api.filterCapabilities.isSearchSupported) throw SourceMethodUnavailable(SourceMethod.SEARCH)
-            val applied = filters?.snapshot?.resolve(api, filters, query)
-            val order = applied?.first ?: if (method == SourceMethod.SEARCH) orders.firstOrNull { it == SortOrder.RELEVANCE } ?: orders.first()
+            val applied = filters?.let { (it.snapshot as? KotatsuCatalogFilters ?: error("Compiled source filter backend changed")).resolve(api, it, query) }
+            val order = applied?.first ?: if (method == SourceMethod.SEARCH && query.isNotEmpty()) orders.firstOrNull { it == SortOrder.RELEVANCE } ?: orders.first()
                 else opts.sourceText("section", 64)?.let { id -> requireNotNull(homeOrders.firstOrNull { kotatsuHomeId(it) == id }) }
                     ?: homeOrders.first()
             val raw = api.getList(offset, order, applied?.second ?: MangaListFilter(query = query.takeIf { it.isNotEmpty() }))

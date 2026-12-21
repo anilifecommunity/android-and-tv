@@ -179,7 +179,7 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
         override suspend fun invokeFiltered(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
             filters: SourceCatalogFilterSelection?): SourceInvocation {
             if (filters == null) return invoke(method, arguments, timeoutMillis)
-            require(method in setOf(SourceMethod.SEARCH, SourceMethod.POPULAR) && filters.snapshot.belongsTo(installed))
+            require(method in setOf(SourceMethod.SEARCH, SourceMethod.POPULAR) && (filters.snapshot as? KotatsuCatalogFilters)?.belongsTo(installed) == true)
             filters.snapshot.validate()
             return execute(method, arguments, timeoutMillis) { execution, _ ->
                 SourceInvocation.Json(kotatsuCall(execution.parser, installed.source, method, arguments, filters)

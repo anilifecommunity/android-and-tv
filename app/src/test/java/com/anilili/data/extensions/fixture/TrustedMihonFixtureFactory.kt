@@ -28,6 +28,7 @@ class TrustedMihonFixtureFactory : SourceFactory {
             "large" -> List(129) { MangaSource(it + 1L) }
             "images" -> listOf(ImageSource(), MangaSource(9_007_199_254_740_994L))
             "settings" -> listOf(SettingsSource(), MangaSource(9_007_199_254_740_994L))
+            "filters" -> listOf(FilterSource(), MangaSource(9_007_199_254_740_994L))
             else -> listOf(MangaSource(), MangaSource(9_007_199_254_740_994L))
         }
     }
@@ -49,6 +50,8 @@ class TrustedMihonFixtureFactory : SourceFactory {
         class ImagePage(index: Int, url: String, image: String?, val nonce: String) : Page(index, url, image)
         override suspend fun getPageList(chapter: SChapter): List<Page> {
             check(manga != null && chapter.memo["manga"] == JsonPrimitive(manga))
+            MihonFixtureCapture.pagesEntered?.complete(Unit)
+            MihonFixtureCapture.pagesGate?.let { gate -> kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.await() } }
             val revision = MihonFixtureCapture.imageRevision
             val pages = listOf(ImagePage(99, "$baseUrl/page/a", if (revision == 0) null else "$baseUrl/image/a?revision=$revision", "alpha"),
                 ImagePage(3, "$baseUrl/page/b", "$baseUrl/image/b?revision=$revision", "beta"))
@@ -79,6 +82,32 @@ class TrustedMihonFixtureFactory : SourceFactory {
                     override fun source() = input
                 }).build()
         }.build() }
+    }
+    class FilterSource : MangaSource() {
+        class Flag : Filter.CheckBox("Published", true)
+        class Genre(name: String) : Filter.TriState(name)
+        class Genres : Filter.Group<Genre>("Genres", listOf(Genre("Action"), Genre("Romance")))
+        class Format : Filter.Select<String>("Format", arrayOf("All", "Manga", "Manhwa"), 1)
+        class Author : Filter.Text("Author", "Original author")
+        class Order : Filter.Sort("Sort", arrayOf("Title", "Updated"), Filter.Sort.Selection(1, false))
+        private val filters = FilterList(Flag(), Genres(), Format(), Author(), Order())
+        override fun getFilterList(): FilterList {
+            MihonFixtureCapture.filtersEntered?.complete(Unit)
+            MihonFixtureCapture.filtersGate?.let { gate -> kotlinx.coroutines.runBlocking { gate.await() } }
+            return filters
+        }
+        override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage {
+            check(filters === this.filters) { "Original filter objects were replaced" }
+            val genres = filters[1] as Genres
+            val sort = (filters[4] as Order).state
+            MihonFixtureCapture.filtersSeen.add(buildJsonObject {
+                put("published", (filters[0] as Flag).state); put("format", (filters[2] as Format).state)
+                put("author", (filters[3] as Author).state); put("action", genres.state[0].state); put("romance", genres.state[1].state)
+                put("sort", sort?.index); put("ascending", sort?.ascending)
+            })
+            if (query == "filtered-failure") error("Fixture filtered request failed")
+            return super.getSearchManga(page, query, filters)
+        }
     }
     class SettingsSource : MangaSource(), ConfigurableSource {
         override fun setupPreferenceScreen(screen: androidx.preference.PreferenceScreen) {

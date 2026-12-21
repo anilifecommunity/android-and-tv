@@ -59,7 +59,7 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
             currentCoroutineContext().ensureActive()
         }
         override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement =
-            if (installed.source.engine == "mihon") invokeMihon(method, arguments, timeoutMillis) { execution ->
+            if (installed.source.engine == "mihon") invokeMihon(method, arguments, timeoutMillis) { execution, _ ->
                     execution.loaded.withSource(installed.source) { api -> mihonCall(api, installed.source, method, arguments) }
                         .also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) }
             } else invokeOwned(method, arguments, timeoutMillis) { loaded ->
@@ -68,28 +68,60 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
 
         override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation =
             if (method == SourceMethod.PAGES && installed.source.engine == "mihon") images(arguments, timeoutMillis)
+            else if (method == SourceMethod.FILTERS && installed.source.engine == "mihon") filters(arguments, timeoutMillis)
             else if (method == SourceMethod.STREAMS) invokeOwned(method, arguments, timeoutMillis) { loaded ->
                 SourceInvocation.NativeVideo(loaded.video(installed.source, arguments))
             } else SourceInvocation.Json(call(method, arguments, timeoutMillis))
 
+        override suspend fun invokeFiltered(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
+            filters: SourceCatalogFilterSelection?): SourceInvocation = coroutineScope {
+            if (filters == null) return@coroutineScope invoke(method, arguments, timeoutMillis)
+            require(installed.source.engine == "mihon" && method == SourceMethod.SEARCH) { "Mihon filters apply to the search catalogue" }
+            val snapshot = requireNotNull(filters.snapshot as? MihonCatalogFilters)
+            require(snapshot.belongsTo(installed) && timeoutMillis in 1..60_000 && extensionCanonical(arguments).size <= 1024 * 1024)
+            val job = currentCoroutineContext().job
+            synchronized(lock) { check(!closed && job !in work); work[job] = null }
+            try { withTimeout(timeoutMillis.toLong()) {
+                current()
+                SourceInvocation.Json(snapshot.search(filters, arguments[0].extensionString(512), arguments[1].extensionInteger(1, 10_000).toInt(), ::current)
+                    .also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) })
+            } } finally { synchronized(lock) { work.remove(job) } }
+        }
+
+        private suspend fun filters(arguments: JsonArray, timeoutMillis: Int): SourceInvocation {
+            var retained: MihonSourceSessions.Lease? = null
+            var pending: MihonCatalogFilters? = null
+            try {
+                return invokeMihon(SourceMethod.FILTERS, arguments, timeoutMillis) { execution, root ->
+                    execution.loaded.withSource(installed.source) { api ->
+                        currentCoroutineContext().ensureActive()
+                        val lease = root.retain().also { retained = it }
+                        MihonCatalogFilters.load(installed, lease, execution.id, api).also { pending = it }
+                    }
+                }.let { SourceInvocation.Filters(it) }
+            } catch (failure: Throwable) {
+                withContext(NonCancellable) { pending?.closeAndJoin() ?: retained?.close() }; throw failure
+            }
+        }
+
         private suspend fun images(arguments: JsonArray, timeoutMillis: Int): SourceInvocation {
             var pending: MihonImageChapter? = null
+            var retained: MihonSourceSessions.Lease? = null
             try {
-                return invokeMihon(SourceMethod.PAGES, arguments, timeoutMillis) { execution ->
+                return invokeMihon(SourceMethod.PAGES, arguments, timeoutMillis) { execution, root ->
                     val request = MihonCatalogLocator.chapterRequest(installed.source, arguments[0].extensionString(8192))
                     execution.loaded.withSource(installed.source) { api ->
                         val pages = MihonImageChapter.pages(api, installed.source, request)
-                        val retained = mihonSessions.acquire(installed)
-                        try {
-                            MihonImageChapter(installed, retained, execution.id, request.id, pages) {
-                                val actual = requireNotNull(load(installed.profileId, installed.installation.ownerKey))
-                                check(actual.authoritySha256 == installed.authoritySha256)
-                            }.also { pending = it }
-                        } catch (failure: Throwable) { withContext(NonCancellable) { retained.close() }; throw failure }
+                        currentCoroutineContext().ensureActive()
+                        val lease = root.retain().also { retained = it }
+                        MihonImageChapter(installed, lease, execution.id, request.id, pages) {
+                            val actual = requireNotNull(load(installed.profileId, installed.installation.ownerKey))
+                            check(actual.authoritySha256 == installed.authoritySha256)
+                        }.also { pending = it }
                     }
                 }.let { SourceInvocation.NativeImages(it) }
             } catch (failure: Throwable) {
-                withContext(NonCancellable) { pending?.closeAndJoin() }; throw failure
+                withContext(NonCancellable) { pending?.closeAndJoin() ?: retained?.close() }; throw failure
             }
         }
 
@@ -100,9 +132,11 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
         }.buffer(Channel.CONFLATED)
 
         private suspend fun <T> invokeMihon(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
-            action: suspend (MihonSourceSessions.Execution) -> T): T = coroutineScope {
+            action: suspend (MihonSourceSessions.Execution, MihonSourceSessions.Lease) -> T): T = coroutineScope {
             require(timeoutMillis in 1..60000 && extensionCanonical(arguments).size <= 1024 * 1024)
-            method.capability?.let { require(it in installed.source.capabilities) }
+            // getFilterList already participates in ordinary Mihon search; older installed
+            // discovery metadata need not be rewritten to expose its optional typed UI.
+            method.capability?.let { require(method == SourceMethod.FILTERS || it in installed.source.capabilities) }
             val job = currentCoroutineContext().job
             synchronized(lock) { check(!closed && job !in work); work[job] = null }
             try { withTimeout(timeoutMillis.toLong()) {
@@ -114,7 +148,7 @@ internal class NativeSourceRuntime(private val packages: NativePackageStore, pri
                         mihonSessions.acquire(installed).also { mihonLease = it }
                     }
                 }
-                lease.execute(::current, action)
+                lease.execute(::current) { execution -> action(execution, lease) }
             } } catch (_: NotImplementedError) { throw SourceMethodUnavailable(method) }
             catch (_: LinkageError) { throw IllegalStateException("Native source requires an incompatible API") }
             finally { synchronized(lock) { work.remove(job) } }

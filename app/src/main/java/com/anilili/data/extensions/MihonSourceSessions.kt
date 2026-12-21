@@ -26,6 +26,7 @@ internal class MihonSourceSessions(private val preferences: NativeSourcePreferen
     internal class Lease internal constructor(private val owner: MihonSourceSessions, internal val group: Group) {
         private val closed = AtomicBoolean(false)
         val current: Boolean get() = !closed.get() && !group.retired.get()
+        suspend fun retain(): Lease = owner.retain(this)
         suspend fun <T> execute(before: suspend () -> Unit, action: suspend (Execution) -> T): T {
             check(current) { "Comics execution scope was retired" }
             before()
@@ -33,6 +34,12 @@ internal class MihonSourceSessions(private val preferences: NativeSourcePreferen
         }
         suspend fun close() { if (closed.compareAndSet(false, true)) owner.release(group) }
         override fun toString() = "OwnedMihonLease"
+    }
+
+    private suspend fun retain(original: Lease): Lease = mutex.withLock {
+        val group = original.group
+        check(original.current && groups[group.installed.source.packageKey] === group) { "Comics execution scope was retired" }
+        group.references++; Lease(this, group)
     }
 
     suspend fun acquire(installed: NativeInstalledPackage): Lease {

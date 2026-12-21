@@ -67,6 +67,8 @@ class NativeMihonInstallerTest {
         MihonFixtureCapture.imageBytes = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
         MihonFixtureCapture.imageRequests.clear(); MihonFixtureCapture.imageBodiesClosed.set(0); MihonFixtureCapture.imageUrlsResolved.set(0)
         MihonFixtureCapture.imageRevision = 0; MihonFixtureCapture.reversePages = false
+        MihonFixtureCapture.filtersEntered = null; MihonFixtureCapture.filtersGate = null; MihonFixtureCapture.filtersSeen.clear()
+        MihonFixtureCapture.pagesEntered = null; MihonFixtureCapture.pagesGate = null
         context.deleteDatabase("mihon-installer.db")
         context.getSharedPreferences(SecureTokenStore.PREFS_NAME, 0).edit().clear().commit()
         database = MediaDatabase(context, "mihon-installer.db"); registry = ExtensionRepositoryRegistry(database)
@@ -98,6 +100,8 @@ class NativeMihonInstallerTest {
         MihonFixtureCapture.searchEntered = null; MihonFixtureCapture.searchGate = null
         MihonFixtureCapture.imageEntered = null; MihonFixtureCapture.imageGate = null; MihonFixtureCapture.imageBytes = byteArrayOf()
         MihonFixtureCapture.imageRevision = 0; MihonFixtureCapture.reversePages = false
+        MihonFixtureCapture.filtersEntered = null; MihonFixtureCapture.filtersGate = null; MihonFixtureCapture.filtersSeen.clear()
+        MihonFixtureCapture.pagesEntered = null; MihonFixtureCapture.pagesGate = null
         val root = File(context.noBackupFilesDir, "native-extensions")
         root.listFiles()?.forEach { assertTrue(it.delete()) }; if (root.exists()) assertTrue(root.delete())
         calls.dispatcher.cancelAll(); calls.connectionPool.evictAll()
@@ -264,6 +268,76 @@ class NativeMihonInstallerTest {
     private suspend fun installImageSource(): NativeParentState {
         preferences.open(profile, packageKey).use { it.getSharedPreferences("mihon_fixture", 0).edit().putString("mode", "images").commit() }
         return installer.approve(installer.review(offer))
+    }
+
+    @Test fun nativeFiltersRetainExactSubclassesDefaultsAndOriginalProfileUntilDisposed() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("mihon_fixture", 0).edit().putString("mode", "filters").commit() }
+        val parent = installer.approve(installer.review(offer))
+        val controller = imageController(); val catalogue = SourceCatalogRepository(controller); val owner = imageOwner()
+        var options: SourceCatalogFilters? = null
+        try {
+            assertFalse("filters" in packages.load(profile, owner).source.capabilities) // legacy metadata is still accepted
+            val filters = catalogue.filters(owner, "native-filters", profile).also { options = it }
+            assertTrue(filters is MihonCatalogFilters)
+            val application = requireNotNull(MihonFixtureCapture.application)
+            assertTrue(runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isSuccess)
+            val edited = buildJsonObject {
+                put("f0", false); put("f1.in", buildJsonArray { add("0") }); put("f1.out", buildJsonArray { add("1") })
+                put("f2", "2"); put("f3", "Edited author"); put("f4", "0:asc")
+            }
+            val selection = filters.select(edited, "query")
+            catalogue.search(owner, "native-filters", "query", 1, filters = selection)
+            assertEquals(buildJsonObject { put("published", false); put("format", 2); put("author", "Edited author")
+                put("action", 1); put("romance", 2); put("sort", 0); put("ascending", true) }, MihonFixtureCapture.filtersSeen.last())
+            assertTrue(runCatching { catalogue.search(owner, "native-filters", "filtered-failure", 1, filters = selection) }.isFailure)
+            catalogue.search(owner, "native-filters", "query", 1, filters = filters.select(JsonObject(emptyMap()), "query"))
+            assertEquals(buildJsonObject { put("published", true); put("format", 1); put("author", "Original author")
+                put("action", 0); put("romance", 0); put("sort", 1); put("ascending", false) }, MihonFixtureCapture.filtersSeen.last())
+            assertTrue(runCatching { catalogue.popular(owner, "native-filters", 1, filters = selection) }.isFailure)
+            packages.uninstall(parent)
+            assertTrue(runCatching { filters.validate() }.isFailure)
+            filters.closeAndJoin()
+            assertTrue(runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isFailure)
+        } finally { options?.closeAndJoin(); controller.close() }
+    }
+
+    @Test fun cancellingLateNativeFilterMetadataDrainsItsActualWorkerWithoutReacquiringRetiredCode() = runBlocking<Unit> {
+        preferences.open(profile, packageKey).use { it.getSharedPreferences("mihon_fixture", 0).edit().putString("mode", "filters").commit() }
+        installer.approve(installer.review(offer))
+        val controller = imageController(); val owner = imageOwner()
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        MihonFixtureCapture.filtersEntered = entered; MihonFixtureCapture.filtersGate = release
+        val request = async { runCatching { SourceCatalogRepository(controller).filters(owner, "late-filter", profile) } }
+        try {
+            withTimeout(5000) { entered.await() }
+            val application = requireNotNull(MihonFixtureCapture.application)
+            val barrier = async { controller.pauseForProfileSwitch { preferences.pause() } }
+            try {
+                withTimeout(5000) { while (runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isSuccess) yield() }
+                assertFalse(barrier.isCompleted)
+            } finally { release.complete(Unit) }
+            assertTrue(withTimeout(5000) { request.await() }.isFailure)
+            withTimeout(5000) { barrier.await() }
+        } finally { release.complete(Unit); controller.close() }
+    }
+
+    @Test fun lateNativePageListsCannotWaitForTheirOwnRetiredExecutionToJoin() = runBlocking<Unit> {
+        installImageSource(); val controller = imageController()
+        val unit = imageUnit(controller)
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        MihonFixtureCapture.pagesEntered = entered; MihonFixtureCapture.pagesGate = release
+        val request = async { runCatching { SourceCatalogRepository(controller).pages(imageOwner(), "late-pages", unit) } }
+        try {
+            withTimeout(5000) { entered.await() }
+            val application = requireNotNull(MihonFixtureCapture.application)
+            val barrier = async { controller.pauseForProfileSwitch { preferences.pause() } }
+            try {
+                withTimeout(5000) { while (runCatching { application.getSharedPreferences("mihon_fixture", 0) }.isSuccess) yield() }
+                assertFalse(barrier.isCompleted)
+            } finally { release.complete(Unit) }
+            assertTrue(withTimeout(5000) { request.await() }.isFailure)
+            withTimeout(5000) { barrier.await() }
+        } finally { release.complete(Unit); controller.close() }
     }
 
     @OptIn(DelicateCoroutinesApi::class, ExperimentalCoroutinesApi::class)

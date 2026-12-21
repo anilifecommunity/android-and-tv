@@ -1,6 +1,5 @@
 package com.anilili.data.extensions
 
-import java.io.Closeable
 import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.json.*
@@ -10,15 +9,15 @@ import org.koitharu.kotatsu.parsers.model.*
 /** Ephemeral source-owned options, never portable settings, URLs or tracker metadata. */
 internal class KotatsuCatalogFilters private constructor(private val installed: CompiledInstalledSource,
     private val capabilities: MangaListFilterCapabilities, private val orders: Set<SortOrder>,
-    options: MangaListFilterOptions) : Closeable {
+    options: MangaListFilterOptions) : SourceCatalogFilters {
     private val lock = Any()
     private var original: MangaListFilterOptions? = options
     private var authority: SourceResourceAuthority? = null
     private var verify: (suspend () -> Unit)? = null
     private var released: (() -> Unit)? = null
-    val generation = UUID.randomUUID().toString()
-    val searchWithFiltersSupported get() = capabilities.isSearchWithFiltersSupported
-    val schema: SourceSettingsSchema
+    override val generation = UUID.randomUUID().toString()
+    override val searchWithFiltersSupported get() = capabilities.isSearchWithFiltersSupported
+    override val schema: SourceSettingsSchema
 
     init {
         require(orders.isNotEmpty() && orders.size <= 32)
@@ -67,18 +66,18 @@ internal class KotatsuCatalogFilters private constructor(private val installed: 
     fun belongsTo(other: CompiledInstalledSource) = installed.profileId == other.profileId && installed.installation == other.installation
         && installed.authoritySha256 == other.authoritySha256 && installed.configurationRevision == other.configurationRevision
 
-    fun bind(owner: SourceResourceAuthority, verifyCurrent: suspend () -> Unit, onClose: () -> Unit) = synchronized(lock) {
+    override fun bind(owner: SourceResourceAuthority, verifyCurrent: suspend () -> Unit, onClose: () -> Unit) = synchronized(lock) {
         check(original != null && authority == null && owner.profileId == installed.profileId && owner.installation == installed.installation
             && owner.authoritySha256 == installed.authoritySha256)
         authority = owner; verify = verifyCurrent; released = onClose
     }
-    fun resources(): SourceResourceAuthority = synchronized(lock) { check(original != null); requireNotNull(authority) }
-    suspend fun validate() {
+    override fun resources(): SourceResourceAuthority = synchronized(lock) { check(original != null); requireNotNull(authority) }
+    override suspend fun validate() {
         val callback = synchronized(lock) { check(original != null); requireNotNull(verify) }
         callback(); synchronized(lock) { check(original != null) }
     }
 
-    fun select(values: JsonObject, query: String): SourceCatalogFilterSelection {
+    override fun select(values: JsonObject, query: String): SourceCatalogFilterSelection {
         val copied = extensionJson(extensionCanonical(values), 64 * 1024)
         synchronized(lock) { requireNotNull(authority); resolve(copied, query) }
         return SourceCatalogFilterSelection(this, copied)
@@ -136,6 +135,7 @@ internal class KotatsuCatalogFilters private constructor(private val installed: 
         val callback = synchronized(lock) { original = null; verify = null; released.also { released = null } }
         callback?.invoke()
     }
+    override suspend fun closeAndJoin() = close()
     override fun toString() = "OwnedKotatsuCatalogueFilters"
     companion object {
         suspend fun load(installed: CompiledInstalledSource, api: MangaParser): KotatsuCatalogFilters {
@@ -143,9 +143,4 @@ internal class KotatsuCatalogFilters private constructor(private val installed: 
             return KotatsuCatalogFilters(installed, api.filterCapabilities, api.availableSortOrders.toSet(), api.getFilterOptions())
         }
     }
-}
-
-internal class SourceCatalogFilterSelection internal constructor(val snapshot: KotatsuCatalogFilters, val values: JsonObject) {
-    val fingerprint = extensionSha256(extensionCanonical(buildJsonArray { add(snapshot.generation); add(values) }))
-    override fun toString() = "SourceCatalogFilterSelection"
 }

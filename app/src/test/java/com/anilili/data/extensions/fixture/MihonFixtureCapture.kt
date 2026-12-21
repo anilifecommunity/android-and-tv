@@ -19,4 +19,9 @@ object MihonFixtureCapture {
     val imageUrlsResolved = java.util.concurrent.atomic.AtomicInteger()
     @Volatile var imageRevision: Int = 0
     @Volatile var reversePages: Boolean = false
+    @Volatile var filtersEntered: CompletableDeferred<Unit>? = null
+    @Volatile var filtersGate: CompletableDeferred<Unit>? = null
+    @Volatile var pagesEntered: CompletableDeferred<Unit>? = null
+    @Volatile var pagesGate: CompletableDeferred<Unit>? = null
+    val filtersSeen = java.util.concurrent.ConcurrentLinkedQueue<kotlinx.serialization.json.JsonObject>()
 }

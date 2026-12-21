@@ -34,7 +34,7 @@ internal sealed class SourceInvocation {
     class NativeImages(val chapter: SourceImageChapter) : SourceInvocation() {
         override fun toString() = "NativeImagesInvocation"
     }
-    class Filters(val snapshot: KotatsuCatalogFilters) : SourceInvocation()
+    class Filters(val snapshot: SourceCatalogFilters) : SourceInvocation()
     class NativeVideo(sources: List<SourceVideoSource>) : SourceInvocation() {
         val sources = sources.toList()
         init { require(this.sources.size <= 500 && this.sources.sumOf { it.subtitles.size.toLong() + it.parts.size + it.audioTracks.size } <= 2000) }

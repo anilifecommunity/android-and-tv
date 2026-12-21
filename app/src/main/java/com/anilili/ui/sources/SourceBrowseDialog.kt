@@ -48,7 +48,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
     var homePicker by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
-    if (filtersOpen) SourceFiltersDialog(state.filterOptions, state.filters, state.query.trim(), state.busy, state.message,
+    if (filtersOpen) SourceFiltersDialog(state.filterOptions, state.filters, state.query.trim(), state.filtersLoading, state.message,
         onDismiss = { filtersOpen = false; vm.dismissFilters() }, onApply = vm::applyFilters,
         onReload = vm::loadFilters, onClear = vm::clearFilters)
     val resultsScroll = rememberLazyListState()
@@ -133,11 +133,12 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                             Text("This view uses declared classifications. Unclassified reading titles remain available in Comics with All selected.")
                     }
                     PageSearch(state.query, vm::query, "Search this source", "Clear catalogue search", resultSummary = "${state.items.size} results")
-                    if (state.homeSections.size > 1) MidnightQuietAction("Catalogue: ${state.homeSection?.label ?: "Choose"}",
+                    if (state.filters != null) Text("Filtered search catalogue", style = MaterialTheme.typography.bodySmall)
+                    else if (state.homeSections.size > 1) MidnightQuietAction("Catalogue: ${state.homeSection?.label ?: "Choose"}",
                         { homePicker = true }, enabled = !state.busy)
                     MidnightQuietAction(if (state.query.isBlank()) "Refresh catalogue" else "Search", vm::refresh, enabled = !state.busy)
-                    if (source.identity.startsWith("kotatsu:")) MidnightQuietAction(if (state.filters == null) "Filters" else "Filters (applied)",
-                        { filtersOpen = true; vm.loadFilters() }, enabled = !state.busy)
+                    if (source.identity.startsWith("kotatsu:") || source.identity.startsWith("mihon:")) MidnightQuietAction(if (state.filters == null) "Filters" else "Filters (applied)",
+                        { filtersOpen = true; vm.loadFilters() }, enabled = !state.busy && !state.filtersLoading)
                 }
                 items(state.items, key = { "${it.ref.kind.name}:${it.ref.mediaKey}" }) { item ->
                     val cover = item.cover
