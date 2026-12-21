@@ -90,43 +90,73 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
 
     fun prepare(installed: CompiledInstalledSource): SourceSession = Session(installed)
 
+    private class OwnedCall(var context: NativeSourcePreferences.NativePreferenceContext? = null,
+        var lease: KotatsuSourceExecution.Lease? = null)
+
     private inner class Session(private val installed: CompiledInstalledSource) : SourceSession {
         private val lock = Any()
         private var closed = false
-        private val work = mutableMapOf<Job, NativeSourcePreferences.NativePreferenceContext?>()
-        override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement = coroutineScope {
+        private val work = mutableMapOf<Job, OwnedCall>()
+        override suspend fun call(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): JsonElement =
+            execute(method, arguments, timeoutMillis) { execution, _ ->
+                kotatsuCall(execution.parser, installed.source, method, arguments)
+                    .also { require(extensionCanonical(it).size <= 4 * 1024 * 1024) { "Compiled source result limit" } }
+            }
+
+        override suspend fun invoke(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int): SourceInvocation {
+            if (method != SourceMethod.PAGES) return SourceInvocation.Json(call(method, arguments, timeoutMillis))
+            var pending: KotatsuImageChapter? = null
+            try {
+                return execute(method, arguments, timeoutMillis) { execution, root ->
+                    val source = execution.parser.source
+                    val chapter = KotatsuModelCodec.chapter(source, arguments[0].extensionString(8192))
+                    val pages = execution.parser.getPages(chapter)
+                    val retained = root.retain()
+                    try { KotatsuImageChapter(installed, retained, source, chapter, pages).also { pending = it } }
+                    catch (failure: Throwable) { retained.closeAndJoin(); throw failure }
+                }.let { SourceInvocation.NativeImages(it) }
+            } catch (failure: Throwable) { withContext(NonCancellable) { pending?.closeAndJoin() }; throw failure }
+        }
+
+        private suspend fun <T> execute(method: SourceMethod, arguments: JsonArray, timeoutMillis: Int,
+            action: suspend (KotatsuSourceExecution, KotatsuSourceExecution.Lease) -> T): T = coroutineScope {
             require(timeoutMillis in 1..60_000 && extensionCanonical(arguments).size <= 1024 * 1024)
             method.capability?.let { require(it in installed.source.capabilities) }
             val job = currentCoroutineContext().job
-            synchronized(lock) { check(!closed && job !in work); work[job] = null }
-            var owner: NativeSourcePreferences.NativePreferenceContext? = null
+            val owned = OwnedCall()
+            synchronized(lock) { check(!closed && job !in work); work[job] = owned }
             var context: KotatsuLoaderContext? = null
             try { withTimeout(timeoutMillis.toLong()) {
                 current(installed)
-                val privateOwner = preferences.open(installed.profileId, installed.source.ownerKey).also { owner = it }
-                synchronized(lock) { check(!closed); work[job] = privateOwner }
+                val privateOwner = preferences.open(installed.profileId, installed.source.ownerKey)
+                synchronized(lock) { owned.context = privateOwner; check(!closed) }
                 check(privateOwner.stamp().configurationRevision == installed.configurationRevision)
                 val compiled = compiledCatalogue()
                 val source = compiled.source(installed.source.metadata.originalName)
                 val privateContext = KotatsuLoaderContext(privateOwner, source, compiled.bundleForHost(), userAgent(), conservativeMemory).also { context = it }
                 val parser = parserFactory(privateContext, source)
                 current(installed); privateContext.requireCurrent()
-                val result = kotatsuCall(parser, installed.source, method, arguments)
-                require(extensionCanonical(result).size <= 4 * 1024 * 1024) { "Compiled source result limit" }
-                current(installed); privateContext.requireCurrent()
-                result
+                val execution = KotatsuSourceExecution(privateOwner, privateContext, parser) { current(installed) }
+                val root = execution.acquire()
+                synchronized(lock) { owned.lease = root; check(!closed) }
+                root.execute { action(it, root) }
             } } catch (_: NotImplementedError) { throw SourceMethodUnavailable(method) }
             catch (_: LinkageError) { throw IllegalStateException("This Comics source requires a supported runtime on this device") }
             finally { withContext(NonCancellable) {
-                try { context?.closeAndJoin() } finally { try { owner?.close() } finally { synchronized(lock) { work.remove(job) } } }
+                try {
+                    val root = owned.lease
+                    if (root != null) root.closeAndJoin()
+                    else try { context?.closeAndJoin() } finally { owned.context?.close() }
+                } finally { synchronized(lock) { work.remove(job) } }
             } }
         }
         override suspend fun close(): Unit = withContext(NonCancellable) {
             val active = synchronized(lock) { closed = true; work.toMap() }
             active.keys.forEach { it.cancel(SourceWorkCancelled()) }
             var failure: Throwable? = null
-            try { active.values.filterNotNull().forEach {
-                try { it.close() } catch (cleanup: Throwable) { if (failure == null) failure = cleanup else failure!!.addSuppressed(cleanup) }
+            try { active.values.forEach {
+                try { it.lease?.close() ?: it.context?.close() }
+                catch (cleanup: Throwable) { if (failure == null) failure = cleanup else failure!!.addSuppressed(cleanup) }
             } } finally { active.keys.joinAll() }
             failure?.let { throw it }
             Unit
