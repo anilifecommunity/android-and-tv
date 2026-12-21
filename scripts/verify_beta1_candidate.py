@@ -80,6 +80,16 @@ def main():
         assert checksums[row['name']] == row['sha256'] and (directory/row['name']).stat().st_size == row['bytes']
         assert pinned_sources[row['name']]['reviewedArchive'] == {'bytes':row['bytes'],'sha256':row['sha256']}
     build_tools = Path(os.environ['ANDROID_HOME'])/'build-tools/35.0.1'
+    baseline = Path('published-baseline')
+    subprocess.run(['gh','release','download','v0.1.3','--repo',REPO,'--pattern','Anilife.apk','--pattern','SHA256SUMS','--dir',str(baseline)],check=True)
+    baseline_sums = dict((line.split('  ',1)[1],line.split('  ',1)[0]) for line in (baseline/'SHA256SUMS').read_text().splitlines())
+    assert digest(baseline/'Anilife.apk') == baseline_sums['Anilife.apk']
+    baseline_signature = command(str(build_tools/'apksigner'),'verify','--verbose','--print-certs',str(baseline/'Anilife.apk'))
+    assert re.findall(r'Signer #1 certificate SHA-256 digest: ([a-f0-9]+)',baseline_signature) == [CERT]
+    baseline_badging = command(str(build_tools/'aapt'),'dump','badging',str(baseline/'Anilife.apk'))
+    baseline_package = dict(re.findall(r"(\w+)='([^']*)'",baseline_badging.splitlines()[0]))
+    assert baseline_package['name'] == 'io.github.anilifecommunity.anilife'
+    assert baseline_package['versionCode'] == '6' and baseline_package['versionName'] == '0.1.3'
     rows = []
     report = Path('dependency-source-review'); report.mkdir()
     for name in sorted(APKS):
@@ -88,7 +98,10 @@ def main():
         assert re.findall(r'Signer #1 certificate SHA-256 digest: ([a-f0-9]+)',signature) == [CERT]
         command(str(build_tools/'zipalign'),'-c','-P','16','4',str(path))
         badging = command(str(build_tools/'aapt'),'dump','badging',str(path))
-        assert re.search(r"^package: name='com.anilili' versionCode='8' versionName='2.0.0-beta.1'",badging)
+        package = dict(re.findall(r"(\w+)='([^']*)'",badging.splitlines()[0]))
+        assert package['name'] == baseline_package['name']
+        assert package['versionCode'] == '8' and package['versionName'] == '2.0.0-beta.1'
+        assert 'application-debuggable' not in badging
         assert re.search(r"(?m)^sdkVersion:'22'$",badging)
         xml = command(str(build_tools/'aapt'),'dump','xmltree',str(path),'AndroidManifest.xml')
         assert ('androidx.media3.cast.DefaultCastOptionsProvider' in xml) == ('_tv' not in name)
@@ -97,7 +110,7 @@ def main():
         expected = {'arm64-v8a'} if '_arm64-v8a' in name else {'armeabi-v7a'} if '_armeabi-v7a' in name else {'arm64-v8a','armeabi-v7a','x86','x86_64'}
         assert abis == expected,(name,abis)
         (report/(name+'.badging.txt')).write_text(badging)
-        rows.append(dict(name=name,sha256=checksums[name],bytes=path.stat().st_size,versionName='2.0.0-beta.1',versionCode=8,minSdk=22,abis=sorted(abis),signer=CERT))
+        rows.append(dict(name=name,sha256=checksums[name],bytes=path.stat().st_size,packageId=package['name'],versionName='2.0.0-beta.1',versionCode=8,minSdk=22,abis=sorted(abis),signer=CERT))
     subprocess.run(['python3','scripts/check_quickjs_apk.py',*[str(directory/n) for n in sorted(APKS)]],check=True)
     subprocess.run(['python3','scripts/check_elf_alignment.py',*[str(directory/n) for n in sorted(APKS)]],check=True)
     common = ['--repo',REPO,'--signer-workflow',REPO+'/.github/workflows/candidate.yml','--source-ref','refs/heads/main',
@@ -111,7 +124,7 @@ def main():
         (report/(name+'.sbom-attestation.json')).write_text(result)
     for name in ('SOURCE-PROVENANCE.json','DEPENDENCY-SOURCES.json','SIGNING-CERTIFICATE.txt','SHA256SUMS','Anilife.cdx.json'):
         shutil.copyfile(directory/name,report/name)
-    (report/'VERIFIED.json').write_text(json.dumps(dict(source=SOURCE,candidateRun=RUN,artifact=artifact,apks=rows,
+    (report/'VERIFIED.json').write_text(json.dumps(dict(source=SOURCE,candidateRun=RUN,artifact=artifact,apks=rows,baselinePackage=baseline_package,baselineApkSha256=baseline_sums['Anilife.apk'],
         checksums=checksums,scope='Independent hosted checksum/package/version/form/ABI/minSdk/signature/alignment/runtime/notice/source/SBOM/Sigstore verification of exact candidate bytes. No device/provider or APK name-byte audit claim.'),indent=2)+'\n')
     print('Verified all six exact Beta 1 APKs on an independent hosted runner; no build, signing or publication.')
 
