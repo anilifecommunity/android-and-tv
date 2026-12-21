@@ -42,6 +42,7 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
     private val verify: suspend (SourceResourceAuthority) -> Unit,
     private val nativeContext: suspend (SourceResourceAuthority) -> NativePlaybackContext? = { null },
     private val nativeBroker: (NativePlaybackContext) -> SourceHttpBroker = { SourceHttpBroker(privateContext = it) },
+    private val managedArtwork: suspend (SourcePageImage, OutputStream) -> Boolean = { _, _ -> false },
     private val broker: () -> SourceHttpBroker = { SourceHttpBroker() }) {
     private val directory = File(requireNotNull(context.cacheDir), "source-page-staging")
     private val permits = Semaphore(if (conservativeMemory) 2 else 4)
@@ -86,7 +87,7 @@ internal class SourceImageRepository(context: Context, conservativeMemory: Boole
                 if (hit != null) { handedOff = hit; return@withContext hit }
                 val fresh = stage(validate = ::validate) { output ->
                     val native = image.native
-                    if (native != null) native.chapter.copy(native.index, output) else {
+                    if (native != null) native.chapter.copy(native.index, output) else if (!managedArtwork(image, output)) {
                         val owner = nativeContext(authority)
                         try { (if (owner == null) broker() else nativeBroker(owner)).use { it.copyImage(image, output) } }
                         finally { owner?.close() }

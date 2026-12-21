@@ -171,7 +171,8 @@ internal class QuickJsSourceSession(
     }
 
     private fun registration(): String {
-        val exports = SourceMethod.entries.flatMap { listOfNotNull(it.function, it.fallback) }.distinct()
+        val exports = SourceMethod.entries.filterNot { it == SourceMethod.ARTWORK }
+            .flatMap { listOfNotNull(it.function, it.fallback) }.distinct()
             .joinToString(",") { "$it: typeof $it === 'function' ? $it : null" }
         return "__providers[${JsonPrimitive(source.sourceId)}] = {$exports}; null;"
     }

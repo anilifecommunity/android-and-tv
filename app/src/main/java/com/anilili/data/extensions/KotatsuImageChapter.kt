@@ -9,25 +9,19 @@ import org.koitharu.kotatsu.parsers.model.MangaPage
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
 
 /** Original SDK page objects and parser remain private until reader/download disposal. */
-internal class KotatsuImageChapter(private val installed: CompiledInstalledSource,
-    private val lease: KotatsuSourceExecution.Lease, source: ParserMangaSource, chapter: MangaChapter,
-    pages: List<MangaPage>) : SourceImageChapter {
+internal class KotatsuImageChapter private constructor(private val installed: CompiledInstalledSource,
+    private val lease: KotatsuSourceExecution.Lease, selection: Selection) : SourceImageChapter {
+    private class Selection(val pages: List<MangaPage>, val artwork: SourcePageImage?, val ids: List<String>)
     private val lock = Any()
     private var closed = false
-    private var originalPages = pages.toList()
+    private var originalPages = selection.pages
+    private var artwork = selection.artwork
     private val jobs = mutableSetOf<Job>()
     private var authority: SourceResourceAuthority? = null
     private var verifyOwner: (suspend () -> Unit)? = null
     private var released: (() -> Unit)? = null
     override val generation = lease.generation
-    init {
-        require(source.name == installed.source.metadata.originalName && chapter.source.name == source.name)
-        require(pages.size in 1..2000 && pages.all { it.source.name == source.name }
-            && pages.map { it.id }.distinct().size == pages.size)
-        require(pages.all { it.url.length <= 8192 && (it.preview?.length ?: 0) <= 8192 }
-            && pages.sumOf { it.url.toByteArray(Charsets.UTF_8).size.toLong() + (it.preview?.toByteArray(Charsets.UTF_8)?.size ?: 0) } <= 1024 * 1024)
-    }
-    private val ids = pages.map { KotatsuModelCodec.pageKey(source, chapter, it) }
+    private val ids = selection.ids
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val cleanup = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         try { awaitCancellation() } finally { withContext(NonCancellable) { lease.closeAndJoin() } }
@@ -60,7 +54,10 @@ internal class KotatsuImageChapter(private val installed: CompiledInstalledSourc
 
     override suspend fun copy(index: Int, output: OutputStream): Unit = coroutineScope {
         val job = currentCoroutineContext().job
-        val page = synchronized(lock) { check(!closed); originalPages[index].also { jobs.add(job) } }
+        val selected = synchronized(lock) {
+            check(!closed && index in ids.indices)
+            (originalPages.getOrNull(index) to artwork).also { jobs.add(job) }
+        }
         try { withTimeout(30_000) {
             validate()
             lease.execute { execution ->
@@ -68,7 +65,9 @@ internal class KotatsuImageChapter(private val installed: CompiledInstalledSourc
                 // Late URL resolution and the actual parser interceptor are essential for expiring
                 // URLs and image transforms. The existing private client retains its guards/cookies.
                 val api = execution.parser
-                val request = Request.Builder().url(api.getPageUrl(page)).headers(api.getRequestHeaders()).get().build()
+                val cover = selected.second
+                val url = cover?.url ?: api.getPageUrl(requireNotNull(selected.first))
+                val request = Request.Builder().url(url).headers(cover?.headers ?: api.getRequestHeaders()).get().build()
                 execution.context.httpClient.newBuilder().addInterceptor(api).build().newCall(request).execute().use { response ->
                     check(response.isSuccessful) { "Comics image request failed" }
                     response.body.byteStream().use { input ->
@@ -90,7 +89,7 @@ internal class KotatsuImageChapter(private val installed: CompiledInstalledSourc
     override fun close() {
         val active = synchronized(lock) {
             if (closed) return
-            closed = true; originalPages = emptyList(); verifyOwner = null; jobs.toList()
+            closed = true; originalPages = emptyList(); artwork = null; verifyOwner = null; jobs.toList()
         }
         active.forEach { it.cancel(SourceWorkCancelled()) }; cleanup.cancel()
     }
@@ -98,4 +97,24 @@ internal class KotatsuImageChapter(private val installed: CompiledInstalledSourc
         close(); synchronized(lock) { jobs.toList() }.joinAll(); cleanup.join()
     }
     override fun toString() = "OwnedKotatsuImageChapter"
+
+    companion object {
+        fun pages(installed: CompiledInstalledSource, lease: KotatsuSourceExecution.Lease,
+            source: ParserMangaSource, chapter: MangaChapter, pages: List<MangaPage>): KotatsuImageChapter {
+            require(source.name == installed.source.metadata.originalName && chapter.source.name == source.name)
+            require(pages.size in 1..2000 && pages.all { it.source.name == source.name }
+                && pages.map { it.id }.distinct().size == pages.size)
+            require(pages.all { it.url.length <= 8192 && (it.preview?.length ?: 0) <= 8192 }
+                && pages.sumOf { it.url.toByteArray(Charsets.UTF_8).size.toLong() + (it.preview?.toByteArray(Charsets.UTF_8)?.size ?: 0) } <= 1024 * 1024)
+            return KotatsuImageChapter(installed, lease, Selection(pages.toList(), null,
+                pages.map { KotatsuModelCodec.pageKey(source, chapter, it) }))
+        }
+
+        /** Input has already traversed the standard image URL/header decoder, never an SDK page. */
+        fun artwork(installed: CompiledInstalledSource, lease: KotatsuSourceExecution.Lease, image: SourcePageImage): KotatsuImageChapter {
+            require(image.native == null)
+            return KotatsuImageChapter(installed, lease, Selection(emptyList(), image, listOf("kotatsu-artwork:" +
+                extensionSha256(image.url.toByteArray(Charsets.UTF_8)))))
+        }
+    }
 }

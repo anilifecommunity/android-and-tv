@@ -782,7 +782,7 @@
       "upstreamBlob": "18fef36c056b8cc61209ad3a1e84d39185667210",
       "originalSha256": "20297d74e24a0815077cd67d894c404a966b22b5b28d68cdc018fa1e7f5492ec",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceImageRepository.kt",
-      "adaptedSha256": "0f7dc5f6f94e46633f8d363741f923a726a48858dc4c62195b186e7f93d61fea"
+      "adaptedSha256": "d2e222990a647a5062ab4b0e25f34587d058f739aa513dd56dc10e91fae33717"
     },
     {
       "sourcePathB64": "dGVzdC9jb3JlL3JlYWRpbmcvcGFnZV9maWxlX2NhY2hlX3Rlc3QuZGFydA==",
