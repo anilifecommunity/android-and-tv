@@ -9,8 +9,8 @@ import org.junit.Test
 
 class SourceHomeFeedControllerTest {
     private val source = NativeSourceDescription("a".repeat(64), null,
-        NativeCloudStreamSelector("fixture.Home", "Fixture", "b".repeat(64)), 1,
-        setOf(MediaKind.MANGA), listOf("en"), setOf("search"), "general")
+        NativeMihonSelector("fixture.Entry", "fixture.Home", "Fixture", "123", "en"), 1,
+        setOf(MediaKind.MANGA), listOf("en"), setOf("search"), "general", nativeVersionName = "1.0")
     private val installation = InstalledExtensionSource(source.ownerKey, "https://repository.example/repo.json", source.identity,
         source.name, "1", 1, "c".repeat(64), 1, true, null)
     private fun section(id: String = "f".repeat(64), profile: String = "viewer") =
