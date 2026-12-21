@@ -34,6 +34,29 @@ class SourceSettingsStoreTest {
         ReflectionHelpers.getStaticField<MutableStateFlow<Boolean>>(SettingsStore::class.java, "loaded").value = false
     }
 
+    @Test fun compiledSettingsHoldOriginalInstallChoiceThroughTheActualPrivateWrite() = runBlocking<Unit> {
+        SettingsStore.init(RuntimeEnvironment.getApplication())
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        val profile = com.anilili.data.profiles.Profiles.activeId.value ?: "default"
+        val owner = "d".repeat(64)
+        val entered = CompletableDeferred<Unit>(); val release = CompletableDeferred<Unit>()
+        val save = async { SettingsStore.withCompiledSourceInstalled(owner, 1, profile) {
+            entered.complete(Unit); release.await(); "saved"
+        } }
+        withTimeout(5000) { entered.await() }
+        val removal = async { SettingsStore.setCompiledSourceInstalled(owner, false, 1, profile) }
+        try { yield(); assertFalse(removal.isCompleted) } finally { release.complete(Unit) }
+        assertEquals("saved", withTimeout(5000) { save.await() })
+        withTimeout(5000) { removal.await() }
+        var writes = 0
+        assertTrue(runCatching { SettingsStore.withCompiledSourceInstalled(owner, 1, profile) { writes++ } }.isFailure)
+        SettingsStore.setCompiledSourceInstalled(owner, true, 2, profile)
+        assertTrue(runCatching { SettingsStore.withCompiledSourceInstalled(owner, 1, profile) { writes++ } }.isFailure)
+        assertTrue(runCatching { SettingsStore.withCompiledSourceInstalled(owner, 3, "retired-$profile") { writes++ } }.isFailure)
+        assertEquals(0, writes)
+        assertEquals(3L, SettingsStore.withCompiledSourceInstalled(owner, 3, profile) { 3L })
+    }
+
     @Test fun bundledSourceRemovalRestoreAndDisableRemainDurableIndependentAndRejectStaleWriters() = runBlocking<Unit> {
         SettingsStore.init(RuntimeEnvironment.getApplication())
         withTimeout(5000) { SettingsStore.awaitLoaded() }

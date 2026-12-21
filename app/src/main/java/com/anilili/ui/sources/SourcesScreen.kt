@@ -63,6 +63,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     var removing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var removingCompiled by remember { mutableStateOf<SourceInventoryItem?>(null) }
     var configuring by remember { mutableStateOf<InstalledExtensionSource?>(null) }
+    var configuringCompiled by remember { mutableStateOf<CompiledSourceInventory?>(null) }
     var browsingOwner by rememberSaveable { mutableStateOf<String?>(null) }
     val browsing = state.items.firstNotNullOfOrNull { it.installation?.takeIf { source -> source.ownerKey == browsingOwner } }
     var removingRepository by remember { mutableStateOf<ExtensionRepositoryRecord?>(null) }
@@ -144,7 +145,8 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                             MidnightQuietAction("Check runtime", { vm.checkRuntime(item) }, enabled = enabled && item.key !in busy)
                             if (native != null) {
                                 if ("settings" in native.source.capabilities) MidnightQuietAction("Settings", { vm.openNativeSettings(native, context::startActivity) }, enabled = item.key !in busy)
-                            } else if (compiled == null) MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
+                            } else if (compiled != null) MidnightQuietAction("Settings", { configuringCompiled = compiled }, enabled = item.key !in busy)
+                            else MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
                             if (installed.previousEntrySha256 != null) MidnightQuietAction("Roll back", { vm.rollback(installed) }, enabled = item.key !in busy)
                         }
                     }
@@ -272,6 +274,9 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
         title = "Remove ${repository.manifest.name}?", body = "Cached package lists are removed. Saved media and progress remain.",
         confirmText = "Remove", onConfirm = { removingNative = null; vm.removeNativeRepository(repository) }) }
     configuring?.let { source -> key(source.ownerKey, source.lifecycle) { SourceSettingsDialog(source, { configuring = null }) } }
+    configuringCompiled?.let { source -> key(source.profileId, source.source.ownerKey, source.choice.lifecycle) {
+        CompiledSourceSettingsDialog(source, { configuringCompiled = null })
+    } }
     browsing?.let { source -> key(source.ownerKey, source.lifecycle) {
         SourceBrowseDialog(source, { browsingOwner = null }, onVideoReady = onVideo)
     } }

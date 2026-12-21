@@ -38,6 +38,8 @@ import com.anilili.data.extensions.NativeSettingsBroker
 import com.anilili.data.extensions.NativeSourceRuntime
 import com.anilili.data.extensions.CompiledSourceRuntime
 import com.anilili.data.extensions.KotatsuBundledInventory
+import com.anilili.data.extensions.CompiledSourceInventory
+import com.anilili.data.extensions.CompiledSourceSettingsVisit
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
@@ -325,6 +327,21 @@ object AppGraph {
     internal val compiledSources by lazy { CompiledSourceRuntime(nativeSourcePreferences,
         { KotatsuBundledInventory.read(applicationContext) }, SettingsStore::compiledChoicesForProfile,
         { Profiles.activeId.value ?: "default" }, hasConservativeMemoryBudget(applicationContext)) }
+    internal suspend fun openCompiledSourceSettings(original: CompiledSourceInventory): CompiledSourceSettingsVisit {
+        withContext(Dispatchers.Main.immediate) {
+            check(original.profileId == (Profiles.activeId.value ?: "default"))
+            if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.quiesceForSettings()
+            com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
+        }
+        val admission = sourceSessions.freezeForSettings()
+        try {
+            val installed = requireNotNull(compiledSources.load(original.profileId, original.source.ownerKey))
+            check(installed.installation == original.installation)
+            return compiledSources.openSettings(installed, transaction = { action ->
+                SettingsStore.withCompiledSourceInstalled(original.source.ownerKey, original.choice.lifecycle, original.profileId, action)
+            }, release = { admission.release() })
+        } catch (failure: Throwable) { withContext(NonCancellable) { admission.release() }; throw failure }
+    }
     internal val nativeSettingsBroker by lazy {
         NativeSettingsBroker(applicationContext, nativePackages, nativeSourcePreferences, nativeExtensionFiles,
             sourceRegistry.changes, sourceProgressScope, quiesce = { installed ->
