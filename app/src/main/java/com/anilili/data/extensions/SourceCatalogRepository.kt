@@ -18,26 +18,57 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         return decoded
     }
 
-    suspend fun search(owner: String, route: String, query: String, page: Int, category: String = ""): SourceMediaPage {
+    private suspend fun continuationOffset(request: SourceCatalogRequest, page: Int,
+        continuation: SourceCatalogContinuation?, expectedProfile: String?): Int? {
+        if (continuation == null) return if (page == 1) 0 else null // legacy page-based callers
+        continuation.requireRequest(request, page)
+        require(expectedProfile == null || continuation.authority.profileId == expectedProfile)
+        sessions.requireCurrent(continuation.authority)
+        return continuation.rawOffset
+    }
+
+    private suspend fun cataloguePage(origin: SourceCatalogOrigin, value: JsonElement, request: SourceCatalogRequest,
+        page: Int, offset: Int?): SourceMediaPage {
+        val decoded = decodeSourceMediaPage(origin, value)
+        val next = offset?.let { SourceCatalogContinuation.after(request, requireNotNull(origin.resourceAuthority),
+            page, it, decoded.items.size, decoded.hasMore) }
+        return SourceMediaPage(decoded.items, decoded.hasMore, next)
+    }
+
+    suspend fun search(owner: String, route: String, query: String, page: Int, category: String = "",
+        continuation: SourceCatalogContinuation? = null, expectedProfile: String? = null): SourceMediaPage {
         require(query.length <= 512 && page in 1..10_000 && category in setOf("", "sub", "dub"))
-        return read(owner, route, SourceMethod.SEARCH, buildJsonArray {
-            add(query); add(page); add(buildJsonObject { put("category", category) })
-        }, decode = ::decodeSourceMediaPage)
+        val request = SourceCatalogRequest(owner, route, SourceMethod.SEARCH, query, category, null)
+        val offset = continuationOffset(request, page, continuation, expectedProfile)
+        val result = read(owner, route, SourceMethod.SEARCH, buildJsonArray {
+            add(query); add(page); add(buildJsonObject { put("category", category); offset?.let { put("offset", it) } })
+        }, expectedProfile = continuation?.authority?.profileId ?: expectedProfile,
+            expectedConfiguration = continuation?.authority?.configurationSha256) { origin, value ->
+            cataloguePage(origin, value, request, page, offset)
+        }
+        continuation?.let { sessions.requireCurrent(it.authority) }
+        return result
     }
 
     suspend fun homeSections(owner: String, route: String, expectedProfile: String? = null): List<SourceHomeSection> =
         read(owner, route, SourceMethod.INFO, JsonArray(emptyList()), expectedProfile = expectedProfile, decode = ::decodeSourceHomeSections)
 
     suspend fun popular(owner: String, route: String, page: Int, category: String = "sub", section: SourceHomeSection? = null,
-        expectedProfile: String? = null): SourceMediaPage {
+        expectedProfile: String? = null, continuation: SourceCatalogContinuation? = null): SourceMediaPage {
         require(page in 1..10_000 && category in setOf("sub", "dub"))
         require(expectedProfile == null || section == null || section.authority.profileId == expectedProfile)
         section?.let { require(it.authority.installation.ownerKey == owner); sessions.requireCurrent(it.authority) }
+        val request = SourceCatalogRequest(owner, route, SourceMethod.POPULAR, "", category, section?.id)
+        val offset = continuationOffset(request, page, continuation, expectedProfile)
         val result = read(owner, route, SourceMethod.POPULAR, buildJsonArray { add(buildJsonObject {
             put("page", page); put("category", category); put("dateRange", 7); section?.let { put("section", it.id) }
-        }) }, expectedProfile = section?.authority?.profileId ?: expectedProfile, expectedConfiguration = section?.authority?.configurationSha256,
-            decode = ::decodeSourceMediaPage)
+            offset?.let { put("offset", it) }
+        }) }, expectedProfile = continuation?.authority?.profileId ?: section?.authority?.profileId ?: expectedProfile,
+            expectedConfiguration = continuation?.authority?.configurationSha256 ?: section?.authority?.configurationSha256) { origin, value ->
+            cataloguePage(origin, value, request, page, offset)
+        }
         section?.let { sessions.requireCurrent(it.authority) }
+        continuation?.let { sessions.requireCurrent(it.authority) }
         return result
     }
 

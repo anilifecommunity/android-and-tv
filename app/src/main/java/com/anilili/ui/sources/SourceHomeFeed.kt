@@ -62,8 +62,8 @@ internal fun SourceHomeFeed(source: InstalledExtensionSource, profile: String, s
         val route = "source-home:${source.ownerKey}"
         SourceHomeFeedController(scope, profile, selection, hideAdult,
             { AppGraph.sourceCatalog.homeSections(source.ownerKey, route, expectedProfile = profile) },
-            { section, page -> AppGraph.sourceCatalog.popular(source.ownerKey, route, page,
-                if (preferDub) "dub" else "sub", section, expectedProfile = profile) })
+            { section, page, continuation -> AppGraph.sourceCatalog.popular(source.ownerKey, route, page,
+                if (preferDub) "dub" else "sub", section, expectedProfile = profile, continuation = continuation) })
     }
     DisposableEffect(controller) { onDispose { controller.close() } }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle

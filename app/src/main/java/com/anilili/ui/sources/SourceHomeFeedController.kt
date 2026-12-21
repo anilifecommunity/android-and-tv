@@ -1,6 +1,7 @@
 package com.anilili.ui.sources
 
 import com.anilili.data.extensions.SourceHomeSection
+import com.anilili.data.extensions.SourceCatalogContinuation
 import com.anilili.data.extensions.SourceMediaItem
 import com.anilili.data.extensions.SourceMediaPage
 import com.anilili.data.settings.ContentSelection
@@ -36,7 +37,7 @@ internal class SourceHomeFeedController(
     private val selection: ContentSelection,
     private val hideAdult: Boolean,
     private val sections: suspend () -> List<SourceHomeSection>,
-    private val fetch: suspend (SourceHomeSection?, Int) -> SourceMediaPage,
+    private val fetch: suspend (SourceHomeSection?, Int, SourceCatalogContinuation?) -> SourceMediaPage,
 ) : AutoCloseable {
     private val lifetime = SupervisorJob(parentScope.coroutineContext[Job])
     private val scope = CoroutineScope(parentScope.coroutineContext + lifetime)
@@ -128,7 +129,7 @@ internal class SourceHomeFeedController(
         updateRow(key) { it.copy(loading = true, failure = null) }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val result = gate.withPermit { fetch(row.section, number) }
+                val result = gate.withPermit { fetch(row.section, number, row.content.continuation) }
                 currentCoroutineContext().ensureActive()
                 check(result.items.all { it.profileId == profile }) { "Catalogue profile changed" }
                 if (!current(epoch)) return@launch

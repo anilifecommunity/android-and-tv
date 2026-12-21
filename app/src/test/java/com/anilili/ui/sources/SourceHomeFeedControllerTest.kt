@@ -25,12 +25,39 @@ class SourceHomeFeedControllerTest {
         hideAdult: Boolean = true,
         selection: ContentSelection = ContentSelection(ContentMode.COMICS),
         sections: suspend () -> List<SourceHomeSection> = { emptyList() },
+        continuations: MutableList<SourceCatalogContinuation?>? = null,
         fetch: suspend (SourceHomeSection?, Int) -> SourceMediaPage,
     ) : AutoCloseable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val controller = SourceHomeFeedController(scope, "viewer", selection, hideAdult, sections, fetch)
+        val controller = SourceHomeFeedController(scope, "viewer", selection, hideAdult, sections,
+            { section, page, continuation -> continuations?.add(continuation); fetch(section, page) })
         val row get() = controller.state.value.rows.single()
         override fun close() { controller.close(); scope.cancel() }
+    }
+
+    @Test fun filteredDuplicateRowsDoNotChangeRawContinuationAndFailedPagesRetryItUnchanged() {
+        val authority = section().authority
+        val request = SourceCatalogRequest(installation.ownerKey, "home", SourceMethod.POPULAR, "", "sub", null)
+        val cursor = requireNotNull(SourceCatalogContinuation.after(request, authority, 1, 0, 3, true))
+        val received = mutableListOf<SourceCatalogContinuation?>()
+        var fail = true
+        Feed(continuations = received) { _, page ->
+            if (page == 1) SourceMediaPage(listOf(item("a"), item("a"), item("hidden", adult = true)), true, cursor)
+            else {
+                if (fail) { fail = false; error("offline") }
+                SourceMediaPage(listOf(item("b")), false)
+            }
+        }.use { feed ->
+            feed.controller.setActive(true); feed.controller.request("popular")
+            assertEquals(1, feed.row.content.items.size)
+            assertSame(cursor, feed.row.content.continuation)
+            feed.controller.request("popular", append = true)
+            assertSame(cursor, feed.row.content.continuation)
+            feed.controller.request("popular", append = true, retry = true)
+            assertEquals(listOf("a", "b"), feed.row.content.items.map { it.title })
+            assertFalse(feed.row.content.more); assertNull(feed.row.content.continuation)
+            assertNull(received[0]); assertSame(cursor, received[1]); assertSame(cursor, received[2])
+        }
     }
 
     @Test fun onlyVisibleDemandExecutesAndRepeatedRecompositionCannotDuplicateARequest() {
