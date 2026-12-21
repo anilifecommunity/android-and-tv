@@ -64,6 +64,9 @@ def main():
     assert source['commit'] == SOURCE and source['archive']['sha256'] == checksums['Anilife-source.tar.gz']
     bom = json.loads((directory/'Anilife.cdx.json').read_text())
     assert bom['metadata']['component']['version'] == '2.0.0-beta.1'
+    assert all(component.get('licenses') for component in bom['components'])
+    for flavor in ('mobile','tv'):
+        assert f'mapping-{flavor}-v2.0.0-beta.1-8-{SOURCE[:12]}.txt' in names
     from native_sbom import verify_backport_source, require_resolved_backport
     from collect_dependency_sources import require_release_coverage
     require_resolved_backport(bom,verify_backport_source(Path.cwd()))
@@ -71,8 +74,11 @@ def main():
     require_release_coverage(manifest['sources'],bom)
     index = json.loads((directory/'DEPENDENCY-SOURCES.json').read_text())
     assert index['resolvedBomSha256'] == checksums['Anilife.cdx.json'] and len(index['sources']) == 4
+    pinned_sources = {row['name']:row for row in manifest['sources']}
+    assert {row['name'] for row in index['sources']} == set(pinned_sources)
     for row in index['sources']:
         assert checksums[row['name']] == row['sha256'] and (directory/row['name']).stat().st_size == row['bytes']
+        assert pinned_sources[row['name']]['reviewedArchive'] == {'bytes':row['bytes'],'sha256':row['sha256']}
     build_tools = Path(os.environ['ANDROID_HOME'])/'build-tools/35.0.1'
     rows = []
     report = Path('dependency-source-review'); report.mkdir()
