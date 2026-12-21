@@ -796,7 +796,7 @@
       "upstreamBlob": "29047dbf886e1f3a3bf8f8119d4e9d568553638b",
       "originalSha256": "c3a08ff97fffb82789199fa1251416e3f96b97961dc58bbc12784b4282865828",
       "target": "app/src/test/java/com/anilili/data/extensions/SourceImageRepositoryTest.kt",
-      "adaptedSha256": "9f077f3ea5be06a815d43a741de2768d373c4a44bcc45069967bed1b38beb000"
+      "adaptedSha256": "d611da32b467c623da32edd4fe46e9f765600f3476f1f79d63810c6d0a82a1b2"
     }
   ],
   "novelStylePorts": [
