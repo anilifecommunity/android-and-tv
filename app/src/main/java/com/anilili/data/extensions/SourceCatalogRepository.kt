@@ -11,10 +11,11 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         expectedMedia: MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
         background: Boolean = false,
         filters: SourceCatalogFilterSelection? = null,
+        expectedAuthority: SourceResourceAuthority? = null,
         decode: suspend (SourceCatalogOrigin, JsonElement) -> T): T {
         check(expectedMedia == null || expectedConfiguration != null) { "Private source locator needs a current configuration binding" }
         val result = sessions.callWithReceipt(owner, route, method, arguments, background = background, expectedMedia = expectedMedia, expectedProfile = expectedProfile,
-            expectedConfiguration = expectedConfiguration, filters = filters)
+            expectedConfiguration = expectedConfiguration, filters = filters, expectedAuthority = expectedAuthority)
         val decoded = decode(SourceCatalogOrigin(result.installation.baseUrl, result.source, result.profileId, result.configurationSha256, result.resources), result.value)
         sessions.requireCurrent(result)
         return decoded
@@ -108,7 +109,8 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
 
     suspend fun detail(owner: String, route: String, item: SourceMediaItem, category: String = "sub"): SourceMediaDetail {
         require(category in setOf("sub", "dub"))
-        return read(owner, route, SourceMethod.DETAIL, buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId, item.configurationSha256) { origin, value ->
+        return read(owner, route, SourceMethod.DETAIL, buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId, item.configurationSha256,
+            expectedAuthority = item.authority) { origin, value ->
             origin.requireOwned(item.ref)
             decodeSourceMediaDetail(origin, value, item.ref)
         }
@@ -117,14 +119,16 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
     suspend fun units(owner: String, route: String, item: SourceMediaItem, category: String = "sub"): List<SourceMediaUnit> {
         require(category in setOf("sub", "dub"))
         return read(owner, route, if (item.ref.kind in setOf(MediaKind.MANGA, MediaKind.COMIC, MediaKind.NOVEL)) SourceMethod.CHAPTERS else SourceMethod.EPISODES,
-            buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId, item.configurationSha256) { origin, value -> decodeSourceMediaUnits(origin, item.ref, value) }
+            buildJsonArray { add(item.locator); add(buildJsonObject { put("category", category) }) }, item.ref, item.profileId, item.configurationSha256,
+            expectedAuthority = item.authority) { origin, value -> decodeSourceMediaUnits(origin, item.ref, value) }
     }
 
     suspend fun pages(owner: String, route: String, unit: SourceMediaUnit, background: Boolean = false): List<SourcePageImage> {
         require(unit.media.kind in setOf(MediaKind.MANGA, MediaKind.COMIC))
         check(unit.configurationSha256 != null) { "Private source locator needs a current configuration binding" }
         val result = sessions.callWithReceipt(owner, route, SourceMethod.PAGES, buildJsonArray { add(unit.locator) },
-            expectedMedia = unit.media, expectedProfile = unit.profileId, expectedConfiguration = unit.configurationSha256, background = background)
+            expectedMedia = unit.media, expectedProfile = unit.profileId, expectedConfiguration = unit.configurationSha256, background = background,
+            expectedAuthority = unit.authority)
         try {
             SourceCatalogOrigin(result.installation.baseUrl, result.source).requireOwned(unit.media)
             val pages = result.nativeImages?.images() ?: decodeSourcePages(result.value).map { SourcePageImage(it.url, it.headers, result.resources) }
@@ -140,7 +144,7 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         check(unit.configurationSha256 != null) { "Private source locator needs a current configuration binding" }
         val result = sessions.callWithReceipt(owner, route, SourceMethod.STREAMS,
             buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
-            expectedMedia = unit.media, expectedProfile = unit.profileId, expectedConfiguration = unit.configurationSha256)
+            expectedMedia = unit.media, expectedProfile = unit.profileId, expectedConfiguration = unit.configurationSha256, expectedAuthority = unit.authority)
         SourceCatalogOrigin(result.installation.baseUrl, result.source).requireOwned(unit.media)
         val sources = result.nativeVideo ?: decodeSourceVideoSources(result.value)
         sessions.requireCurrent(result)
@@ -152,7 +156,7 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
         require(unit.media.kind in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) && unit.unavailable == null && category in setOf("sub", "dub"))
         sessions.observeVideoWithReceipt(owner, route,
             buildJsonArray { add(unit.locator); add(buildJsonObject { put("category", category) }) },
-            unit.media, unit.profileId, requireNotNull(unit.configurationSha256)) { result ->
+            unit.media, unit.profileId, requireNotNull(unit.configurationSha256), expectedAuthority = unit.authority) { result ->
             SourceCatalogOrigin(result.installation.baseUrl, result.source).requireOwned(unit.media)
             val sources = result.nativeVideo ?: decodeSourceVideoSources(result.value)
             sessions.requireCurrent(result)
@@ -162,7 +166,8 @@ internal class SourceCatalogRepository(private val sessions: SourceSessionContro
 
     suspend fun text(owner: String, route: String, unit: SourceMediaUnit, background: Boolean = false): SourceChapterText {
         require(unit.media.kind == MediaKind.NOVEL)
-        return read(owner, route, SourceMethod.TEXT, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256, background = background) { origin, value ->
+        return read(owner, route, SourceMethod.TEXT, buildJsonArray { add(unit.locator) }, unit.media, unit.profileId, unit.configurationSha256, background = background,
+            expectedAuthority = unit.authority) { origin, value ->
             origin.requireOwned(unit.media)
             decodeSourceChapterText(value, unit.locator).let { chapter -> SourceChapterText(chapter.text, chapter.title,
                 chapter.nextChapterLocator, origin.resourceAuthority, chapter.styles, chapter.illustrations.map {

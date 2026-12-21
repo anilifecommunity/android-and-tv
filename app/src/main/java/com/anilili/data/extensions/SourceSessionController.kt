@@ -133,9 +133,11 @@ internal class SourceSessionController(
 
     suspend fun observeVideoWithReceipt(ownerKey: String, route: String, arguments: JsonArray,
         expectedMedia: com.anilili.data.model.MediaRef, expectedProfile: String, expectedConfiguration: String,
+        expectedAuthority: SourceResourceAuthority? = null,
         onUpdate: suspend (SourceCallResult) -> Unit) {
         callWithReceipt(ownerKey, route, SourceMethod.STREAMS, arguments, timeoutMillis = 60_000,
-            expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration, onVideo = onUpdate)
+            expectedMedia = expectedMedia, expectedProfile = expectedProfile, expectedConfiguration = expectedConfiguration, onVideo = onUpdate,
+            expectedAuthority = expectedAuthority)
     }
 
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
@@ -232,13 +234,15 @@ internal class SourceSessionController(
     suspend fun callWithReceipt(ownerKey: String, route: String, method: SourceMethod,
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000,
         expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
-        onVideo: (suspend (SourceCallResult) -> Unit)? = null, filters: SourceCatalogFilterSelection? = null): SourceCallResult {
+        onVideo: (suspend (SourceCallResult) -> Unit)? = null, filters: SourceCatalogFilterSelection? = null,
+        expectedAuthority: SourceResourceAuthority? = null): SourceCallResult {
         var produced: SourceImageChapter? = null
         var producedFilters: SourceCatalogFilters? = null
         try { return withContext(Dispatchers.Default) {
             require(EXTENSION_HASH.matches(ownerKey) && route.length in 1..128 && route.none { it < ' ' })
             require(timeoutMillis in 1..60_000)
             require(onVideo == null || method == SourceMethod.STREAMS)
+            expectedAuthority?.let { require(it.installation.ownerKey == ownerKey) }
             if (filters != null) {
                 require(method in setOf(SourceMethod.SEARCH, SourceMethod.POPULAR))
                 filters.snapshot.validate()
@@ -249,6 +253,7 @@ internal class SourceSessionController(
             coroutineScope {
                 val request = Request(currentCoroutineContext().job, profileId() to ownerKey, route, background)
                 check(expectedProfile == null || request.key.first == expectedProfile) { "Source request profile changed" }
+                check(expectedAuthority == null || expectedAuthority.profileId == request.key.first) { "Source locator profile changed" }
                 mutex.withLock {
                     requireAvailable()
                     if (background && playing.value) throw SourceWorkCancelled()
@@ -270,9 +275,8 @@ internal class SourceSessionController(
                                 native != null -> Execution(null, native)
                                 else -> Execution(registry.loadInstalledPackage(ownerKey, appVersionCode, androidApi, abi), null)
                             }
-                            check(method !in setOf(SourceMethod.ARTWORK, SourceMethod.SELECTED_LINK) || installed.compiled != null) {
-                                "This internal operation requires its compiled backend"
-                            }
+                            check(method != SourceMethod.ARTWORK || installed.compiled != null) { "Managed artwork requires its compiled backend" }
+                            check(method != SourceMethod.SELECTED_LINK || installed.compiled != null) { "Selected links require their compiled backend" }
                             if (filters != null) {
                                 require(when (val snapshot = filters.snapshot) {
                                     is KotatsuCatalogFilters -> installed.compiled?.let { snapshot.belongsTo(it) } == true
@@ -285,6 +289,10 @@ internal class SourceSessionController(
                             val values = configurationValues(installed.installation)
                             check(expectedConfiguration == null || configuration(values) == expectedConfiguration) { "Source request configuration changed" }
                             val binding = Binding(installed.installation, installed.authoritySha256, configuration(values))
+                            expectedAuthority?.let { original ->
+                                check(original.installation == installed.installation && original.authoritySha256 == binding.authority
+                                    && original.configurationSha256 == binding.configuration) { "Source locator installation changed" }
+                            }
                             if (entry.binding != binding) {
                                 entry.session?.close()
                                 entry.session = null
