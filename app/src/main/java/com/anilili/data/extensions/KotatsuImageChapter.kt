@@ -58,7 +58,7 @@ internal class KotatsuImageChapter private constructor(private val installed: Co
             check(!closed && index in ids.indices)
             (originalPages.getOrNull(index) to artwork).also { jobs.add(job) }
         }
-        try { withTimeout(30_000) {
+        try { withSourceOperationTimeout(30_000) {
             validate()
             lease.execute { execution ->
                 check(execution.generation == generation)

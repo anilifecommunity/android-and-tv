@@ -4,6 +4,10 @@ import android.app.Application
 import com.anilili.data.storage.MediaDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -113,5 +117,28 @@ class NativeBrowserProfilesTest {
         assertTrue(runCatching { NativeBrowserProfile(one, second.profileId, second.packageKey) }.isFailure)
         assertTrue(runCatching { profiles.removeInactive("viewer", { error("Profile became active") }) { platform } }.isFailure)
         assertEquals(listOf(one), profiles.records().map { it.name }); assertTrue(one in platform.present)
+    }
+
+    @Test fun compiledOwnerWithoutNativeApkHistoryStillRequiresSafeBrowserCleanup() = runBlocking<Unit> {
+        val name = reserve(); platform.present += name; platform.busy += name
+        assertFalse(profiles.retire(name, platform)); platform.busy.clear()
+        val preferences = NativeSourcePreferences(context) { "other-viewer" }
+        val registry = ExtensionRepositoryRegistry(database)
+        val packages = registry.nativePackages(preferences)
+        assertTrue(packages.historicalPackages("viewer").isEmpty())
+        val lifetime = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            // A live/unknown process is deliberately rejected before invoking any platform API.
+            // Previously, the missing native history silently skipped this compiled-owner row.
+            for (present in listOf(true, null)) {
+                val broker = NativeSettingsBroker(context, packages, preferences, NativeExtensionFiles(context), registry.changes,
+                    lifetime, quiesce = { error("Cleanup must not load a source") }, processPresent = { present })
+                assertTrue(runCatching { broker.removeInactiveBrowserData("viewer") { "other-viewer" } }.isFailure)
+                assertEquals(listOf(name), profiles.records("viewer").map { it.name })
+                assertTrue(name in platform.present)
+            }
+        } finally { lifetime.cancel() }
+        assertEquals(1, profiles.removeInactive("viewer", {}) { platform })
+        assertTrue(profiles.records("viewer").isEmpty())
     }
 }

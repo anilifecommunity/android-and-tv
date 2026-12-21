@@ -1,12 +1,14 @@
 package com.anilili.data.extensions
 
 import android.util.Base64
+import com.lagradost.cloudstream3.PluginBrowserFactory
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Response
+import okhttp3.Headers
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
 import org.koitharu.kotatsu.parsers.MangaParser
 import org.koitharu.kotatsu.parsers.ParsersBundle
@@ -24,7 +26,8 @@ internal class KotatsuBrowserRequired(val originalSource: String, val privateUrl
 /** One original source/configuration lease. Admission and installed/default state stay in the controller. */
 internal class KotatsuLoaderContext(private val owner: NativeSourcePreferences.NativePreferenceContext,
     private val source: ParserMangaSource, private val bundle: ParsersBundle,
-    private val defaultUserAgent: String, conservativeMemory: Boolean) : MangaLoaderContext(), Closeable {
+    private val defaultUserAgent: String, conservativeMemory: Boolean,
+    private val browserFactory: PluginBrowserFactory? = null) : MangaLoaderContext(), Closeable {
     private val closed = AtomicBoolean(false)
     private val stamp = owner.stamp().also {
         require(owner.belongsTo(KotatsuSourceMetadata(source).ownerKey) && bundle.apiVersion == 1)
@@ -50,9 +53,14 @@ internal class KotatsuLoaderContext(private val owner: NativeSourcePreferences.N
     private val network = NativeSourceNetwork(owner, maxBodyBytes = MAX_SOURCE_IMAGE_BYTES.toLong())
     private val scripts = SourceScriptEvaluator(::requireCurrent)
     private val bitmaps = KotatsuBitmapResources(owner, if (conservativeMemory) 2_000_000L else 4_000_000L)
+    @Volatile private var parser: MangaParser? = null
+    private val browserHolder = lazy { SourceBrowserCapture(owner, requireNotNull(browserFactory), defaultUserAgent, ::requireCurrent) }
     init { owner.onClose(this) }
 
     fun requireCurrent() { check(!closed.get()) { "Comics source context ended" }; owner.requireStamp(stamp) }
+    fun bindParser(parser: MangaParser) {
+        requireCurrent(); check(this.parser == null && parser.source.name == source.name); this.parser = parser
+    }
     override val httpClient get() = network.client.also { requireCurrent() }
     override val cookieJar get() = httpClient.cookieJar
     override fun getDefaultUserAgent() = defaultUserAgent.also { requireCurrent() }
@@ -101,11 +109,15 @@ internal class KotatsuLoaderContext(private val owner: NativeSourcePreferences.N
         browser(url, KotatsuBrowserPurpose.ACTION)
     }
     override suspend fun interceptWebViewRequests(url: String, interceptorScript: String, timeout: Long): List<InterceptedRequest> =
-        browser(url, KotatsuBrowserPurpose.REQUEST_CAPTURE)
-    override suspend fun interceptWebViewRequests(url: String, config: InterceptionConfig): List<InterceptedRequest> =
-        browser(url, KotatsuBrowserPurpose.REQUEST_CAPTURE)
+        interceptWebViewRequests(url, InterceptionConfig(timeoutMs = timeout, filterScript = interceptorScript))
+    override suspend fun interceptWebViewRequests(url: String, config: InterceptionConfig): List<InterceptedRequest> {
+        requireCurrent()
+        if (browserFactory == null) browser(url, KotatsuBrowserPurpose.REQUEST_CAPTURE)
+        val headers = parser?.getRequestHeaders() ?: Headers.Builder().add("User-Agent", defaultUserAgent).build()
+        return browserHolder.value.capture(url, headers, config).also { requireCurrent() }
+    }
     override suspend fun captureWebViewUrls(pageUrl: String, urlPattern: Regex, timeout: Long): List<String> =
-        browser(pageUrl, KotatsuBrowserPurpose.REQUEST_CAPTURE)
+        interceptWebViewRequests(pageUrl, InterceptionConfig(timeoutMs = timeout, urlPattern = urlPattern)).map { it.url }
 
     override fun createBitmap(width: Int, height: Int): Bitmap {
         requireCurrent(); return bitmaps.create(width, height).also { requireCurrent() }
@@ -119,9 +131,14 @@ internal class KotatsuLoaderContext(private val owner: NativeSourcePreferences.N
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        parser = null
         try { network.close() } finally {
-            try { bitmaps.close() } finally { try { scripts.close() } finally { owner.release(this) } }
+            try { bitmaps.close() } finally {
+                try { scripts.close() } finally { try { if (browserHolder.isInitialized()) browserHolder.value.close() } finally { owner.release(this) } }
+            }
         }
     }
-    suspend fun closeAndJoin() { try { close() } finally { scripts.closeAndJoin() } }
+    suspend fun closeAndJoin() {
+        try { close() } finally { try { scripts.closeAndJoin() } finally { if (browserHolder.isInitialized()) browserHolder.value.closeAndJoin() } }
+    }
 }
