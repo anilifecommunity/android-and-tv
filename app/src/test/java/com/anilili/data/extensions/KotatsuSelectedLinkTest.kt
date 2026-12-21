@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.koitharu.kotatsu.parsers.model.*
 
+@OptIn(org.koitharu.kotatsu.parsers.InternalParsersApi::class)
 class KotatsuSelectedLinkTest {
     private val source = object : ParserMangaSource("FIXTURE", "Fixture", "en", ContentType.MANGA, false) {}
     private val link = "https://books.example/title/my-title?edition=original"
