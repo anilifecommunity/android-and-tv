@@ -30,7 +30,7 @@ internal class SourceMethodUnavailable(val method: SourceMethod) : IllegalStateE
 /** Engine calls retain the controller's installed authority, profile, configuration and route. */
 internal sealed class SourceInvocation {
     class Json(val value: JsonElement) : SourceInvocation()
-    class NativeImages(val chapter: MihonImageChapter) : SourceInvocation() {
+    class NativeImages(val chapter: SourceImageChapter) : SourceInvocation() {
         override fun toString() = "NativeImagesInvocation"
     }
     class NativeVideo(sources: List<SourceVideoSource>) : SourceInvocation() {

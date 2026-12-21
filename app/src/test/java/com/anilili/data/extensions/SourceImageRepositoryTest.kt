@@ -30,6 +30,24 @@ class SourceImageRepositoryTest {
     private val image get() = SourcePageImage("https://images.example/page", Headers.headersOf("Authorization", "private-page-test"), authority)
     private val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==")
 
+    @Test fun sharedEngineImagesKeepGuardedStagingCacheAndRevocationWithoutUsingAnAccountImageClient() = runBlocking<Unit> {
+        var valid = true
+        var checks = 0
+        val chapter = FixtureOwnedImageChapter(writer = { it.write(png) })
+        chapter.bind(authority, { checks++; check(valid) }, {})
+        val image = chapter.images().single()
+        val repository = SourceImageRepository(context, true, { check(it === authority && valid) },
+            broker = { error("Owned image must not use public/account HTTP") })
+        try {
+            repository.load(image).use { assertArrayEquals(png, it.file.readBytes()); assertEquals(1, it.width); assertEquals(1, it.height) }
+            repository.load(image).use { assertArrayEquals(png, it.file.readBytes()) }
+            assertEquals(1, chapter.copies); assertTrue(checks > 1)
+            valid = false
+            assertTrue(runCatching { repository.load(image) }.isFailure)
+        } finally { closeSourcePageResourcesAndJoin(listOf(image)) }
+        assertTrue(chapter.closed); assertEquals(1, chapter.joined)
+    }
+
     @Before fun start() {
         // Legacy graphics otherwise invents a bitmap for malformed bytes, unlike Android.
         ShadowBitmapFactory.setAllowInvalidImageData(false)
