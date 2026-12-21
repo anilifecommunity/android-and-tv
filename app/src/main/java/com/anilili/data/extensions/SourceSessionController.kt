@@ -16,7 +16,7 @@ internal class SourceResourceAuthority(val installation: InstalledExtensionSourc
 
 internal class SourceCallResult(val installation: InstalledExtensionSource, val source: SourceDescriptor,
     val profileId: String, val authoritySha256: String, val configurationSha256: String, val value: JsonElement,
-    val nativeVideo: List<SourceVideoSource>? = null, val nativeImages: MihonImageChapter? = null) {
+    val nativeVideo: List<SourceVideoSource>? = null, val nativeImages: SourceImageChapter? = null) {
     val resources = SourceResourceAuthority(installation, profileId, authoritySha256, configurationSha256)
     override fun toString(): String = "SourceCallResult"
 }
@@ -48,7 +48,7 @@ internal class SourceSessionController(
     private val entries = linkedMapOf<Pair<String, String>, Entry>()
     private val requests = linkedMapOf<Job, Request>()
     private val imageLock = Any()
-    private val imageChapters = mutableSetOf<MihonImageChapter>()
+    private val imageChapters = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<SourceImageChapter, Boolean>())
     @Volatile private var closed = false
     @Volatile private var paused = false
     @Volatile private var settingsOwner: Any? = null
@@ -178,7 +178,7 @@ internal class SourceSessionController(
         arguments: JsonArray = JsonArray(emptyList()), background: Boolean = false, timeoutMillis: Int = 15_000,
         expectedMedia: com.anilili.data.model.MediaRef? = null, expectedProfile: String? = null, expectedConfiguration: String? = null,
         onVideo: (suspend (SourceCallResult) -> Unit)? = null): SourceCallResult {
-        var produced: MihonImageChapter? = null
+        var produced: SourceImageChapter? = null
         try { return withContext(Dispatchers.Default) {
             require(EXTENSION_HASH.matches(ownerKey) && route.length in 1..128 && route.none { it < ' ' })
             require(timeoutMillis in 1..60_000)
@@ -224,7 +224,8 @@ internal class SourceSessionController(
                             suspend fun accept(invocation: SourceInvocation): SourceCallResult {
                                 val images = (invocation as? SourceInvocation.NativeImages)?.chapter
                                 produced = images
-                                check(images == null || method == SourceMethod.PAGES && installed.native?.let { images.belongsTo(it) } == true) {
+                                check(images == null || method == SourceMethod.PAGES && images is MihonImageChapter
+                                    && installed.native?.let { images.belongsTo(it) } == true) {
                                     "Typed native images require their original installed execution"
                                 }
                                 check(invocation !is SourceInvocation.NativeVideo || installed.native != null && method == SourceMethod.STREAMS) {

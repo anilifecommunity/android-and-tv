@@ -70,7 +70,7 @@
       "upstreamBlob": "8a3aac645d007d27ff0fe53f8e6cfc762020c2a2",
       "originalSha256": "5a50bd0c7699cf6fe6d246800f132d84a4947791b68e906fbbc85f9e16c1f1c9",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "f018e7a8222aadbb4169e4ab0861911d666e87f57df144e3a75f05020e8e5b8a"
+      "adaptedSha256": "d9d9552159b64a74423d8158b00fe2e2bdcc8f9307752c16ab24f302ecf21ca7"
     }
   ],
   "settingsPorts": [
@@ -118,7 +118,7 @@
       "upstreamBlob": "7cd4c66c03248046ace2a4be446956d6dde0ccc1",
       "originalSha256": "d11245f9e3148bdace1cab38576791fde691ba50761e632c30d4c35fcdc26919",
       "target": "app/src/main/java/com/anilili/data/extensions/SourceReadingResults.kt",
-      "adaptedSha256": "f018e7a8222aadbb4169e4ab0861911d666e87f57df144e3a75f05020e8e5b8a"
+      "adaptedSha256": "d9d9552159b64a74423d8158b00fe2e2bdcc8f9307752c16ab24f302ecf21ca7"
     }
   ],
   "updatePorts": [

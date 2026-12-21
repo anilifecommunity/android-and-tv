@@ -11,7 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** Validated reference only; the consumer must use guarded connections, never an account-bearing image client. */
 internal class SourcePageImage(val url: String, val headers: Headers, val authority: SourceResourceAuthority? = null,
-    val native: MihonImagePage? = null) {
+    val native: SourceImagePage? = null) {
     override fun toString(): String = "SourcePageImage"
 }
 

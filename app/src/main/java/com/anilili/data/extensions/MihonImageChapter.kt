@@ -3,7 +3,6 @@ package com.anilili.data.extensions
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
-import java.io.Closeable
 import java.io.OutputStream
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
@@ -34,8 +33,8 @@ internal fun mihonPageIdentities(sourceId: String, chapterId: String, pages: Lis
 
 /** Actual Page instances remain in their approved SDK scope through reader/download disposal. */
 internal class MihonImageChapter internal constructor(private val installed: NativeInstalledPackage,
-    private val lease: MihonSourceSessions.Lease, val generation: String, chapterId: String, pages: List<Page>,
-    private val verifyInstallation: suspend () -> Unit) : Closeable {
+    private val lease: MihonSourceSessions.Lease, override val generation: String, chapterId: String, pages: List<Page>,
+    private val verifyInstallation: suspend () -> Unit) : SourceImageChapter {
     private val lock = Any()
     private var closed = false
     private var nativePages = pages.toList()
@@ -59,25 +58,25 @@ internal class MihonImageChapter internal constructor(private val installed: Nat
     fun belongsTo(expected: NativeInstalledPackage) = installed.profileId == expected.profileId
         && installed.installation == expected.installation && installed.authoritySha256 == expected.authoritySha256
 
-    fun bind(owner: SourceResourceAuthority, verify: suspend () -> Unit, onClose: () -> Unit) = synchronized(lock) {
+    override fun bind(owner: SourceResourceAuthority, verify: suspend () -> Unit, onClose: () -> Unit) = synchronized(lock) {
         check(!closed && authority == null && owner.profileId == installed.profileId && owner.installation == installed.installation
             && owner.authoritySha256 == installed.authoritySha256)
         authority = owner; verifyOwner = verify; released = onClose
     }
 
-    fun images(): List<SourcePageImage> = synchronized(lock) {
+    override fun images(): List<SourcePageImage> = synchronized(lock) {
         check(!closed)
         val owner = requireNotNull(authority)
-        ids.mapIndexed { index, id -> SourcePageImage("mihon-page:$id", Headers.Builder().build(), owner, MihonImagePage(this, index)) }
+        ids.mapIndexed { index, id -> SourcePageImage("mihon-page:$id", Headers.Builder().build(), owner, SourceImagePage(this, index)) }
     }
 
-    suspend fun validate() {
+    override suspend fun validate() {
         val verify = synchronized(lock) { check(!closed && lease.current); requireNotNull(verifyOwner) }
         verifyInstallation(); verify(); currentCoroutineContext().ensureActive()
         synchronized(lock) { check(!closed && lease.current) }
     }
 
-    suspend fun copy(index: Int, output: OutputStream) = coroutineScope {
+    override suspend fun copy(index: Int, output: OutputStream) = coroutineScope {
         val job = currentCoroutineContext().job
         val page = synchronized(lock) { check(!closed); nativePages[index].also { jobs.add(job) } }
         try { withTimeout(30_000) {
@@ -122,7 +121,7 @@ internal class MihonImageChapter internal constructor(private val installed: Nat
         // profile/settings barrier also joins chapters a UI has already synchronously closed.
         active.forEach { it.cancel(SourceWorkCancelled()) }; cleanup.cancel()
     }
-    suspend fun closeAndJoin() = withContext(NonCancellable) {
+    override suspend fun closeAndJoin() = withContext(NonCancellable) {
         close(); synchronized(lock) { jobs.toList() }.joinAll(); cleanup.join()
     }
     override fun toString() = "OwnedComicsImageChapter"
@@ -140,14 +139,4 @@ internal class MihonImageChapter internal constructor(private val installed: Nat
             return api.getPageList(chapter).also { require(it.size in 1..2000) }
         }
     }
-}
-
-internal class MihonImagePage(val chapter: MihonImageChapter, val index: Int) {
-    override fun toString() = "OwnedComicsImagePage"
-}
-
-internal fun closeSourcePageResources(pages: List<SourcePageImage>) { pages.mapNotNull { it.native?.chapter }.distinct().forEach { it.close() } }
-internal suspend fun closeSourcePageResourcesAndJoin(pages: List<SourcePageImage>) {
-    val owners = pages.mapNotNull { it.native?.chapter }.distinct()
-    owners.forEach { it.close() }; owners.forEach { it.closeAndJoin() }
 }
