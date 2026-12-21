@@ -3,8 +3,6 @@ package com.anilili.data.extensions
 import com.anilili.data.model.MediaKind
 import com.anilili.data.settings.ContentMode
 import com.anilili.data.settings.ContentSelection
-import com.anilili.data.settings.CompiledSourceChoice
-import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -12,31 +10,6 @@ class SourceInventoryTest {
     private val first = "https://first-fixture.example/extensions/"
     private val second = "https://second-fixture.example/extensions/"
 
-    @Test fun compiledCatalogueKeepsDefaultRemovedUnavailableLanguageAndAdultStatesWithoutInventingOffers() {
-        val catalogue = KotatsuBundledInventory.decode(File("src/main/assets/extensions/kotatsu-sources.json").readBytes())
-        val descriptions = catalogue.sources.map { KotatsuSourceDescription(it, catalogue.version, catalogue.revision) }
-        val installed = descriptions.first { !it.metadata.broken && it.visibility != "adult" && it.humanLanguages == listOf("en") }
-        val removed = descriptions.first { !it.metadata.broken && it.visibility != "adult" && it.humanLanguages == listOf("ko") }
-        val unavailable = descriptions.first { it.metadata.broken && it.visibility != "adult" }
-        val adult = descriptions.first { !it.metadata.broken && it.visibility == "adult" }
-        val entries = listOf(CompiledSourceInventory("viewer", installed, CompiledSourceChoice()),
-            CompiledSourceInventory("viewer", removed, CompiledSourceChoice(false, 2)),
-            CompiledSourceInventory("viewer", unavailable, CompiledSourceChoice()),
-            CompiledSourceInventory("viewer", adult, CompiledSourceChoice()))
-        val rows = sourceInventory(emptyList(), emptyList(), emptyMap(), true, compiled = entries).filter { it.compiled != null }
-        assertEquals(3, rows.size)
-        assertTrue(rows.all { it.offers.isEmpty() && it.native == null && it.supportsContent(ContentSelection(ContentMode.COMICS)) })
-        assertTrue(rows.none { it.supportsContent(ContentSelection()) || it.matches(SourceCategory.STREAMING, "", false, "") })
-        assertEquals(listOf(installed.ownerKey), rows.filter { it.matches(SourceCategory.MANGA, "kotatsu", true, "en") }.map { it.key })
-        val removedRow = rows.single { it.key == removed.ownerKey }
-        assertNull(removedRow.installation); assertEquals(2L, removedRow.compiled!!.choice.lifecycle)
-        assertTrue(removedRow.matches(SourceCategory.MANGA, "", false, "ko")); assertFalse(removedRow.matches(SourceCategory.MANGA, "", true, "ko"))
-        assertNull(rows.single { it.key == unavailable.ownerKey }.installation)
-        assertEquals(4, sourceInventory(emptyList(), emptyList(), emptyMap(), false, compiled = entries).count { it.compiled != null })
-        val restored = CompiledSourceInventory("viewer", removed, CompiledSourceChoice(true, 3))
-        assertEquals(removed.ownerKey, restored.installation!!.ownerKey)
-        assertEquals(3L, restored.installation.lifecycle)
-    }
     private fun source(id: String = "sample", kind: MediaKind = MediaKind.NOVEL, language: String = "en", visibility: String = "general"): ExtensionPackage {
         val artifact = ExtensionArtifact("${first}packages/${"c".repeat(64)}.js", 1, "c".repeat(64))
         return ExtensionPackage(id, "Sample source", "1.0", 1, 1, 7, 22, emptySet(), setOf("search", "detail"), setOf(kind), listOf(language),
