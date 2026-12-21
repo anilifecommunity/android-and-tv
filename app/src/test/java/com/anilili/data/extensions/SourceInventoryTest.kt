@@ -9,6 +9,7 @@ import org.junit.Test
 class SourceInventoryTest {
     private val first = "https://first-fixture.example/extensions/"
     private val second = "https://second-fixture.example/extensions/"
+
     private fun source(id: String = "sample", kind: MediaKind = MediaKind.NOVEL, language: String = "en", visibility: String = "general"): ExtensionPackage {
         val artifact = ExtensionArtifact("${first}packages/${"c".repeat(64)}.js", 1, "c".repeat(64))
         return ExtensionPackage(id, "Sample source", "1.0", 1, 1, 7, 22, emptySet(), setOf("search", "detail"), setOf(kind), listOf(language),
