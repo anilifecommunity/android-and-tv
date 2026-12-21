@@ -65,6 +65,7 @@ class SourceBrowserCaptureTest {
         override suspend fun close() = withContext(Dispatchers.Main.immediate) {
             enteredClose.complete(Unit); closeGate.await()
             view.stopLoading(); view.destroy(); closes++
+            Unit
         }
     }
     private val factory = PluginBrowserFactory { context, request ->
