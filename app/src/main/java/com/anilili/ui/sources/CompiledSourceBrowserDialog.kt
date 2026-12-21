@@ -12,16 +12,30 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.anilili.data.AppGraph
 import com.anilili.data.extensions.CompiledSourceBrowserVisit
 import com.anilili.data.extensions.CompiledSourceInventory
+import com.anilili.data.extensions.CompiledBrowserRequest
+import com.anilili.data.extensions.SourceBrowserRequestExpired
 import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.*
 
 @Composable
 internal fun CompiledSourceBrowserDialog(source: CompiledSourceInventory, onDismiss: () -> Unit) {
+    CompiledSourceBrowserPage(source, source.source.name, { AppGraph.openCompiledSourceBrowser(source) }, onDismiss, onDismiss)
+}
+
+@Composable
+internal fun CompiledSourceBrowserDialog(request: CompiledBrowserRequest, onDismiss: () -> Unit, onDone: () -> Unit) {
+    CompiledSourceBrowserPage(request, request.name, { AppGraph.openCompiledSourceBrowser(request) }, onDismiss, onDone)
+}
+
+@Composable
+private fun CompiledSourceBrowserPage(key: Any, name: String, open: suspend () -> CompiledSourceBrowserVisit,
+    onDismiss: () -> Unit, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var visit by remember { mutableStateOf<CompiledSourceBrowserVisit?>(null) }
     var loading by remember { mutableStateOf(true) }
     var closing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var opening by remember { mutableStateOf<Job?>(null) }
     val lifecycle = LocalView.current.findViewTreeLifecycleOwner()?.lifecycle
     var foreground by remember { mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false) }
     DisposableEffect(lifecycle) {
@@ -41,39 +55,51 @@ internal fun CompiledSourceBrowserDialog(source: CompiledSourceInventory, onDism
             visit?.let { owned -> AppGraph.cleanupNativeSources { owned.closeAndJoin() } }
         }
     }
-    LaunchedEffect(source, foreground) {
-        if (!foreground) return@LaunchedEffect
+    LaunchedEffect(key, foreground) {
+        if (!foreground || closing) return@LaunchedEffect
+        val job = currentCoroutineContext().job
+        opening?.takeIf { it !== job }?.cancelAndJoin()
+        opening = job
         loading = true
         try {
             visit?.closeAndJoin(); visit = null
-            visit = AppGraph.openCompiledSourceBrowser(source)
+            visit = open()
         }
+        catch (_: SourceBrowserRequestExpired) { message = "This verification request expired. Close and retry the source." }
         catch (_: TimeoutCancellationException) { message = "The source website timed out. Close and try again." }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: LinkageError) { message = "This source browser is unavailable on this device's WebView." }
         catch (_: Exception) { message = "The source website could not be opened. Private browser support in Android WebView is required." }
-        finally { loading = false }
+        finally { if (opening === job) { opening = null; loading = false } }
     }
-    fun leave() {
+    fun leave(done: Boolean) {
         if (closing) return
+        if (done && visit?.state?.value?.let { it.ready && !it.closed } != true) return
         closing = true
         scope.launch {
-            try { visit?.closeAndJoin(); onDismiss() }
+            try {
+                opening?.cancelAndJoin()
+                visit?.closeAndJoin()
+                if (done) onDone() else onDismiss()
+            }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { message = "The source session could not be confirmed. Close this page and retry the source." }
+            catch (_: Exception) {
+                if (!done) onDismiss()
+                else message = "The source session could not be confirmed. Close this page and retry the source."
+            }
             finally { closing = false }
         }
     }
-    MidnightPage(onDismiss = ::leave) {
-        Text(source.source.name, style = MaterialTheme.typography.headlineSmall)
+    val browserState = visit?.state?.collectAsState()?.value
+    MidnightPage(onDismiss = { leave(false) }) {
+        Text(name, style = MaterialTheme.typography.headlineSmall)
         Text("Sign in or complete the source's verification, then return to browsing.")
         if (loading || closing) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { MidnightInlineNotice(it) }
         visit?.let { owned ->
-            val state by owned.state.collectAsState()
             Text(owned.host, style = MaterialTheme.typography.bodySmall)
-            state.message?.let { MidnightInlineNotice(it) }
-            if (state.ready && !state.closed) {
+            browserState?.message?.let { MidnightInlineNotice(it) }
+            if (browserState?.let { it.ready && !it.closed } == true) {
                 AndroidView(factory = { context -> android.widget.FrameLayout(context).apply {
                     if (!owned.state.value.closed) addView(owned.view, android.widget.FrameLayout.LayoutParams(
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
@@ -83,7 +109,7 @@ internal fun CompiledSourceBrowserDialog(source: CompiledSourceInventory, onDism
                 }, enabled = !closing)
             } else Text("Source website closed.")
         }
-        MidnightFilledAction("Done", ::leave, enabled = !loading && !closing)
-        if (message != null) MidnightQuietAction("Close", onDismiss, enabled = !closing)
+        MidnightFilledAction("Done", { leave(true) }, enabled = !loading && !closing && browserState?.let { it.ready && !it.closed } == true)
+        MidnightQuietAction("Cancel", { leave(false) }, enabled = !closing)
     }
 }

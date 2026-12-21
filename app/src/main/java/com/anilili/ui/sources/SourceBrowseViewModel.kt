@@ -64,6 +64,7 @@ internal data class SourceBrowseState(
     val filterOptions: SourceCatalogFilters? = null,
     val filters: SourceCatalogFilterSelection? = null,
     val filtersLoading: Boolean = false,
+    val browserRequest: CompiledBrowserRequest? = null,
 )
 
 internal data class SourceTitleAudioChoice(val category: String, val label: String, val count: Long)
@@ -107,6 +108,9 @@ internal class SourceBrowseViewModel(private val owner: String,
     private var filterGeneration = 0L
     private var generation = 0L
     private var resultStamp: Pair<String?, Long>? = null
+    private class BrowserPending(val request: CompiledBrowserRequest, val number: Long, val stamp: Pair<String?, Long>,
+        val retry: () -> Unit, val filters: SourceFilterRetry?, val query: String, val filterNumber: Long?, val account: AccountScope)
+    private var browserPending: BrowserPending? = null
     private val route = "source-browse:$owner"
     private val progress = AppGraph.sourceNovelProgress
     private val imageProgress = AppGraph.sourceImageProgress
@@ -157,7 +161,30 @@ internal class SourceBrowseViewModel(private val owner: String,
             combine(visible, invalidations, accounts) { active, _, account -> active to account }.collect { (active, account) ->
                 if (active) {
                     if (initialAccount != null && account != initialAccount) stop()
-                    else restoreOrRefresh()
+                    else {
+                        val pending = browserPending
+                        if (pending == null) restoreOrRefresh()
+                        else if (pending.account != account) stop()
+                        else try {
+                            // Unrelated repository/cache updates must not dismiss a user's login.
+                            // Normal controller admission is intentionally frozen by this browser.
+                            pending.request.requireFresh()
+                            pending.request.requireOriginal(requireNotNull(AppGraph.compiledSources.load(
+                                pending.request.authority.profileId, owner)))
+                            check(SettingsStore.isExtensionSourceEnabled(owner))
+                        } catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) {
+                            dismissBrowserRequest(pending.request)
+                            if (pending.request.authority.profileId != (Profiles.activeId.value ?: "default")) stop()
+                            else {
+                                generation++; work?.cancel(); resultStamp = null
+                                filterGeneration++; filterWork?.cancel(); closeFilters()
+                                val before = _state.value
+                                _state.value = SourceBrowseState(query = before.query, filters = before.filters,
+                                    message = "This source changed. Refresh it and review filters before continuing.")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -222,6 +249,7 @@ internal class SourceBrowseViewModel(private val owner: String,
     fun show() { visible.value = true }
     fun retryVideo() { if (visible.value && !_state.value.busy) restoreOrRefresh() }
     fun stop(keepVideo: Boolean = false) {
+        browserPending = null
         videoProgress.cancelResolution(owner, route)
         captureVideoPosition()
         flushProgress()
@@ -239,7 +267,7 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
     fun loadFilters() {
         if (!visible.value) return
-        val request = ++filterGeneration; val snapshot = stamp()
+        val request = ++filterGeneration; val snapshot = stamp(); val browseNumber = generation
         fun currentFilter() = visible.value && filterGeneration == request && stamp() == snapshot
         filterWork?.cancel()
         val previousDraft = _state.value.filterOptions?.takeIf { it !== _state.value.filters?.snapshot }
@@ -258,6 +286,8 @@ internal class SourceBrowseViewModel(private val owner: String,
                     if (previous !== _state.value.filters?.snapshot) previous?.close()
                     _state.update { it.copy(filterOptions = pending) }; pending = null
                 }
+            } catch (required: SourceBrowserActionRequired) {
+                if (currentFilter()) offerBrowser(required.request, browseNumber, snapshot, ::loadFilters, request)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (currentFilter()) _state.update { it.copy(message = "Source filters could not be loaded. Reload options or clear the applied filters.") } }
             finally {
@@ -284,15 +314,18 @@ internal class SourceBrowseViewModel(private val owner: String,
         closeFilters(); _state.update { it.copy(filters = null, filterOptions = null) }; refresh()
     }
 
-    private fun launch(failure: String, keepVideoResolution: Boolean = false, operation: suspend (Long, Pair<String?, Long>) -> Unit) {
+    private fun launch(failure: String, keepVideoResolution: Boolean = false, retry: (() -> Unit)? = null,
+        operation: suspend (Long, Pair<String?, Long>) -> Unit) {
         if (!visible.value) return
         val number = ++generation
         val snapshot = stamp()
+        browserPending = null
         if (!keepVideoResolution) videoProgress.cancelResolution(owner, route)
         work?.cancel()
-        _state.update { it.copy(busy = true, message = null) }
+        _state.update { it.copy(busy = true, message = null, browserRequest = null) }
         work = viewModelScope.launch {
             try { initialAccount?.let { AppGraph.requireReadingAccount(it) }; operation(number, snapshot) }
+            catch (required: SourceBrowserActionRequired) { offerBrowser(required.request, number, snapshot, retry) }
             catch (_: TimeoutCancellationException) { if (current(number, snapshot)) _state.update { it.copy(message = failure) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (current(number, snapshot)) _state.update { it.copy(message = failure) } }
@@ -301,11 +334,102 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
     private fun current(number: Long, snapshot: Pair<String?, Long>) = visible.value && generation == number && stamp() == snapshot
 
+    private suspend fun offerBrowser(request: CompiledBrowserRequest, number: Long, snapshot: Pair<String?, Long>, retry: (() -> Unit)?,
+        filterNumber: Long? = null, retainedFilters: SourceFilterRetry? = null, originalQuery: String = _state.value.submittedQuery,
+        retainedAccount: AccountScope? = null) {
+        if (!current(number, snapshot) || filterNumber != null && filterGeneration != filterNumber) return
+        val before = _state.value
+        if (retry == null || before.imageReader != null || before.reader != null || before.video != null) {
+            _state.update { it.copy(message = "This source needs verification. Open its website from Sources, then retry this action.") }
+            return
+        }
+        try {
+            request.requireFresh(); AppGraph.sourceSessions.requireCurrent(request.authority)
+            val account = retainedAccount ?: initialAccount ?: AppGraph.mediaDatabase.accountScope(request.authority.profileId)
+            check(account.profileId == request.authority.profileId); AppGraph.requireReadingAccount(account)
+            val filters = retainedFilters ?: before.filters?.let { SourceFilterRetry.capture(it) }
+            if (!current(number, snapshot) || filterNumber != null && filterGeneration != filterNumber) return
+            AppGraph.requireReadingAccount(account)
+            browserPending = BrowserPending(request, number, snapshot, retry, filters, originalQuery, filterNumber, account)
+            _state.update { it.copy(browserRequest = request, message = "This source needs sign-in or verification before continuing.") }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (current(number, snapshot)) _state.update { it.copy(message = "The source changed before verification could open. Refresh and try again.") }
+        }
+    }
+
+    fun dismissBrowserRequest(request: CompiledBrowserRequest) {
+        if (browserPending?.request !== request) return
+        browserPending = null
+        _state.update { it.copy(browserRequest = null, message = "Source verification canceled. Retry when you are ready.") }
+    }
+
+    fun beginBrowserRequest(request: CompiledBrowserRequest): Boolean {
+        val pending = browserPending?.takeIf { it.request === request } ?: return false
+        if (!current(pending.number, pending.stamp) || pending.filterNumber != null && pending.filterNumber != filterGeneration) {
+            dismissBrowserRequest(request); return false
+        }
+        // The user has handed off the options dialog. Its disposal/cancellation cannot retire
+        // the independent browser action; new catalogue work still changes the main generation.
+        browserPending = BrowserPending(pending.request, pending.number, pending.stamp, pending.retry, pending.filters,
+            pending.query, null, pending.account)
+        filterGeneration++; filterWork?.cancel(); filterWork = null
+        _state.update { it.copy(filtersLoading = false) }
+        return true
+    }
+
+    /** Browser cleanup has completed before this callback. Never revive its retired filter window. */
+    fun browserClosed(request: CompiledBrowserRequest, retry: Boolean) {
+        val pending = browserPending?.takeIf { it.request === request } ?: return
+        if (!current(pending.number, pending.stamp) || pending.filterNumber != null && pending.filterNumber != filterGeneration) {
+            dismissBrowserRequest(request); return
+        }
+        browserPending = null
+        val number = ++generation; val snapshot = stamp()
+        work?.cancel()
+        _state.update { it.copy(browserRequest = null, filterOptions = null, busy = true, message = null, more = false, continuation = null) }
+        work = viewModelScope.launch {
+            var options: SourceCatalogFilters? = null
+            try {
+                AppGraph.requireReadingAccount(pending.account)
+                request.requireFresh(); AppGraph.sourceSessions.requireCurrent(request.authority)
+                if (pending.filters != null) {
+                    options = catalogue.filters(owner, "$route:filters", snapshot.first ?: "default")
+                    val applied = pending.filters.restore(requireNotNull(options), pending.query)
+                    AppGraph.sourceSessions.requireCurrent(request.authority)
+                    if (!current(number, snapshot)) return@launch
+                    _state.update { it.copy(filters = applied) }; options = null
+                }
+                AppGraph.requireReadingAccount(pending.account)
+                AppGraph.sourceSessions.requireCurrent(request.authority)
+                if (!current(number, snapshot)) return@launch
+                _state.update { it.copy(busy = false, message = if (retry) null else "Source verification closed. Refresh to continue browsing.") }
+                if (retry) pending.retry()
+            } catch (required: SourceBrowserActionRequired) {
+                if (retry) offerBrowser(required.request, number, snapshot, pending.retry, retainedFilters = pending.filters,
+                    originalQuery = pending.query, retainedAccount = pending.account)
+                else if (current(number, snapshot)) _state.update { it.copy(message = "Source verification canceled. Reload filters when you are ready.") }
+            } catch (_: SourceFilterRetryChanged) {
+                if (current(number, snapshot)) {
+                    val fresh = options
+                    _state.update { it.copy(filterOptions = fresh, message = "Source filters changed. Open Filters to review your selections before retrying.") }
+                    options = null
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (current(number, snapshot)) _state.update { it.copy(message = "The source session changed or could not be confirmed. Refresh the source and review filters before retrying.") }
+            } finally {
+                withContext(NonCancellable) { options?.closeAndJoin() }
+                if (current(number, snapshot)) _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+
     fun refresh() { load(1, _state.value.query.trim()) }
-    fun openPastedLink() {
+    fun openPastedLink() = openPastedLink(_state.value.query.trim())
+    private fun openPastedLink(url: String) {
         if (_state.value.busy) return
-        val url = _state.value.query.trim()
-        launch("This link could not be verified in the selected source. Search for the title here instead.") { epoch, snapshot ->
+        launch("This link could not be verified in the selected source. Search for the title here instead.", retry = { openPastedLink(url) }) { epoch, snapshot ->
             if (!saveBeforeNavigation(epoch, snapshot)) return@launch
             val item = catalogue.selectedLink(owner, route, url, snapshot.first ?: "default")
             if (!current(epoch, snapshot)) return@launch
@@ -340,7 +464,8 @@ internal class SourceBrowseViewModel(private val owner: String,
     private fun load(page: Int, query: String, sectionId: String? = _state.value.homeSection?.id) {
         val number = if (page > 1 && resultStamp != stamp()) 1 else page
         if (number == 1) captureVideoPosition()
-        launch("The catalogue could not be loaded. Refresh or return to Sources to review this package and its settings.") { epoch, snapshot ->
+        launch("The catalogue could not be loaded. Refresh or return to Sources to review this package and its settings.",
+            retry = { load(1, query, sectionId) }) { epoch, snapshot ->
             if (number == 1) {
                 if (!saveBeforeNavigation(epoch, snapshot)) return@launch
                 _state.value.video?.let { videoProgress.release(it) }
@@ -376,7 +501,8 @@ internal class SourceBrowseViewModel(private val owner: String,
     fun select(item: SourceMediaItem, resumeUnitId: String? = null) {
         if (resultStamp != stamp()) { refresh(); return }
         _state.update { it.copy(detailsOpen = true, detail = null, units = null) }
-        launch("Details could not be loaded. Return to the results or refresh the source catalogue.") { epoch, snapshot ->
+        launch("Details could not be loaded. Return to the results or refresh the source catalogue.",
+            retry = { select(item, resumeUnitId) }) { epoch, snapshot ->
             val category = if (SettingsStore.preferDub.value) "dub" else "sub"
             val detail = catalogue.detail(owner, route, item, category)
             check(!SettingsStore.hideAdultContent.value || detail.item.isAdult == false)
@@ -415,7 +541,10 @@ internal class SourceBrowseViewModel(private val owner: String,
     }
     fun chapters() {
         val item = _state.value.detail?.item ?: return
-        launch("The source's chapter or episode list could not be loaded.") { epoch, snapshot ->
+        loadChapters(item)
+    }
+    private fun loadChapters(item: SourceMediaItem) {
+        launch("The source's chapter or episode list could not be loaded.", retry = { loadChapters(item) }) { epoch, snapshot ->
             val units = catalogue.units(owner, route, item, _state.value.sourceAudioCategory(SettingsStore.preferDub.value))
             if (current(epoch, snapshot)) _state.update { it.copy(units = units) }
         }

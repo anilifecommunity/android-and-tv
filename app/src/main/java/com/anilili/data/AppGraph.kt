@@ -339,7 +339,22 @@ object AppGraph {
         try {
             val installed = requireNotNull(compiledSources.load(original.profileId, original.source.ownerKey))
             check(installed.installation == original.installation && SettingsStore.isExtensionSourceEnabled(original.source.ownerKey))
-            return compiledSources.openBrowser(installed, sourceSessions::retainCompiledBrowser, admission::release)
+            return compiledSources.openBrowser(installed, sourceSessions::retainCompiledBrowser, release = admission::release)
+        } catch (failure: Throwable) { withContext(NonCancellable) { admission.release() }; throw failure }
+    }
+    internal suspend fun openCompiledSourceBrowser(request: com.anilili.data.extensions.CompiledBrowserRequest): com.anilili.data.extensions.CompiledSourceBrowserVisit {
+        sourceSessions.compiledBrowserTarget(request)
+        withContext(Dispatchers.Main.immediate) {
+            check(request.authority.profileId == (Profiles.activeId.value ?: "default"))
+            if (sourceVideoPlaybackHolder.isInitialized()) sourceVideoPlayback.quiesceForSettings()
+            com.anilili.data.reading.ReadingProgressWriters.process.flushAll()
+        }
+        val admission = sourceSessions.freezeForSettings()
+        try {
+            val installed = requireNotNull(compiledSources.load(request.authority.profileId, request.authority.installation.ownerKey))
+            request.requireOriginal(installed)
+            check(SettingsStore.isExtensionSourceEnabled(installed.source.ownerKey))
+            return compiledSources.openBrowser(installed, sourceSessions::retainCompiledBrowser, request.privateUrl, admission::release)
         } catch (failure: Throwable) { withContext(NonCancellable) { admission.release() }; throw failure }
     }
     internal suspend fun openCompiledSourceSettings(original: CompiledSourceInventory): CompiledSourceSettingsVisit {

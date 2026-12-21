@@ -48,7 +48,18 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
     var downloadPicker by remember(state.detail?.item) { mutableStateOf(false) }
     var homePicker by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
-    if (filtersOpen) SourceFiltersDialog(state.filterOptions, state.filters, state.query.trim(), state.filtersLoading, state.message,
+    val browserRequest = state.browserRequest
+    var browserOpen by remember(browserRequest) { mutableStateOf(false) }
+    LaunchedEffect(browserRequest) { if (browserRequest != null) filtersOpen = false }
+    if (browserRequest != null) {
+        if (browserOpen) CompiledSourceBrowserDialog(browserRequest,
+            onDismiss = { browserOpen = false; vm.browserClosed(browserRequest, false) },
+            onDone = { browserOpen = false; vm.browserClosed(browserRequest, true) })
+        else MidnightConfirmDialog(onDismiss = { vm.dismissBrowserRequest(browserRequest) }, kicker = "Source verification",
+            title = browserRequest.name, body = "This source needs you to sign in or finish verification. Open its private website, then choose Done to retry your request.",
+            confirmText = "Open source website", onConfirm = { browserOpen = vm.beginBrowserRequest(browserRequest) })
+    }
+    if (filtersOpen && browserRequest == null) SourceFiltersDialog(state.filterOptions, state.filters, state.query.trim(), state.filtersLoading, state.message,
         onDismiss = { filtersOpen = false; vm.dismissFilters() }, onApply = vm::applyFilters,
         onReload = vm::loadFilters, onClear = vm::clearFilters)
     val resultsScroll = rememberLazyListState()

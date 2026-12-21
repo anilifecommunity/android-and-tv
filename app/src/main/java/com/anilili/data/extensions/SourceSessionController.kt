@@ -142,6 +142,12 @@ internal class SourceSessionController(
 
     suspend fun requireCurrent(result: SourceCallResult) = requireCurrent(result.resources)
 
+    suspend fun compiledBrowserTarget(request: CompiledBrowserRequest): CompiledInstalledSource {
+        request.requireFresh(); requireCurrent(request.authority)
+        return requireNotNull(compiledRuntime?.load(request.authority.profileId, request.authority.installation.ownerKey))
+            .also { request.requireOriginal(it); requireCurrent(request.authority) }
+    }
+
     /** The existing exclusive settings admission owns visible source-browser work too. */
     suspend fun retainCompiledBrowser(visit: CompiledSourceBrowserVisit) = mutex.withLock {
         val token = requireNotNull(settingsOwner) { "Source browser needs exclusive admission" }
@@ -353,10 +359,17 @@ internal class SourceSessionController(
                                 return result
                             }
                             val session = requireNotNull(entry.session)
-                            if (onVideo == null) accept(session.invokeFiltered(method, arguments, timeoutMillis, filters)) else {
+                            try { if (onVideo == null) accept(session.invokeFiltered(method, arguments, timeoutMillis, filters)) else {
                                 var last: SourceCallResult? = null
                                 session.observeVideo(arguments, timeoutMillis).collect { last = accept(it) }
                                 requireNotNull(last) { "Source resolver returned no snapshot" }
+                            } } catch (failure: KotatsuBrowserRequired) {
+                                val compiledSource = installed.compiled
+                                if (background || compiledSource == null || failure.purpose != KotatsuBrowserPurpose.ACTION) throw failure
+                                val authority = SourceResourceAuthority(installed.installation, request.key.first,
+                                    installed.authoritySha256, binding.configuration)
+                                requireCurrent(authority)
+                                throw SourceBrowserActionRequired(CompiledBrowserRequest.issue(compiledSource, authority, failure, method))
                             }
                         }
                     }
