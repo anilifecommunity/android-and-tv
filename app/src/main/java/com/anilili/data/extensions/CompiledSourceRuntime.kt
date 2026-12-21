@@ -27,6 +27,12 @@ internal class CompiledInstalledSource(val profileId: String, val source: Kotats
     override fun toString() = "CompiledInstalledSource"
 }
 
+/** Public inventory plus original-profile decision; no private configuration or SDK context. */
+internal class CompiledSourceInventory(val profileId: String, val source: KotatsuSourceDescription, val choice: CompiledSourceChoice) {
+    val installation = if (choice.installed && !source.metadata.broken) compiledInstallation(source, choice) else null
+    override fun toString() = "CompiledSourceInventory"
+}
+
 internal class CompiledSourceRuntime(private val preferences: NativeSourcePreferences,
     inventory: () -> KotatsuBundledInventory,
     private val choices: suspend (String) -> CompiledSourceChoices,
@@ -43,16 +49,18 @@ internal class CompiledSourceRuntime(private val preferences: NativeSourcePrefer
     private var catalogue: KotatsuCompiledCatalog? = null
     val configurationChanges get() = preferences.configurationChanges
 
-    suspend fun installedSources(profile: String): List<InstalledExtensionSource> = withContext(Dispatchers.IO) {
+    suspend fun inventory(profile: String): List<CompiledSourceInventory> = withContext(Dispatchers.IO) {
         check(profile == profileId()) { "Compiled source profile changed" }
         val decisions = choices(profile)
-        val sources = descriptions.values.filter { !it.metadata.broken && decisions.choice(it.ownerKey).installed }.map { source ->
+        val sources = descriptions.values.map { source ->
             // Inventory reads no private source settings and constructs no parser/context.
-            compiledInstallation(source, decisions.choice(source.ownerKey))
+            CompiledSourceInventory(profile, source, decisions.choice(source.ownerKey))
         }
         check(profile == profileId()) { "Compiled source profile changed" }
         sources
     }
+
+    suspend fun installedSources(profile: String): List<InstalledExtensionSource> = inventory(profile).mapNotNull { it.installation }
 
     suspend fun load(profile: String, owner: String): CompiledInstalledSource? = withContext(Dispatchers.IO) {
         check(profile == profileId()) { "Compiled source profile changed" }

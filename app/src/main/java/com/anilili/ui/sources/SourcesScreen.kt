@@ -61,6 +61,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     var removingNativePackage by remember { mutableStateOf<NativeParentState?>(null) }
     var install by remember { mutableStateOf<SourceOffer?>(null) }
     var removing by remember { mutableStateOf<InstalledExtensionSource?>(null) }
+    var removingCompiled by remember { mutableStateOf<SourceInventoryItem?>(null) }
     var configuring by remember { mutableStateOf<InstalledExtensionSource?>(null) }
     var browsingOwner by rememberSaveable { mutableStateOf<String?>(null) }
     val browsing = state.items.firstNotNullOfOrNull { it.installation?.takeIf { source -> source.ownerKey == browsingOwner } }
@@ -113,12 +114,15 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                     val enabled = if (item.builtIn != null) item.builtIn !in disabledBuiltIns else choices?.disabled?.contains(item.key) == false
                     val installed = item.installation
                     val native = item.native
+                    val compiled = item.compiled
                     MidnightSettingSwitchRow(item.name, checked = enabled && (item.builtIn != null || installed != null),
                         onCheckedChange = { vm.enabled(item, it) }, enabled = choices != null && item.key !in busy && (item.builtIn != null || installed != null),
                         description = when {
                             item.builtIn != null -> "Built-in source"
                             native != null && item.nativeAlternatives.isNotEmpty() -> "Chosen origin · ${native.source.version} · ${item.nativeAlternatives.size + 1} grouped offers"
                             native != null -> "Installed native ${native.source.version}"
+                            compiled?.source?.metadata?.broken == true -> "Marked unavailable by its source catalogue"
+                            compiled != null -> if (installed != null) "Bundled Comics source · ${compiled.source.version}" else "Removed bundled source"
                             installed != null && item.offers.isEmpty() -> "Installed ${installed.version} · repository metadata unavailable"
                             installed != null -> "Installed ${installed.version}"
                             else -> "Available to install"
@@ -127,17 +131,20 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             MidnightQuietAction("Prefer", { vm.prefer(item) }, enabled = enabled && item.key !in busy)
                             if (installed != null) MidnightQuietAction("Remove", {
-                                if (native != null) removingNativePackage = native.parent else removing = installed
+                                if (native != null) removingNativePackage = native.parent
+                                else if (compiled != null) removingCompiled = item else removing = installed
                             }, enabled = item.key !in busy)
                         }
                     }
+                    if (compiled != null && installed == null && !compiled.source.metadata.broken)
+                        MidnightQuietAction("Restore source", { vm.setCompiledInstalled(item, true) }, enabled = item.key !in busy)
                     if (installed != null) {
                         MidnightQuietAction("Browse", { browsingOwner = installed.ownerKey }, enabled = enabled && item.key !in busy)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             MidnightQuietAction("Check runtime", { vm.checkRuntime(item) }, enabled = enabled && item.key !in busy)
                             if (native != null) {
                                 if ("settings" in native.source.capabilities) MidnightQuietAction("Settings", { vm.openNativeSettings(native, context::startActivity) }, enabled = item.key !in busy)
-                            } else MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
+                            } else if (compiled == null) MidnightQuietAction("Settings", { configuring = installed }, enabled = enabled && item.key !in busy)
                             if (installed.previousEntrySha256 != null) MidnightQuietAction("Roll back", { vm.rollback(installed) }, enabled = item.key !in busy)
                         }
                     }
@@ -284,6 +291,9 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
     removing?.let { source -> MidnightConfirmDialog(onDismiss = { removing = null }, kicker = "Source package", title = "Remove this source?",
         body = "The installed package is removed. Library entries, reading/watch progress, downloads and source choices are preserved.",
         confirmText = "Remove", onConfirm = { removing = null; vm.uninstall(source) }) }
+    removingCompiled?.let { item -> MidnightConfirmDialog(onDismiss = { removingCompiled = null }, kicker = "Bundled source", title = "Remove this source?",
+        body = "The source is removed from this profile. Saved titles, reading progress, downloads and source settings are preserved. You can restore it in Sources.",
+        confirmText = "Remove", onConfirm = { removingCompiled = null; vm.setCompiledInstalled(item, false) }) }
     removingRepository?.let { repository -> MidnightConfirmDialog(onDismiss = { removingRepository = null }, kicker = "Repository", title = "Remove ${repository.displayName}?",
         body = "Installed packages and saved media remain. Trust and rollback history are retained if you add this repository again.",
         confirmText = "Remove", onConfirm = { removingRepository = null; vm.remove(repository) }) }

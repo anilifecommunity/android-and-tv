@@ -45,7 +45,8 @@ internal class SourcesViewModel(
         }
         viewModelScope.launch {
             SettingsStore.awaitLoaded()
-            combine(registry.changes, SettingsStore.hideAdultContent, Profiles.activeId) { _, _, profile -> profile ?: "default" }.collectLatest { profile ->
+            combine(registry.changes, SettingsStore.hideAdultContent, Profiles.activeId, SettingsStore.compiledSourceChoices,
+                AppGraph.nativeSourcePreferences.configurationChanges) { _, _, profile, _, _ -> profile ?: "default" }.collectLatest { profile ->
                 _state.update { if (it.profileId != profile) SourcesState(profileId = profile) else it }
                 withContext(Dispatchers.IO) {
                     try {
@@ -55,6 +56,7 @@ internal class SourcesViewModel(
                         val installed = registry.installedSources()
                         val aliases = registry.reviewedSourceAliases()
                         val native = AppGraph.nativePackages.installedSources(profile)
+                        val compiled = AppGraph.compiledSources.inventory(profile)
                         val nativeAliases = AppGraph.nativePackages.reviewedSourceAliases(profile)
                         verified.keys.retainAll(repositories.map { it.trust.baseUrl }.toSet())
                         var failed = false
@@ -71,9 +73,9 @@ internal class SourcesViewModel(
                         check((Profiles.activeId.value ?: "default") == profile)
                         val now = System.currentTimeMillis() / 1000
                         val feeds = verified.values.map { it.copy(stale = it.feed.expiresAt <= now || it.feed.state.issuedAt > now + 300) }
-                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value, native, nativeAliases)
+                        val items = sourceInventory(feeds, installed, aliases, SettingsStore.hideAdultContent.value, native, nativeAliases, compiled)
                         _state.update { it.copy(items = items, repositories = repositories, nativeRepositories = nativeRepositories, comicsRepositories = comicsRepositories,
-                            inventoryRevision = registry.changes.value, loading = false,
+                            inventoryRevision = it.inventoryRevision + 1, loading = false,
                             message = if (failed) "Some repository metadata could not be verified. Refresh its repository to recover." else it.message) }
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) {
@@ -98,6 +100,13 @@ internal class SourcesViewModel(
     }
 
     fun clearMessage() { _state.update { it.copy(message = null) } }
+
+    fun setCompiledInstalled(item: SourceInventoryItem, installed: Boolean) = action(item.key,
+        "Source choice changed or could not be saved. Your saved media and previous choice are preserved.") {
+        val original = requireNotNull(item.compiled)
+        check(!original.source.metadata.broken)
+        SettingsStore.setCompiledSourceInstalled(item.key, installed, original.choice.lifecycle, original.profileId)
+    }
 
     suspend fun reviewNativeRepository(address: String) = nativeInventory.review(address)
     suspend fun nativeOffers(address: String, offset: Int) = registry.cloudStreamOffers(address, offset)

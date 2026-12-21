@@ -36,6 +36,8 @@ import com.anilili.data.extensions.MihonPluginLoader
 import com.anilili.data.extensions.MihonArchiveInspector
 import com.anilili.data.extensions.NativeSettingsBroker
 import com.anilili.data.extensions.NativeSourceRuntime
+import com.anilili.data.extensions.CompiledSourceRuntime
+import com.anilili.data.extensions.KotatsuBundledInventory
 import com.anilili.data.profiles.Profiles
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.MediaDatabase
@@ -208,7 +210,7 @@ object AppGraph {
     internal val sourceCatalog by lazy { SourceCatalogRepository(sourceSessions) }
     internal val sourceImages by lazy {
         SourceImageRepository(applicationContext, hasConservativeMemoryBudget(applicationContext), sourceSessions::requireCurrent,
-            nativeContext = sourceSessions::nativeResourceContext)
+            nativeContext = sourceSessions::nativeResourceContext, managedArtwork = sourceSessions::copyManagedArtwork)
     }
     private val readingScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     internal val readingDownloads by lazy { ReadingDownloadStore(mediaDatabase) }
@@ -320,6 +322,9 @@ object AppGraph {
     }
     private val nativeSourceRuntime by lazy { NativeSourceRuntime(nativePackages, nativeSourcePreferences, nativeExtensionFiles,
         nativePluginLoader, mihonPluginLoader, MihonArchiveInspector(applicationContext)) }
+    internal val compiledSources by lazy { CompiledSourceRuntime(nativeSourcePreferences,
+        { KotatsuBundledInventory.read(applicationContext) }, SettingsStore::compiledChoicesForProfile,
+        { Profiles.activeId.value ?: "default" }, hasConservativeMemoryBudget(applicationContext)) }
     internal val nativeSettingsBroker by lazy {
         NativeSettingsBroker(applicationContext, nativePackages, nativeSourcePreferences, nativeExtensionFiles,
             sourceRegistry.changes, sourceProgressScope, quiesce = { installed ->
@@ -337,12 +342,14 @@ object AppGraph {
             profileId = { Profiles.activeId.value ?: "default" },
             isEnabled = SettingsStore::isExtensionSourceEnabled,
             settings = { SettingsStore.extensionSourceConfiguration(it.baseUrl, it.identity) },
-            preferenceChanges = merge(SettingsStore.extensionSourceChoices.map { Unit }, SettingsStore.extensionConfigurationRevision.map { Unit }),
+            preferenceChanges = merge(SettingsStore.extensionSourceChoices.map { Unit }, SettingsStore.extensionConfigurationRevision.map { Unit },
+                SettingsStore.compiledSourceChoices.map { Unit }),
             playing = PlaybackStatus.isPlaying,
             bootstrap = { withContext(Dispatchers.IO) {
                 applicationContext.assets.open("extensions/predecessor-bootstrap.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
             } },
             nativeRuntime = nativeSourceRuntime,
+            compiledRuntime = compiledSources,
         )
     }
     internal val sourceSessions by sourceSessionsHolder

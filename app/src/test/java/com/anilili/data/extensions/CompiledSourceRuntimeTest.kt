@@ -64,6 +64,10 @@ class CompiledSourceRuntimeTest {
         val sources = controller.installedSources(profile)
         assertEquals(983, sources.size)
         assertEquals(0, constructed.get())
+        val available = runtime.inventory(profile)
+        assertEquals(1376, available.size)
+        assertEquals(393, available.count { it.source.metadata.broken && it.installation == null })
+        assertEquals(0, constructed.get())
         val owner = metadata().ownerKey
         val catalogue = SourceCatalogRepository(controller)
         val first = catalogue.search(owner, "compiled-test", "query", 1, expectedProfile = profile)

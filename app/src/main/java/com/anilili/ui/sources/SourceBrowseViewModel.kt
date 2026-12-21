@@ -143,8 +143,9 @@ internal class SourceBrowseViewModel(private val owner: String,
         viewModelScope.launch {
             SettingsStore.awaitLoaded()
             val categoryAndVisibility = combine(SettingsStore.preferDub, SettingsStore.hideAdultContent) { _, _ -> Unit }
-            val invalidations = combine(AppGraph.sourceRegistry.changes, SettingsStore.extensionConfigurationRevision,
-                SettingsStore.extensionSourceChoices, categoryAndVisibility, Profiles.activeId) { _, _, _, _, _ -> Unit }
+            val invalidations = merge(combine(AppGraph.sourceRegistry.changes, SettingsStore.extensionConfigurationRevision,
+                SettingsStore.extensionSourceChoices, categoryAndVisibility, Profiles.activeId) { _, _, _, _, _ -> Unit },
+                SettingsStore.compiledSourceChoices.map { Unit }, AppGraph.nativeSourcePreferences.configurationChanges.map { Unit })
             val accounts = combine(AppGraph.mediaDatabase.changes, Profiles.activeId) { _, profile ->
                 AppGraph.mediaDatabase.accountScope(profile ?: "default")
             }.distinctUntilChanged()
