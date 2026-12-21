@@ -1312,6 +1312,8 @@ object SettingsStore {
 
     private val _extensionSourceChoices = MutableStateFlow<ExtensionSourceChoices?>(null)
     internal val extensionSourceChoices = _extensionSourceChoices.asStateFlow()
+    private val _compiledSourceChoices = MutableStateFlow<CompiledSourceChoices?>(null)
+    internal val compiledSourceChoices = _compiledSourceChoices.asStateFlow()
     private val _extensionConfigurationRevision = MutableStateFlow(0L)
     internal val extensionConfigurationRevision = _extensionConfigurationRevision.asStateFlow()
 
@@ -1895,6 +1897,7 @@ object SettingsStore {
         inherited -= CONTENT_STREAMING_KIND
         inherited -= CONTENT_COMIC_FORMAT
         inherited -= SOURCE_HOME_CHOICES
+        inherited -= COMPILED_SOURCE_CHOICES
         inherited -= CONTENT_MOVIES_TV_ENABLED
         inherited -= CONTENT_COMICS_ENABLED
         migrateLayoutPreferences(inherited)
@@ -2247,6 +2250,30 @@ object SettingsStore {
         return choices != null && ownerKey !in choices.disabled
     }
 
+    internal suspend fun compiledChoicesForProfile(expectedProfile: String): CompiledSourceChoices {
+        awaitLoaded()
+        check(expectedProfile == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Bundled source profile changed" }
+        val choices = requireNotNull(decodeCompiledSourceChoices(store.data.first()[COMPILED_SOURCE_CHOICES])) {
+            "Bundled source choices require recovery"
+        }
+        check(expectedProfile == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Bundled source profile changed" }
+        return choices
+    }
+
+    internal suspend fun setCompiledSourceInstalled(owner: String, installed: Boolean,
+        expectedLifecycle: Long, expectedProfile: String) {
+        require(EXTENSION_HASH.matches(owner))
+        awaitLoaded()
+        check(expectedProfile == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Bundled source profile changed" }
+        store.edit { prefs ->
+            check(expectedProfile == (com.anilili.data.profiles.Profiles.activeId.value ?: "default")) { "Bundled source profile changed" }
+            val before = requireNotNull(decodeCompiledSourceChoices(prefs[COMPILED_SOURCE_CHOICES])) {
+                "Bundled source choices require recovery"
+            }
+            prefs[COMPILED_SOURCE_CHOICES] = encodeCompiledSourceChoices(before.change(owner, installed, expectedLifecycle))
+        }
+    }
+
     internal suspend fun setExtensionSourceEnabled(ownerKey: String, enabled: Boolean) {
         require(EXTENSION_HASH.matches(ownerKey))
         awaitLoaded()
@@ -2268,6 +2295,7 @@ object SettingsStore {
 
     private fun applyExtensionSourceChoices(prefs: Preferences) {
         _extensionSourceChoices.value = decodeExtensionSourceChoices(prefs[EXTENSION_DISABLED_SOURCES], prefs[EXTENSION_SOURCE_PRIORITY])
+        _compiledSourceChoices.value = decodeCompiledSourceChoices(prefs[COMPILED_SOURCE_CHOICES])
     }
 
     /** The encrypted profile auth file follows Profiles' existing swap/restart boundary. */
@@ -2388,6 +2416,9 @@ object SettingsStore {
         BACKUP_STRING_KEYS.forEach { key -> values[key.name]?.let {
             require(it is JsonPrimitive && it.isString) { "Invalid backup text preference" }
         } }
+        values[COMPILED_SOURCE_CHOICES.name]?.let { value ->
+            require(decodeCompiledSourceChoices((value as JsonPrimitive).content) != null) { "Invalid bundled source choices" }
+        }
     }
 
     /** Unknown historical/future fields may be ignored on read, never staged as recovery credentials. */
@@ -2770,6 +2801,7 @@ object SettingsStore {
     private val SERVER_PRIORITY = stringPreferencesKey("server_priority")
     private val DISABLED_PROVIDERS = stringPreferencesKey("disabled_providers")
     private val EXTENSION_DISABLED_SOURCES = stringPreferencesKey("extension_disabled_sources_v1")
+    private val COMPILED_SOURCE_CHOICES = stringPreferencesKey("compiled_source_choices_v1")
     private val EXTENSION_SOURCE_PRIORITY = stringPreferencesKey("extension_source_priority_v1")
     private val HIDDEN_MAL_TAGS = stringPreferencesKey("hidden_mal_tags")
     private val PREFERRED_SOURCE_LANGUAGES = stringPreferencesKey("preferred_source_languages")
@@ -2943,6 +2975,7 @@ object SettingsStore {
         SERVER_PRIORITY,
         DISABLED_PROVIDERS,
         EXTENSION_DISABLED_SOURCES,
+        COMPILED_SOURCE_CHOICES,
         EXTENSION_SOURCE_PRIORITY,
         PREFERRED_SOURCE_LANGUAGES,
         // A decision about how the viewer wants a card to read, not an observation about this

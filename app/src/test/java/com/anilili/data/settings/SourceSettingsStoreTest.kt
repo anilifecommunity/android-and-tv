@@ -34,6 +34,37 @@ class SourceSettingsStoreTest {
         ReflectionHelpers.getStaticField<MutableStateFlow<Boolean>>(SettingsStore::class.java, "loaded").value = false
     }
 
+    @Test fun bundledSourceRemovalRestoreAndDisableRemainDurableIndependentAndRejectStaleWriters() = runBlocking<Unit> {
+        SettingsStore.init(RuntimeEnvironment.getApplication())
+        withTimeout(5000) { SettingsStore.awaitLoaded() }
+        val profile = com.anilili.data.profiles.Profiles.activeId.value ?: "default"
+        val owner = "a".repeat(64)
+        assertEquals(CompiledSourceChoice(), SettingsStore.compiledChoicesForProfile(profile).choice(owner))
+        SettingsStore.setCompiledSourceInstalled(owner, false, 1, profile)
+        val removed = SettingsStore.compiledChoicesForProfile(profile)
+        withTimeout(5000) { SettingsStore.compiledSourceChoices.first { it == removed } }
+        val backup = SettingsStore.backupSettings()
+        assertEquals(JsonPrimitive("$owner:0:2"), backup["compiled_source_choices_v1"])
+        SettingsStore.setExtensionSourceEnabled(owner, false)
+        SettingsStore.setCompiledSourceInstalled(owner, true, 2, profile)
+        assertEquals(CompiledSourceChoice(true, 3), SettingsStore.compiledChoicesForProfile(profile).choice(owner))
+        assertFalse(SettingsStore.isExtensionSourceEnabled(owner))
+        assertTrue(runCatching { SettingsStore.setCompiledSourceInstalled(owner, false, 2, profile) }.isFailure)
+        assertTrue(runCatching { SettingsStore.setCompiledSourceInstalled(owner, false, 3, "retired-$profile") }.isFailure)
+        val original = ReflectionHelpers.getStaticField<DataStore<Preferences>>(SettingsStore::class.java, "store")
+        val failing = object : DataStore<Preferences> by original {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences = throw java.io.IOException("fixture")
+        }
+        ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", failing)
+        try { assertTrue(runCatching { SettingsStore.setCompiledSourceInstalled(owner, false, 3, profile) }.isFailure) }
+        finally { ReflectionHelpers.setStaticField(SettingsStore::class.java, "store", original) }
+        assertEquals(CompiledSourceChoice(true, 3), SettingsStore.compiledChoicesForProfile(profile).choice(owner))
+        SettingsStore.restoreSettings(backup)
+        assertEquals(CompiledSourceChoice(false, 2), SettingsStore.compiledChoicesForProfile(profile).choice(owner))
+        assertTrue(runCatching { SettingsStore.restoreSettings(buildJsonObject { put("compiled_source_choices_v1", "corrupt") }) }.isFailure)
+        assertEquals(CompiledSourceChoice(false, 2), SettingsStore.compiledChoicesForProfile(profile).choice(owner))
+    }
+
     @Test fun homeCatalogueIsIndependentPerModeDurableRestorableAndRejectsStaleProfilesAndFailedWrites() = runBlocking<Unit> {
         SettingsStore.init(RuntimeEnvironment.getApplication())
         withTimeout(5000) { SettingsStore.awaitLoaded() }

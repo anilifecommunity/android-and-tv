@@ -110,11 +110,13 @@ class LibraryPreferencesTest {
         val format = stringPreferencesKey("content_comic_format")
         val moviesEnabled = booleanPreferencesKey("content_movies_tv_enabled")
         val comicsEnabled = booleanPreferencesKey("content_comics_enabled")
+        val compiled = stringPreferencesKey("compiled_source_choices_v1")
         source.sink().buffer().use {
             PreferencesSerializer.writeTo(mutablePreferencesOf(
                 layout to "cinema", migration to 1, views to "", hiddenLists to "favorites",
                 accent to "purple", skip to false, mode to "comics", streaming to "TV", format to "MANHWA",
                 moviesEnabled to true, comicsEnabled to true,
+                compiled to ("a".repeat(64) + ":0:2"),
             ), it)
         }
         val original = source.readBytes()
@@ -128,6 +130,7 @@ class LibraryPreferencesTest {
         assertNull(seeded[streaming])
         assertNull(seeded[format])
         assertNull(seeded[moviesEnabled]); assertNull(seeded[comicsEnabled])
+        assertNull(seeded[compiled])
         assertEquals("purple", seeded[accent])
         assertEquals(false, seeded[skip])
         assertArrayEquals(original, source.readBytes())
