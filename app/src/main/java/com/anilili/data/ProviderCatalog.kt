@@ -2,6 +2,7 @@ package com.anilili.data
 
 import com.anilili.data.model.Category
 import com.anilili.data.model.SourceVariant
+import com.anilili.data.remote.CommonsFilmProvider
 
 /**
  * Provider classification across both streaming backends:
@@ -199,6 +200,7 @@ object ProviderCatalog {
         // probe) on top of a Firebase bootstrap the first time, so it is placed late and left out of
         // the fast list until it has been measured on a device.
         "rift",
+        CommonsFilmProvider.KEY,
         // hstream (2026-10-03) sits with the other two adult servers, which every catalogue drops
         // while adult content is hidden. Its catalogue is the cached sitemap, so a lookup costs no
         // request once that is warm, and the stream is header-free DASH — see HStreamProvider.
@@ -229,6 +231,7 @@ object ProviderCatalog {
         "animeav1" to "Spanish",
         "kartoons" to "Hindi",
         "rift" to "Arabic",
+        CommonsFilmProvider.KEY to "Original (no captions)",
     )
 
     /**
@@ -296,14 +299,18 @@ object ProviderCatalog {
         if (hideAdult) anivexaProviders.filterNot(::isAdultOnly) else anivexaProviders
 
     /**
-     * [providers] without the servers the viewer switched off in Settings.
+     * [providers] without the servers the viewer switched off in Settings. For an episode lookup,
+     * drop archive misses before building either cache key or scheduling any catalogue work.
      *
      * [disabled] is passed in rather than read from the settings store so this file keeps deciding
      * only what a provider *is*, and so a caller has to name the set it is filtering against —
      * the same shape as [providersForCountry] and [anivexaProvidersFor] above.
      */
-    fun enabledProviders(providers: List<String>, disabled: Set<String>): List<String> =
-        if (disabled.isEmpty()) providers else providers.filterNot { it.lowercase() in disabled }
+    fun enabledProviders(providers: List<String>, disabled: Set<String>, anilistId: Int? = null): List<String> {
+        val excludeCommons = anilistId != null && !CommonsFilmProvider.carries(anilistId)
+        if (disabled.isEmpty() && !excludeCommons) return providers
+        return providers.filterNot { it.lowercase() in disabled || (excludeCommons && it == CommonsFilmProvider.KEY) }
+    }
 
     /**
      * A short, order-independent stamp of a provider list, for cache keys that are only valid for
@@ -446,7 +453,7 @@ object ProviderCatalog {
     // inside anikoto's 1.3s/2.4s. Its old exclusion was that every member here was awaited before
     // first paint; rows now reach the picker as each member answers, so a member only has to be
     // quick itself, not quicker than the rest.
-    val fastAnivexaProviders = listOf("anikoto", "anipm", "zoko")
+    val fastAnivexaProviders = listOf(CommonsFilmProvider.KEY, "anikoto", "anipm", "zoko")
 
     /**
      * Fast providers that are currently unreliable. They stay selectable and keep their place in
@@ -658,6 +665,7 @@ object ProviderCatalog {
         "hentaihaven" -> "Hentai Haven"
         "hstream" -> "HStream"
         "onepace" -> "One Pace"
+        CommonsFilmProvider.KEY -> "Wikimedia Commons (early films)"
         "uniquestream" -> "UniqueStream"
         else -> provider.replaceFirstChar { it.uppercase() }
     }

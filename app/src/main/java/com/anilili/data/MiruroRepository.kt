@@ -2275,6 +2275,7 @@ class MiruroRepository(
             ProviderCatalog.enabledProviders(
                 ProviderCatalog.anivexaProvidersFor(hideAdult),
                 SettingsStore.disabledProviders.value,
+                anilistId,
             ),
             seed?.countryOfOrigin,
         )
@@ -2354,6 +2355,7 @@ class MiruroRepository(
                     extraProviders.filter { it in ProviderCatalog.anivexaProviders }
                 ).distinct(),
             SettingsStore.disabledProviders.value,
+            anilistId,
         )
         if (providers.isEmpty()) return EpisodesResult(emptyList())
         val seed = runCatching { animeInfo(anilistId) }.getOrNull()

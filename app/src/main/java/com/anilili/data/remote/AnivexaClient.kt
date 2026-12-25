@@ -668,6 +668,7 @@ class AnivexaClient(
                 com.anilili.data.settings.SettingsStore.hideAdultContent.value,
             ),
             com.anilili.data.settings.SettingsStore.disabledProviders.value,
+            anilistId,
         ),
         providerTimeoutMs: Long = CATALOG_TIMEOUT_MS,
         // A viewer who asks for a refresh is nearly always telling us the answer we have is wrong:
@@ -871,6 +872,10 @@ class AnivexaClient(
             ?: error("Invalid native provider episode id: $episodeId")
         // Before the media lookup, which asks AniList about an id AniList has never heard of.
         if (request.provider == OnePaceProvider.PROVIDER) return onePace.sources(request.audio, request.episode)
+        if (request.provider == CommonsFilmProvider.KEY) {
+            require(seedMedia == null || seedMedia.id == request.anilistId) { "Mismatched Commons film" }
+            return CommonsFilmProvider.sources(request)
+        }
         seedMedia?.let { mediaCache[request.anilistId] = it }
         val media = media(request.anilistId)
         return when (request.provider) {
@@ -1170,6 +1175,7 @@ class AnivexaClient(
 
 
     private suspend fun providerAvailability(provider: String, media: Media, count: Int): EpisodeAvailability = when (provider) {
+        CommonsFilmProvider.KEY -> CommonsFilmProvider.episodeAvailability(media.id)
         "animepahe" -> pahe.episodeAvailability(media)
         "anidbapp" -> withAniDbPostId(media) {
             runInterruptible(Dispatchers.IO) { aniDbApp.episodeAvailability(media, count) }
