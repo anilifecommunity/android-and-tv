@@ -3,6 +3,8 @@ package com.anilili.ui.sources
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,16 +22,31 @@ internal fun AddNativeRepositoryDialog(vm: SourcesViewModel, onDismiss: () -> Un
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val state by vm.state.collectAsState()
+    fun selectAddress(value: String) {
+        address = value.take(512)
+        proposal = null
+        failed = false
+    }
     MidnightModal(onDismiss = onDismiss) {
-        MidnightModalTitle("Sources", "Add native repository", "CloudStream repository metadata is unverified. Adding it does not install or approve executable code.")
-        SourceManagementField("Repository JSON URL", address, { address = it.take(512); proposal = null; failed = false })
-        proposal?.let { review ->
-            Text(review.manifest.name, style = MaterialTheme.typography.titleMedium)
-            Text(review.manifest.url, style = MaterialTheme.typography.bodySmall)
-            Text("${review.manifest.pluginLists.size} package lists", style = MaterialTheme.typography.bodyMedium)
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            MidnightModalTitle("Sources", "Add native repository", "Choose a CloudStream address or enter your own. These listings are unverified. Adding a repository does not install or approve code.")
+            if (proposal == null) videoRepositoryDirectory.forEach { suggestion ->
+                val added = state.nativeRepositories.any { it.manifest.url == suggestion.url }
+                MidnightSettingRow(suggestion.name,
+                    description = if (added) "Already added. Open Package lists to refresh available sources." else suggestion.description,
+                    enabled = !added && !loading, showChevron = false,
+                    onClick = { selectAddress(suggestion.url) })
+            }
+            SourceManagementField("Repository JSON URL", address, ::selectAddress)
+            proposal?.let { review ->
+                Text(review.manifest.name, style = MaterialTheme.typography.titleMedium)
+                Text(review.manifest.url, style = MaterialTheme.typography.bodySmall)
+                Text("${review.manifest.pluginLists.size} package lists", style = MaterialTheme.typography.bodyMedium)
+            }
+            if (failed) MidnightInlineNotice("Repository could not be reviewed. Check its public HTTPS JSON URL.", tone = MidnightNoticeTone.ERROR)
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
-        if (failed) MidnightInlineNotice("Repository could not be reviewed. Check its public HTTPS JSON URL.", tone = MidnightNoticeTone.ERROR)
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         MidnightFilledAction(if (proposal == null) "Review repository" else "Add repository", {
             val reviewed = proposal
             if (reviewed != null) { vm.addNativeRepository(reviewed); onDismiss() }
@@ -63,6 +80,10 @@ internal fun NativeRepositoryPackagesDialog(repository: NativeRepositoryState, r
     MidnightModal(onDismiss = onDismiss) {
         MidnightModalTitle("Native repository", repository.manifest.name, "Unverified package inventory. Installation approval is separate.")
         LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (repository.manifest.url == REPLAY_MANIFEST) item {
+                Text("The publisher lists Android 6 or newer. Some programmes require an account or a supported region.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             items(repository.manifest.pluginLists, key = { "list:$it" }) { address ->
                 Text(address, style = MaterialTheme.typography.bodySmall)
                 MidnightQuietAction(if (address in busy) "Refreshing list" else "Refresh package list",

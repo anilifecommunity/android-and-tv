@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.CookieJar
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -20,13 +21,14 @@ import okhttp3.Request
 internal class NativeRepositoryMetadataClient(private val calls: Call.Factory = anonymousCalls()) {
     suspend fun cloudStreamManifest(address: String): CloudStreamRepositoryManifest {
         val url = CloudStreamRepositoryFormat.repositoryUrl(address)
-        return CloudStreamRepositoryFormat.manifest(url, read(url))
+        return CloudStreamRepositoryFormat.manifest(url, read(url, replayAsset = url == REPLAY_MANIFEST))
     }
 
     suspend fun cloudStreamPlugins(repository: CloudStreamRepositoryManifest, address: String): List<CloudStreamPluginOffer> {
         val url = CloudStreamRepositoryFormat.repositoryUrl(address)
         require(url in repository.pluginLists) { "Plugin list is not part of this repository" }
-        return CloudStreamRepositoryFormat.plugins(repository, url, read(url))
+        val replayAsset = repository.url == REPLAY_MANIFEST && url == REPLAY_LIST
+        return CloudStreamRepositoryFormat.plugins(repository, url, read(url, replayAsset = replayAsset))
     }
 
     suspend fun mihonCatalog(address: String): MihonRepositoryCatalog {
@@ -34,10 +36,20 @@ internal class NativeRepositoryMetadataClient(private val calls: Call.Factory = 
         return MihonRepositoryFormat.catalog(url, read(url, MihonRepositoryFormat.MAX_METADATA))
     }
 
-    private suspend fun read(url: String, maxBytes: Int = MAX_BYTES): ByteArray {
+    private suspend fun read(url: String, maxBytes: Int = MAX_BYTES, replayAsset: Boolean = false): ByteArray {
         val request = Request.Builder().url(url).header("Cache-Control", "no-cache").header("User-Agent", "Anilife Sources").get().build()
-        return calls.newCall(request).readCancellable { response ->
-            if (response.code != 200 || response.request.url != request.url) throw IOException("Native repository request was refused or redirected")
+        var asset: String? = null
+        val document = calls.newCall(request).readCancellable { response ->
+            if (response.request.url != request.url) throw IOException("Native repository response origin changed")
+            if (replayAsset && response.code == 302) {
+                val target = response.headers.values("Location").singleOrNull()?.toHttpUrlOrNull()
+                if (target == null || target.host != "release-assets.githubusercontent.com" || !REPLAY_ASSET_PATH.matches(target.encodedPath))
+                    throw IOException("Unexpected repository release asset")
+                requireSourceUrl(target)
+                asset = target.toString()
+                return@readCancellable null
+            }
+            if (response.code != 200) throw IOException("Native repository request was refused or redirected")
             val body = response.body
             if (body.contentLength() > maxBytes) throw IOException("Native repository metadata byte limit")
             val output = ByteArrayOutputStream()
@@ -52,10 +64,13 @@ internal class NativeRepositoryMetadataClient(private val calls: Call.Factory = 
             }
             output.toByteArray()
         }
+        // One anonymous GitHub release hop. Never use its temporary URL as the repository identity.
+        return document ?: read(requireNotNull(asset), maxBytes, replayAsset = false)
     }
 
     private companion object {
         const val MAX_BYTES = 1024 * 1024
+        private val REPLAY_ASSET_PATH = Regex("/github-production-release-asset/1429116396/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
         fun anonymousCalls(): Call.Factory = OkHttpClient.Builder().withLegacyTrustAnchors()
             .dns(SourceNetworkGuard(AppDns)).cookieJar(CookieJar.NO_COOKIES)
             .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)

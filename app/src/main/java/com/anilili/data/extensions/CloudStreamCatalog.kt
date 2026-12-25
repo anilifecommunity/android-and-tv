@@ -121,8 +121,11 @@ private fun cloudStreamHomeSections(api: MainAPI): List<Pair<String, MainPageDat
 
 private fun cataloguePage(items: List<SearchResponse>, more: Boolean, source: NativeSourceDescription): JsonObject {
     require(items.size <= 300)
+    val videos = if (source.packageKey == archiveVideoPackageKey && source.nativeVersion == 1)
+        items.filterNot { it.type == TvType.Audio }
+    else items
     return buildJsonObject {
-        put("hasMore", more); put("items", JsonArray(items.map { row -> buildJsonObject {
+        put("hasMore", more); put("items", JsonArray(videos.map { row -> buildJsonObject {
             put("id", extensionSha256(row.url.toByteArray(Charsets.UTF_8)))
             put("url", CloudStreamLocator.encodeTitle(extensionSha256(row.url.toByteArray(Charsets.UTF_8)), row.url)); put("title", row.name)
             classification(row.type, source)
