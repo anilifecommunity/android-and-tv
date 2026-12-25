@@ -137,7 +137,7 @@ internal class SourceRecovery(private val video: SourceVideoState) {
             val next = SourceVideoState(unit, result, index, media, video.account, video.stamp, position.coerceAtLeast(0),
                 title.detail.item.title, privateSession, neighbours.first, neighbours.second, history = history,
                 origin = origin, requestedQuality = video.requestedQuality, preferredDub = video.preferredDub,
-                manualSource = true, resumePlayWhenReady = true, recoveredAutomatically = automatic)
+                manualSource = true, resumePlayWhenReady = true)
             player.adopt(next, title.detail, title.units, recovery = true, automatic = automatic)
             pending = null
             if (!privateSession && !automatic && from.season == target.season && from.episode == target.episode &&

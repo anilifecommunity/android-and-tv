@@ -395,8 +395,12 @@ class WatchViewModel : ViewModel() {
         val same = option.provider == data.provider
         if (!same && SettingsStore.providerFallback.value == ProviderFallback.DISABLED) return
         if (option.provider in SettingsStore.disabledProviders.value) return
-        val from = watchUnit(data, data.provider, data.sourceVariant) ?: return
-        val to = watchUnit(data, option.provider, option.variant) ?: return
+        val from = watchUnit(data, data.provider, data.sourceVariant)
+        val to = watchUnit(data, option.provider, option.variant)
+        if (from == null || to == null) {
+            _state.value = UiState.Success(data.copy(notice = "Episode details changed. Reopen the episode to continue."))
+            return
+        }
         failedSources.remove(ProviderSourceIdentity(to.provider, to.variant))
         stalledSources.remove(ProviderSourceIdentity(to.provider, to.variant))
         launchResolve(from.number, RecoveryRequest(from, to, position, false))
@@ -1533,7 +1537,8 @@ class WatchViewModel : ViewModel() {
         if (recovery != null && previous != null) {
             val destination = watchUnit(previous, resolved.provider, resolved.variant)
             val sameTarget = destination == recovery.to && resolved.provider !in SettingsStore.disabledProviders.value
-            val verified = sameTarget && previous.category == resolved.variant.category &&
+            val verified = sameTarget && !com.anilili.data.privacy.IncognitoMode.on &&
+                previous.category == resolved.variant.category &&
                 chosen?.isEmbed == false && compatibleTracks(previous.chosenStream?.audio, chosen.audio,
                     previous.sources.subtitles.map { it.language }, sources.subtitles.map { it.language },
                     SettingsStore.preferredAudioLanguage.value.storedValue, SettingsStore.preferredSubtitleLanguage.value.storedValue)
@@ -2700,7 +2705,7 @@ class WatchViewModel : ViewModel() {
     private fun launchSourceValidation(number: Double, exhaustive: Boolean = false) {
         // Probing a server can fetch another full thousand-episode catalog. Keep this work out
         // of long-series TV playback unless the viewer explicitly opens the source picker.
-        if (SettingsStore.providerFallback.value == ProviderFallback.DISABLED) return
+        if (!exhaustive && SettingsStore.providerFallback.value == ProviderFallback.DISABLED) return
         if (deferSupplementalCatalog && !exhaustive) return
         if (sourceValidationIsExhaustive && sourceValidationJob?.isActive == true) {
             return

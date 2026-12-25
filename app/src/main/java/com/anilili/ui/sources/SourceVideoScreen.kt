@@ -70,8 +70,8 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                                 i !in failedVariants && sourceVideoSupported(variants[i]) &&
                                     matchingTracks(variants[video.selected], variants[i])
                             }
+                            interrupted = position.coerceAtLeast(0)
                             if (next != null && failedVariants.size < 4) onSelect(next)
-                            else interrupted = position.coerceAtLeast(0)
                         }
                     },
                     hasNextEpisode = video.next != null, hasPreviousEpisode = video.previous != null, isFullscreen = true,
@@ -81,7 +81,7 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                     nextSeasonLabel = video.next?.season?.takeIf { it != video.unit.season }?.let { "Season $it" },
                     nextEpisodeIndex = null,
                     onShowEpisodePicker = if (episodes.size > 1) fun() { episodePicker = true } else null,
-                    onToggleFullscreen = leave, modifier = Modifier.fillMaxSize(), allowStallFailover = false,
+                    onToggleFullscreen = leave, modifier = Modifier.fillMaxSize(), allowStallFailover = true,
                     sourceProxyKey = video.media.session.key, onControlsVisibilityChanged = { controls = it },
                     notificationRoute = com.anilili.ui.nav.Routes.SOURCE_VIDEO,
                     onProgress = { url, position, duration -> onPosition(url, position, duration, false) },
@@ -111,7 +111,6 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
     if (!busy && !saveFailed && !inPictureInPicture) interrupted?.let { position ->
         key(video.media) {
             SourceRecoveryDialog(video, position, retry = {
-                interrupted = null
                 failedVariants.clear()
                 onSelect(video.selected)
             }, dismiss = { interrupted = null })
