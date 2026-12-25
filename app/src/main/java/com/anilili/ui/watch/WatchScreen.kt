@@ -549,6 +549,9 @@ fun WatchScreen(
                     return@Box
                 }
 
+                if (!inPictureInPicture && data.failedPositionMs != null) {
+                    WatchRecoveryDialog(data, data.failedPositionMs, vm::recoverWith, vm::dismissRecovery)
+                }
                 val saved = watchlist.any { it.anilistId == data.anilistId }
                 CompositionLocalProvider(LocalPlayerInPictureInPicture provides inPictureInPicture) {
                 WatchContent(
@@ -1464,6 +1467,8 @@ private fun WatchContent(
                         modifier = Modifier.fillMaxSize(),
                         onToggleFullscreen = onToggleFullscreen,
                         startPositionMs = data.startPositionMs,
+                        playbackGeneration = data.playbackGeneration,
+                        initialPlayWhenReady = if (data.playbackGeneration > 0) true else null,
                         onProgress = onProgress,
                         onPreviousEpisode = onPrev,
                         hasNextEpisode = data.canAdvance,

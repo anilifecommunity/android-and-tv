@@ -340,6 +340,7 @@ fun PlayerSurface(
     onShowEpisodePicker: (() -> Unit)? = null,
     /** Preserve explicit play/pause intent when a source mirror changes within one episode. */
     initialPlayWhenReady: Boolean? = null,
+    playbackGeneration: Int = 0,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = remember(context) { context.findActivity() as? LifecycleOwner }
@@ -439,7 +440,7 @@ fun PlayerSurface(
     val currentOnStalled by rememberUpdatedState(onStalled)
     val currentOnProgress by rememberUpdatedState(onProgress)
     val currentOnFinalProgress by rememberUpdatedState(onFinalProgress)
-    val perStream = remember(stream.url) { PlayerStreamState(stream, startPositionMs) }
+    val perStream = remember(stream.url, playbackGeneration) { PlayerStreamState(stream, startPositionMs) }
     var pinnedVideoHeight by remember(controller, stream.url) { mutableStateOf<Int?>(null) }
     var pendingVideoSelection by perStream.pendingVideoSelection
     var defaultQualityApplied by perStream.defaultQualityApplied
@@ -932,6 +933,7 @@ fun PlayerSurface(
         selectedAttachedSubtitleUrl,
         defaultSignsMergePending,
         sourceProxyKey,
+        playbackGeneration,
     ) {
         val activeController = controller ?: return@LaunchedEffect
         SettingsStore.awaitLoaded()
@@ -959,6 +961,8 @@ fun PlayerSurface(
         }
         val subtitleSignature = buildString {
             append(activeStream.url)
+            append('|')
+            append(playbackGeneration)
             append('|')
             allSubtitles.forEach { subtitle ->
                 append(subtitle.url)

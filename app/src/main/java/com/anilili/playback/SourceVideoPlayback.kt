@@ -32,6 +32,14 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
     private class Mark(val video: SourceVideoState, val position: Long, val duration: Long, val privateSession: Boolean)
     private var lastMark: Mark? = null
     private val automaticAttempts = mutableSetOf<Int>()
+    private var automaticDestination: SourceVideoResult? = null
+    private var pendingPicture: SourceVideoResult? = null
+
+    fun arrivedAutomatically(video: SourceVideoState) = automaticDestination === video.result
+
+    fun pictureReady(video: SourceVideoState) {
+        if (_state.value?.video === video && pendingPicture === video.result) pendingPicture = null
+    }
     private val writer = ReadingProgressWriter<Mark>(scope, accept = { it.video.stamp == stamp() }, save = {
         save(it.video, it.position, it.duration, it.privateSession)
         _saveFailed.value = false
@@ -100,10 +108,16 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
         return resume.takeIf { _state.value === it }
     }
 
-    fun adopt(video: SourceVideoState, detail: SourceMediaDetail?, units: List<SourceMediaUnit>) {
-        if (_state.value?.video?.result !== video.result) automaticAttempts.clear()
+    fun adopt(video: SourceVideoState, detail: SourceMediaDetail?, units: List<SourceMediaUnit>,
+        recovery: Boolean = false, automatic: Boolean = false) {
+        val changingResult = _state.value?.video?.result !== video.result
+        if (changingResult) automaticAttempts.clear()
         _state.value?.video?.takeUnless { it === video }?.let {
             releaseOwned(it, true, cancelResolver = it.result !== video.result || it.unit.ref != video.unit.ref || it.stamp != video.stamp)
+        }
+        if (changingResult) {
+            pendingPicture = video.result.takeIf { recovery }
+            automaticDestination = video.result.takeIf { automatic }
         }
         lastMark = null
         _state.value = SourceVideoResume(video, detail, units)
@@ -111,6 +125,8 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
 
     fun position(video: SourceVideoState, url: String, position: Long, duration: Long, final: Boolean = false) {
         if (_state.value?.video !== video || video.stamp != stamp() || url != video.media.stream.url || position < 0 || duration < 0) return
+        // Do not replace the destination's saved position just because a failed player was prepared.
+        if (pendingPicture === video.result) return
         val hidden = video.privateSession || incognito()
         val previous = lastMark
         if (previous == null || previous.video !== video || previous.position != position || previous.duration != duration || previous.privateSession != hidden) {
@@ -147,8 +163,12 @@ internal class SourceVideoPlayback(private val scope: CoroutineScope,
     private fun releaseOwned(video: SourceVideoState, savePosition: Boolean, cancelResolver: Boolean) {
         if (_state.value?.video !== video) return
         if (cancelResolver) resolver.cancelResult(video.result)
-        if (cancelResolver) automaticAttempts.clear()
         if (savePosition) { capture(); writer.flush() }
+        if (cancelResolver) {
+            automaticAttempts.clear()
+            automaticDestination = null
+            pendingPicture = null
+        }
         _state.value = null
         lastMark = null
         dispose(video)

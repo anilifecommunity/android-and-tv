@@ -1331,6 +1331,14 @@ object SettingsStore {
         launchWrite { store.edit { it[HIDDEN_MAL_TAGS] = normalized.joinToString(",") } }
     }
 
+    private val _providerFallback = MutableStateFlow(ProviderFallback.ASSISTED)
+    internal val providerFallback = _providerFallback.asStateFlow()
+
+    internal fun setProviderFallback(mode: ProviderFallback) {
+        _providerFallback.value = mode
+        launchWrite { store.edit { it[PROVIDER_FALLBACK] = mode.name } }
+    }
+
     /** Empty keeps every discovered language visible; otherwise only this shortlist gets chips. */
     private val _preferredSourceLanguages = MutableStateFlow<Set<SourceFilterLanguage>>(emptySet())
     val preferredSourceLanguages = _preferredSourceLanguages.asStateFlow()
@@ -1890,6 +1898,7 @@ object SettingsStore {
         inherited -= LIBRARY_VIEW_NAMES
         inherited -= HIDDEN_LIBRARY_CUSTOM_LIST_KEYS
         inherited -= CONTENT_MODE
+        inherited -= PROVIDER_FALLBACK
         inherited -= CONTENT_STREAMING_KIND
         inherited -= CONTENT_COMIC_FORMAT
         inherited -= CONTENT_MOVIES_TV_ENABLED
@@ -2576,6 +2585,7 @@ object SettingsStore {
         _hiddenMalTags.value = prefs[HIDDEN_MAL_TAGS]?.split(",")
             ?.map(String::trim)?.filterTo(sortedSetOf()) { it.isNotEmpty() }
             .orEmpty()
+        _providerFallback.value = ProviderFallback.read(prefs[PROVIDER_FALLBACK])
         _preferredSourceLanguages.value =
             decodeSourceFilterLanguages(prefs[PREFERRED_SOURCE_LANGUAGES])
         _hiddenPosterElements.value = decodeHiddenPosterElements(prefs[HIDDEN_POSTER_ELEMENTS])
@@ -2757,6 +2767,7 @@ object SettingsStore {
     private val EXTENSION_DISABLED_SOURCES = stringPreferencesKey("extension_disabled_sources_v1")
     private val EXTENSION_SOURCE_PRIORITY = stringPreferencesKey("extension_source_priority_v1")
     private val HIDDEN_MAL_TAGS = stringPreferencesKey("hidden_mal_tags")
+    private val PROVIDER_FALLBACK = stringPreferencesKey("provider_fallback")
     private val PREFERRED_SOURCE_LANGUAGES = stringPreferencesKey("preferred_source_languages")
     private val HIDDEN_POSTER_ELEMENTS = stringPreferencesKey("hidden_poster_elements")
     private val HOME_LAYOUT = stringPreferencesKey("home_layout")
@@ -2985,6 +2996,7 @@ object SettingsStore {
      */
     internal val nonBackupKeys: List<Preferences.Key<*>> = listOf(
         APP_BACKDROP_IMAGE,
+        PROVIDER_FALLBACK, // Automatic searches require consent on each device.
         LAST_PIPE_ORIGIN,
         MIGRATED,
         SETTINGS_WRITE_BARRIER,

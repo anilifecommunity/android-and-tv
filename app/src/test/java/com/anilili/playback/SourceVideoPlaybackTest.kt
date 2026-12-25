@@ -35,6 +35,30 @@ class SourceVideoPlaybackTest {
     }
     @After fun close() { LocalStreamProxy.shutdown() }
 
+    @Test fun aFailedHandoffCannotOverwriteTheDestinationUntilItHasPicture() = runTest {
+        val old = video("old")
+        val next = video("new")
+        val writes = mutableListOf<Pair<String, Long>>()
+        val owner = SourceVideoPlayback(backgroundScope, { "profile" to 1L }, {},
+            { item, position, _, _ -> writes += item.unit.unitId to position }, { false },
+            { null }, { it.media.close() })
+        owner.adopt(old, null, listOf(old.unit))
+        owner.position(old, old.media.stream.url, 872000, 1500000, final = true)
+        runCurrent()
+        owner.adopt(next, null, listOf(next.unit), recovery = true, automatic = true)
+        assertTrue(owner.arrivedAutomatically(next))
+        owner.pictureReady(old)
+        owner.position(next, next.media.stream.url, 0, 0, final = true)
+        runCurrent()
+        assertEquals(listOf("old" to 872000L), writes)
+        owner.pictureReady(next)
+        owner.position(next, next.media.stream.url, 873000, 1500000, final = true)
+        runCurrent()
+        assertEquals(listOf("old" to 872000L, "new" to 873000L), writes)
+        owner.release(next)
+        assertFalse(owner.arrivedAutomatically(next))
+    }
+
     @Test fun serviceClockSavesWithoutAScreenAndRestoreChecksAuthorityAndOwner() = runTest {
         val video = video("one")
         var measurement = Triple(video.media.stream.url, 1234L, 9876L)
