@@ -288,7 +288,7 @@
       "upstreamBlob": "27ebad6df1517390730bfc1dac674b5dcedaef1a",
       "originalSha256": "643c3b13b94e8ce269a801c40bfe350792212575766a28ec1bd735cb24bb1ddb",
       "target": "app/src/main/java/com/anilili/ui/sources/ReaderChapterPicker.kt",
-      "adaptedSha256": "3f0002accdc66d22af186b8907d63b7a870375980e128e69b8f4ce02b4d2d866"
+      "adaptedSha256": "650ec6fd3fff34d0494b0c1adad11ddd1b9a005d23991392cf88922e4769acf7"
     }
   ],
   "novelPaginationPorts": [
@@ -966,7 +966,7 @@
       "upstreamBlob": "a4290cb603ac8230d1457295f3ececd1fc97143e",
       "originalSha256": "361623d141d6c3cf31a2c3a5aaf352d65f95f776dab7169f82dd458471478120",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "3cd9ffbd77539c92825768b8fb78a2e0c1c783ff09420f2f6f846edd60724de7"
+      "adaptedSha256": "5b94671be60f5605150254ede1284e762aea349ee84e8df4b361095ee4f1b1bc"
     }
   ],
   "groupSheetPorts": [
@@ -1030,7 +1030,7 @@
       "upstreamBlob": "a2531c4bc1fc2a70d98231d17d9663a8b4f5bcfe",
       "originalSha256": "76f36642e67032a885208b23380613c45e18caf8a3aa3459f18e843300378dad",
       "target": "app/src/main/java/com/anilili/ui/sources/SourceLibraryDialog.kt",
-      "adaptedSha256": "3cd9ffbd77539c92825768b8fb78a2e0c1c783ff09420f2f6f846edd60724de7"
+      "adaptedSha256": "5b94671be60f5605150254ede1284e762aea349ee84e8df4b361095ee4f1b1bc"
     }
   ],
   "libraryCountPorts": [
