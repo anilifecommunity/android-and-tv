@@ -24,7 +24,30 @@ internal fun MediaDatabase.Transaction.hydrateLegacyLists(account: AccountScope,
     val parents = editableListRows()
     val byName = parents.associateByTo(linkedMapOf()) { listKey(it.value.getValue("name").jsonPrimitive.content) }
     check(byName.size == parents.size) { "Duplicate local list names" }
-    val merged = mergedCustomLists(state.customLists, remoteNames, remoteMembers, state.customListOps, ::isCatalogueNativeMediaId)
+    var changed = false
+    // Merge device-only entries as a read-time overlay. Never persist them as upload intent.
+    val names = remoteNames.mapTo(mutableSetOf(), ::listKey)
+    val localCreates = mutableListOf<String>()
+    val localAdds = mutableMapOf<String, List<Int>>()
+    for (list in state.customLists) {
+        val name = listKey(list.name)
+        val parent = byName[name] ?: continue
+        val key = deviceListKey(parent.key)
+        val marker = entity(LocalCollection.LOCAL_SETTING, key) ?: continue
+        val retained = marker.value.getValue("value").jsonArray.mapTo(mutableSetOf()) { it.jsonPrimitive.int }
+        retained.retainAll(list.entries.mapTo(mutableSetOf()) { it.anilistId })
+        retained.removeAll(remoteMembers[name].orEmpty().mapTo(mutableSetOf()) { it.anilistId })
+        if (retained.isEmpty() && name in names) {
+            if (remove(LocalCollection.LOCAL_SETTING, key)) changed = true
+        } else {
+            if (put(deviceListSetting(key, retained))) changed = true
+            if (name !in names) localCreates += list.name
+            localAdds[name] = state.customListOps.adds[name].orEmpty() + retained
+        }
+    }
+    val overlay = state.customListOps.copy(creates = state.customListOps.creates + localCreates,
+        adds = state.customListOps.adds + localAdds)
+    val merged = mergedCustomLists(state.customLists, remoteNames, remoteMembers, overlay, ::isCatalogueNativeMediaId)
     val linked = state.customLists.mapTo(mutableSetOf()) { listKey(it.name) }
     check(merged.none { listKey(it.name) in byName && listKey(it.name) !in linked }) { "Remote list conflicts with a local category" }
     val aliases = buildList {
@@ -38,7 +61,6 @@ internal fun MediaDatabase.Transaction.hydrateLegacyLists(account: AccountScope,
     }
     var position = maxOf(parents.maxOfOrNull { it.value["position"]?.jsonPrimitive?.longOrNull ?: 0 } ?: 0,
         aliases.maxOfOrNull { it.value.getValue("position").jsonPrimitive.long } ?: 0)
-    var changed = false
     val now = System.currentTimeMillis()
     fun LocalEntity.managedAnime(): Boolean {
         val ref = requireNotNull(this.ref)

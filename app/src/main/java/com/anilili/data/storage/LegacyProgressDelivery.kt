@@ -79,6 +79,9 @@ internal fun MediaDatabase.Transaction.pendingLegacyProgress(target: LegacyTrack
     includeBlocked: Boolean = false): List<LegacyProgressDelivery> {
     require(limit in 1..1000)
     val result = mutableListOf<LegacyProgressDelivery>()
+    // WorkManager already owns retries. Fill the bounded scheduling window with new
+    // events first so a page of failing requests cannot starve later completions.
+    val retries = mutableListOf<LegacyProgressDelivery>()
     var after: String? = null
     while (result.size < limit) {
         val rows = animeLocalRoleRows("progress-delivery", after)
@@ -86,14 +89,15 @@ internal fun MediaDatabase.Transaction.pendingLegacyProgress(target: LegacyTrack
             if (row.value.getValue("service") == JsonPrimitive(target.service.name) &&
                 row.value.getValue("identity") == JsonPrimitive(target.identity) &&
                 (includeBlocked || row.value.getValue("state") == JsonPrimitive(LegacyDeliveryState.PENDING.name))) {
-                result += requireNotNull(legacyProgressDelivery(row.value.getValue("eventId").jsonPrimitive.content, target))
+                val batch = if (!includeBlocked && row.value.getValue("attempts").jsonPrimitive.int > 0) retries else result
+                if (batch.size < limit) batch += requireNotNull(legacyProgressDelivery(row.value.getValue("eventId").jsonPrimitive.content, target))
                 if (result.size == limit) break
             }
         }
         if (rows.size < 1000) break
         after = rows.last().key
     }
-    return result.sortedWith(compareBy({ it.event.createdAt }, { it.event.id }))
+    return (result + retries.take(limit - result.size)).sortedWith(compareBy({ it.event.createdAt }, { it.event.id }))
 }
 
 /** A target ACK is independent; the source event survives until every target is acknowledged. */
@@ -132,9 +136,11 @@ internal fun MediaDatabase.Transaction.reassignLegacyProgress(account: AccountSc
     return true
 }
 
-/** A newer explicit account move supersedes older automatic completion for this target only. */
-internal fun MediaDatabase.Transaction.cancelLegacyProgress(account: AccountScope, target: LegacyTrackerTarget, animeId: Int, unitId: String? = null) {
-    requireLocalMutation(); requireAccountScope(account)
+/** Capture exact events so a correction cannot supersede playback that happens during the request. */
+internal fun MediaDatabase.Transaction.progressForTitle(
+    target: LegacyTrackerTarget, animeId: Int, unitId: String? = null,
+): List<LegacyProgressDelivery> {
+    val matches = mutableListOf<LegacyProgressDelivery>()
     var after: String? = null
     while (true) {
         val rows = animeLocalRoleRows("progress-delivery", after)
@@ -142,9 +148,16 @@ internal fun MediaDatabase.Transaction.cancelLegacyProgress(account: AccountScop
             if (row.value.getValue("service") != JsonPrimitive(target.service.name) ||
                 row.value.getValue("identity") != JsonPrimitive(target.identity)) continue
             val delivery = requireNotNull(legacyProgressDelivery(row.value.getValue("eventId").jsonPrimitive.content, target))
-            if (delivery.event.animeId == animeId && (unitId == null || delivery.event.unitId == unitId)) acknowledgeLegacyProgress(account, delivery)
+            if (delivery.event.animeId == animeId && (unitId == null || delivery.event.unitId == unitId)) matches += delivery
         }
         if (rows.size < 1000) break
         after = rows.last().key
     }
+    return matches
+}
+
+/** A newer explicit account move supersedes older automatic completion for this target only. */
+internal fun MediaDatabase.Transaction.cancelLegacyProgress(account: AccountScope, target: LegacyTrackerTarget, animeId: Int, unitId: String? = null) {
+    requireLocalMutation(); requireAccountScope(account)
+    progressForTitle(target, animeId, unitId).forEach { acknowledgeLegacyProgress(account, it) }
 }

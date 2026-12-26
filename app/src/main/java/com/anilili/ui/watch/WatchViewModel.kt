@@ -12,6 +12,7 @@ import com.anilili.data.ProviderCatalog
 import com.anilili.data.ProviderSourceIdentity
 import com.anilili.data.ProviderSpeed
 import com.anilili.data.library.HistoryEntry
+import com.anilili.data.library.EpisodeResume
 import com.anilili.data.library.LibraryStore
 import com.anilili.data.library.resumeFor
 import com.anilili.data.discord.DiscordPresence
@@ -2144,6 +2145,7 @@ class WatchViewModel : ViewModel() {
             seriesCompleted = seriesCompleted,
             totalEpisodes = total,
             ticket = ticket,
+            playbackClock = EpisodeResume(positionMs, durationMs),
         )
         if (eligible) {
             if (anime == anilistId) {

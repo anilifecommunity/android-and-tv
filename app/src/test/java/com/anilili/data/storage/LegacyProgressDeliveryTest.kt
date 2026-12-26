@@ -3,6 +3,7 @@ package com.anilili.data.storage
 import android.app.Application
 import com.anilili.data.backup.exportMediaBackup
 import com.anilili.data.auth.AccountService
+import com.anilili.data.library.EpisodeResume
 import com.anilili.data.library.HistoryEntry
 import com.anilili.data.privacy.IncognitoMode
 import java.io.IOException
@@ -40,6 +41,41 @@ class LegacyProgressDeliveryTest {
     private suspend fun complete(targets: List<LegacyTrackerTarget> = listOf(first, second)) = database.transaction("profile") {
         completeLegacyEpisode(accountScope(), 42, 2.0, 3.0, "Next", false, 12, false, false, null, false,
             deliveryTargets = targets)
+    }
+
+    @Test fun failedPageCannotStarveFreshCompletions() = runBlocking<Unit> {
+        database.transaction("profile") {
+            repeat(3) { index ->
+                queueLegacyProgress(accountScope(), 42, "legacy-episode:${index + 1}", index + 1, 12, listOf(first))
+            }
+            val page = pendingLegacyProgress(first, limit = 2)
+            page.forEach { retryLegacyProgress(accountScope(), it) }
+            val next = pendingLegacyProgress(first, limit = 2)
+            assertEquals(2, next.size)
+            assertEquals(1, next.count { it.attempts == 0 })
+            assertEquals(3, pendingLegacyProgress(first).size)
+        }
+    }
+
+    @Test fun liveClockBelowCustomThresholdWinsOverAnOlderEligibleCheckpoint() = runBlocking<Unit> {
+        database.transaction("profile") {
+            completeLegacyEpisode(accountScope(), 42, 2.0, 3.0, null, false, 12, false, false, null, false,
+                deliveryTargets = listOf(first), deliveryThresholdPercent = 85, playbackClock = EpisodeResume(84_999, 100_000))
+            assertTrue(pendingLegacyProgress(first).isEmpty())
+        }
+    }
+
+    @Test fun finaleAtCustomThresholdQueuesOnceEvenBeforeEligibleCheckpoint() = runBlocking<Unit> {
+        database.transaction("profile") {
+            repeat(2) {
+                completeLegacyEpisode(accountScope(), 42, 2.0, null, null, true, 2, false, false, null, false,
+                    deliveryTargets = listOf(first, second, simkl), deliveryThresholdPercent = 95,
+                    playbackClock = EpisodeResume(95_000, 100_000))
+            }
+            assertTrue(legacyLibraryState().history.isEmpty())
+            val events = listOf(first, second, simkl).map { pendingLegacyProgress(it).single().event }
+            assertEquals(2, events.distinct().single().progress)
+        }
     }
 
     @Test fun oneCompletionAndBothIndependentDeliveryTargetsCommitTogetherAndSurviveReopen() = runBlocking<Unit> {

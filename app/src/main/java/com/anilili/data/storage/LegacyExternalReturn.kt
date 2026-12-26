@@ -81,6 +81,10 @@ internal fun MediaDatabase.Transaction.applyLegacyExternalReturn(account: Accoun
     if (!reviewed) requirePhysicalProgress(physical, ref.target)
     if (!reviewed && (result.baseline == null || result.baseline != before.baseline())) return ExternalReturnApply.REVIEW_REQUIRED
     if (!result.watched && before.watched || !reviewed && before.history == null) return ExternalReturnApply.REVIEW_REQUIRED
+    // A handoff before the first checkpoint may still have another episode in Continue.
+    // Keep the receipt for review when the current row cannot accept this completion.
+    if (!reviewed && result.watched && !before.watched && before.history?.episodeNumber != result.episode)
+        return ExternalReturnApply.REVIEW_REQUIRED
     if (reviewed) {
         requireNotNull(expected) { "Review the current position before applying this result" }
         require(targets.isEmpty() && !queueSavedSync) { "Reviewed historical results are local choices" }

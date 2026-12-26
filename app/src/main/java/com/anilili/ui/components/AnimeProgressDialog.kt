@@ -97,7 +97,7 @@ internal fun AnimeProgressDialog(
                 "from=${current.progress} to=$count",
         )
         scope.launch {
-            runCatching { LibraryStore.accountRequest(ticket) { AppGraph.repository.setAnimeListProgress(anilistId, count) } }
+            runCatching { LibraryStore.correctEpisodeCount(anilistId, ticket) { AppGraph.repository.setAnimeListProgress(anilistId, count) } }
                 .onSuccess {
                     // The library's Continue Watching rows follow the account's count on the next
                     // read, forwards only; a lowered count leaves this device's own row alone.

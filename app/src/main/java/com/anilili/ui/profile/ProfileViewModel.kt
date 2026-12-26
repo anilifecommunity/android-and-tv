@@ -138,6 +138,9 @@ class ProfileViewModel : ViewModel() {
                 }
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
+                // Keep a usable profile visible if the refresh triggered by a delivery fails.
+                if (refresh && previous?.service == service && _profile.value is UiState.Success &&
+                    libraryTicket?.tracker == AccountService.captureSession()) return@launch
                 _profile.value = UiState.Error(
                     e.toFailure(
                         AnililiError.ACCOUNT_PROFILE_LOAD_FAILED,
@@ -438,7 +441,7 @@ private const val MAL_IMPORT_PER_BATCH_TIMEOUT_MS = 5_000L
 private const val MAL_IMPORT_MAX_TIMEOUT_MS = 10L * 60L * 1_000L
 
 /** Custom-list-only entries are duplicated across groups; flatten and classify by entry status. */
-internal fun MediaListCollection?.allEntries(): List<MediaListEntry> = this?.lists.orEmpty()
+internal fun MediaListCollection?.allEntries(): List<MediaListEntry> = checkNotNull(this) { "Missing AniList collection" }.lists
     .flatMap { it.entries }
     .distinctBy { it.id }
 

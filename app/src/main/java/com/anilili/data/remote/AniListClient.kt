@@ -34,6 +34,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -896,6 +897,14 @@ class AniListClient(
         update.copy(progress = confirmedProgress)
     }
 
+    private fun checkConfirmedStatus(text: String, status: String, progress: Int? = null) {
+        val saved = json.parseToJsonElement(text).jsonObject["data"]?.jsonObject?.get("SaveMediaListEntry") as? JsonObject
+        check(saved?.get("status")?.jsonPrimitive?.contentOrNull == status) { "AniList did not confirm list status" }
+        if (progress != null) check(saved?.get("progress")?.jsonPrimitive?.takeUnless { it.isString }?.intOrNull == progress) {
+            "AniList did not confirm watched progress"
+        }
+    }
+
     /**
      * Fails a rewatch write AniList did not count. Without it a refused `repeat` would look like a
      * finished rewatch here while the account still said REPEATING, and nothing would retry it.
@@ -941,6 +950,7 @@ class AniListClient(
             rewatchValues.forEach { (name, value) -> put(name, value) }
         }
         val text = post(mutation, variables, authenticated = true)
+        checkConfirmedStatus(text, "COMPLETED", totalEpisodes)
         rewatch.repeat?.let { checkConfirmedRepeat(text, it) }
     }
 
@@ -976,6 +986,7 @@ class AniListClient(
             rewatchValues.forEach { (name, value) -> put(name, value) }
         }
         val text = post(mutation, variables, authenticated = true)
+        checkConfirmedStatus(text, status, if (rewatch.resetProgress) 0 else null)
         rewatch.repeat?.let { checkConfirmedRepeat(text, it) }
     }
 
@@ -1260,17 +1271,23 @@ class AniListClient(
             }
         """.trimIndent()
         val text = post(query, buildJsonObject { put("mediaId", mediaId) }, authenticated = true)
-        val entry = json.parseToJsonElement(text).jsonObject["data"]?.jsonObject
-            ?.get("Media")?.jsonObject
-            ?.get("mediaListEntry") as? JsonObject ?: return null
-        val id = entry["id"]?.jsonPrimitive?.intOrNull ?: return null
-        val status = entry["status"]?.jsonPrimitive?.contentOrNull ?: return null
-        val progress = entry["progress"]?.jsonPrimitive?.intOrNull ?: 0
+        // Only an explicit null means the user has no entry. A partial read must not
+        // become a write starting at episode zero or clearing a protected list status.
+        val value = json.parseToJsonElement(text).jsonObject["data"]?.jsonObject
+            ?.get("Media")?.jsonObject?.get("mediaListEntry")
+        if (value == JsonNull) return null
+        val entry = checkNotNull(value as? JsonObject) { "Missing AniList entry snapshot" }
+        fun number(field: String) = checkNotNull(
+            (entry[field] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 }
+        ) { "Invalid AniList $field" }
+        val status = checkNotNull(entry["status"]?.jsonPrimitive?.contentOrNull?.takeIf { it in MEDIA_LIST_STATUSES }) {
+            "Invalid AniList status"
+        }
         return MediaListProgressSnapshot(
-            id = id,
+            id = number("id").also { check(it > 0) },
             status = status,
-            progress = progress,
-            repeat = entry["repeat"]?.jsonPrimitive?.intOrNull ?: 0,
+            progress = number("progress"),
+            repeat = number("repeat"),
             startedAt = (entry["startedAt"] as? JsonObject).toListDate(),
             completedAt = (entry["completedAt"] as? JsonObject).toListDate(),
         )

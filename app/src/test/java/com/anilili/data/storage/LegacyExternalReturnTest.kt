@@ -53,6 +53,25 @@ class LegacyExternalReturnTest {
         }
     }
 
+    @Test fun differentCurrentEpisodeRequiresReviewBeforeConsumingCompletion() = runBlocking<Unit> {
+        val before = snapshot(4.0)
+        val returned = LegacyExternalReturn(UUID.randomUUID().toString(), 42, 4.0, 90_000, 100_000,
+            true, 12, 5.0, "Next", before.baseline())
+        val target = LegacyTrackerTarget(AccountService.ANILIST, "a".repeat(64))
+        assertEquals(ExternalReturnApply.REVIEW_REQUIRED, apply(returned, targets = listOf(target)))
+        assertEquals(before.baseline(), snapshot(4.0).baseline())
+        database.transaction(profile) {
+            assertFalse(externalReturnApplied(returned.receiptId))
+            assertTrue(pendingLegacyProgress(target).isEmpty())
+        }
+        assertEquals(ExternalReturnApply.APPLIED, apply(returned, reviewed = true, expected = before))
+        database.transaction(profile) {
+            assertTrue(externalReturnApplied(returned.receiptId))
+            assertTrue(pendingLegacyProgress(target).isEmpty())
+            assertEquals(5.0, legacyLibraryState().history.single().episodeNumber, 0.0)
+        }
+    }
+
     @Test fun returnedCompletionAndIndependentTargetsCommitOnceAndFailedReceiptCleanupCannotReplayOverANewerClock() = runBlocking<Unit> {
         val base = result()
         val returned = LegacyExternalReturn(base.receiptId, base.animeId, base.episode, base.positionMs, base.durationMs,

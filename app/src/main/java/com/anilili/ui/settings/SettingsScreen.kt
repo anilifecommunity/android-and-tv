@@ -2504,7 +2504,7 @@ fun SettingsScreen(
                 item(key = "Sync episode progress") {
                     MidnightSettingSwitchRow(
                         title = "Sync episode progress",
-                        description = "Update watched episodes while playing",
+                        description = "Choose a connected tracker below to send completed episodes",
                         checked = autoSync,
                         onCheckedChange = SettingsStore::setAutoSyncAniList,
                     )

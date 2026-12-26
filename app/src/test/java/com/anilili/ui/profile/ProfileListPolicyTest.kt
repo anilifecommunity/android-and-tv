@@ -7,6 +7,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ProfileListPolicyTest {
+    @Test(expected = IllegalStateException::class)
+    fun missingCollectionCannotReplaceTheCachedLibrary() {
+        val missing: MediaListCollection? = null
+        missing.allEntries()
+    }
+
+    @Test
+    fun emptyAccountIsAValidSnapshot() {
+        assertEquals(emptyList<MediaListEntry>(), MediaListCollection().allEntries())
+    }
+
     @Test
     fun `custom list duplicates are retained once and classified by entry status`() {
         val entry = MediaListEntry(id = 9, status = "CURRENT")

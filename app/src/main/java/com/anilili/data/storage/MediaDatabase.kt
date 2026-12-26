@@ -647,6 +647,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             return true
         }
 
+        internal fun deviceListKey(id: String) = deviceListSettingKey(profile, scope, id)
+
         fun remove(collection: LocalCollection, key: String): Boolean {
             if (origin == MutationOrigin.REMOTE) require(collection.portable)
             val previous = entity(collection, key) ?: return false
@@ -659,7 +661,8 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             }
             db.delete(collection.table, "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, scopeFor(collection), key))
             if (collection == LocalCollection.LIST) db.delete(LocalCollection.LOCAL_SETTING.table,
-                "profile_id=? AND scope=? AND entity_key=?", arrayOf(profile, LOCAL_PROFILE, listKindsSettingKey(profile, scope, key)))
+                "profile_id=? AND scope=? AND entity_key IN (?, ?)",
+                arrayOf(profile, LOCAL_PROFILE, listKindsSettingKey(profile, scope, key), deviceListKey(key)))
             queue(collection, key, "delete", null, previous.parentId)
             if (affectsLibraryCounts(previous, null)) libraryChanged = true
             if (affectsLegacyView(previous)) legacyChanged = true

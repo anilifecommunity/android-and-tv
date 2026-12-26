@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.serializer
@@ -81,6 +82,7 @@ object LibraryStore {
     internal suspend fun resumePlaybackAfterFailedProfileSwitch() = withContext(Dispatchers.Main.immediate) {
         playbackSwitchPending = false
         playbackWriters.forEach { it.resume() }
+        resumePendingProgress()
     }
     private val aniListSyncMutex = Mutex()
     private val accountRequestMutexes = AccountService.entries.associateWith { Mutex() }
@@ -92,6 +94,11 @@ object LibraryStore {
 
     private val _watchlist = MutableStateFlow<List<WatchlistEntry>>(emptyList())
     val watchlist = _watchlist.asStateFlow()
+
+    // The profile may have loaded just before a worker confirmed a new episode count.
+    // Signal committed primary deliveries only, including progress without a status change.
+    private val _primaryProgressRevision = MutableStateFlow(0L)
+    internal val primaryProgressRevision = _primaryProgressRevision.asStateFlow()
 
     private val _remoteStatuses = MutableStateFlow<Map<Int, String>>(emptyMap())
     val remoteStatuses = _remoteStatuses.asStateFlow()
@@ -309,6 +316,23 @@ object LibraryStore {
         else accountRequestMutexes.getValue(tracker.service).withLock { request() }
     }
 
+    /** Serialize an explicit count correction with workers for this account. A failed request
+     * leaves the old queue intact. Completions during the network call keep their own event IDs. */
+    internal suspend fun correctEpisodeCount(animeId: Int, ticket: LibraryWriteTicket?, save: suspend () -> Unit) {
+        val runtime = nativeRuntime
+        val captured = ticket ?: runtime?.capture()
+        accountRequest(captured) {
+            if (runtime == null || captured == null) return@accountRequest save()
+            val tracker = checkNotNull(captured.tracker)
+            val target = LegacyTrackerTarget(tracker.service, tracker.key)
+            val older = runtime.inspect(captured) { progressForTitle(target, animeId) }
+            save()
+            if (older.isNotEmpty()) runtime.mutate(captured) { account ->
+                older.forEach { acknowledgeLegacyProgress(account, it) }
+            }
+        }
+    }
+
     /** Credential publication and native tracker cleanup share one admission barrier. */
     internal suspend fun <T> changeTracker(requeueDeviceLists: Boolean = true, action: suspend () -> T): T {
         remoteRefreshJob?.cancel(); remoteRefreshJob = null
@@ -441,6 +465,7 @@ object LibraryStore {
         seriesCompleted: Boolean,
         totalEpisodes: Int? = null,
         ticket: LibraryWriteTicket? = null,
+        playbackClock: EpisodeResume? = null,
     ): Boolean {
         val runtime = nativeRuntime
         if (runtime != null) {
@@ -456,7 +481,7 @@ object LibraryStore {
                 completeLegacyEpisode(account, anilistId, watchedEpisode,
                 nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes, privateSession, service == null,
                 if (service == null) null else DismissedRemoteRow(anilistId, remoteProgress[anilistId]), queueSaved,
-                deliveryTargets = targets, deliveryThresholdPercent = threshold) }
+                deliveryTargets = targets, deliveryThresholdPercent = threshold, playbackClock = playbackClock) }
             captured to result
             }
             if (result == LegacyCompletionResult.COMPLETED) resumePendingProgress(captured)
@@ -1032,14 +1057,27 @@ object LibraryStore {
         }
     }
 
+    // Accessed under aniListSyncMutex. Keep the per-launch quota while rotating past
+    // failed titles on subsequent passes. The cursor grants no permission to send.
+    private var lastFailedSave: Int? = null
+
+    internal fun savedRetryBatch(ids: List<Int>, afterFailure: Int?): List<Int> {
+        if (ids.size <= MAX_SAVED_SYNC_RETRIES_PER_RUN) return ids
+        val start = afterFailure?.let { ids.indexOf(it) + 1 } ?: 0
+        return List(MAX_SAVED_SYNC_RETRIES_PER_RUN) { ids[(start + it) % ids.size] }
+    }
+
     private fun retryNativeSavedSync(runtime: LegacyLibraryRuntime, ticket: LibraryWriteTicket, service: AccountService) {
         scope.launch {
             try {
                 aniListSyncMutex.withLock {
                     val snapshot = runtime.snapshot(ticket)
                     var delivered = 0
-                    for (id in snapshot.pendingSavedSync.take(MAX_SAVED_SYNC_RETRIES_PER_RUN)) {
-                        try { accountRequest(ticket) {
+                    for (id in savedRetryBatch(snapshot.pendingSavedSync, lastFailedSave)) {
+                        if (!SettingsStore.syncSavedToAniList.value) break
+                        try { accountRequest(ticket, deliveryGuard = {
+                            if (!SettingsStore.syncSavedToAniList.value) throw StaleAccountScopeException()
+                        }) {
                             val current = runtime.snapshot(ticket)
                             if (id in current.pendingSavedSync) {
                                 val saved = current.watchlist.any { it.anilistId == id }
@@ -1049,7 +1087,11 @@ object LibraryStore {
                             }
                         } }
                         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                        catch (error: Exception) { DiagnosticsLog.throwable("${service.label} saved sync failed id=$id", error) }
+                        catch (_: StaleAccountScopeException) { break }
+                        catch (error: Exception) {
+                            lastFailedSave = id
+                            DiagnosticsLog.throwable("${service.label} saved sync failed id=$id", error)
+                        }
                     }
                     if (delivered > 0) {
                         refreshRemoteLibrary(force = true)
@@ -1367,6 +1409,7 @@ object LibraryStore {
             if (status == "COMPLETED" && row != null && row.episodeNumber <= progress && ownsContinue)
                 removeLegacyHistory(account, setOf(anilistId)) else emptySet()
         }
+        if (delivery != null && destination == captured.tracker) _primaryProgressRevision.update { it + 1 }
         if (removed.isNotEmpty()) scheduleWatchNext(removed = removed, ticket = captured)
     }
 

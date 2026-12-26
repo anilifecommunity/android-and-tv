@@ -15,6 +15,7 @@ internal fun MediaDatabase.Transaction.completeLegacyEpisode(
     seriesCompleted: Boolean, totalEpisodes: Int?, privateSession: Boolean, markLocally: Boolean,
     dismissal: DismissedRemoteRow?, queueSavedSync: Boolean, today: LocalDate = LocalDate.now(),
     deliveryTargets: List<LegacyTrackerTarget> = emptyList(), deliveryThresholdPercent: Int = 80,
+    playbackClock: EpisodeResume? = null,
 ): LegacyCompletionResult {
     requireLocalMutation(); requireAccountScope(account)
     if (privateSession || IncognitoMode.on) return LegacyCompletionResult.IGNORED
@@ -117,8 +118,11 @@ internal fun MediaDatabase.Transaction.completeLegacyEpisode(
         }
     }
     val result = if (firstCompletion || countActivity || seriesCompleted) LegacyCompletionResult.COMPLETED else LegacyCompletionResult.UPDATED
+    // Live players finish before the throttled checkpoint write. Once the row advances, a
+    // later checkpoint cannot enqueue this episode. External returns checkpoint here first.
+    val clock = playbackClock ?: EpisodeResume(existing.positionMs, existing.durationMs)
     if (result == LegacyCompletionResult.COMPLETED && anilistId > 0 &&
-        eligibleLegacyEpisodeProgress(watchedEpisode, existing.positionMs, existing.durationMs, deliveryThresholdPercent)) {
+        eligibleLegacyEpisodeProgress(watchedEpisode, clock.positionMs, clock.durationMs, deliveryThresholdPercent)) {
         queueLegacyProgress(account, anilistId, unitId, watchedEpisode.toInt(), totalEpisodes, deliveryTargets)
     }
     return result

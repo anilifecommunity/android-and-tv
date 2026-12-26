@@ -170,6 +170,7 @@ class SimklSyncWorker(
         if (delivery.event.progress > SimklPayloads.MAX_HISTORY_EPISODES) {
             // Preserve an unsupported mapping/count instead of ACKing a silently clamped request.
             LibraryStore.settleSimklProgress(delivery, ticket, LegacyDeliveryState.UNMAPPED)
+            LibraryStore.resumePendingProgress(ticket)
             return Result.success()
         }
         return try {
@@ -181,6 +182,7 @@ class SimklSyncWorker(
             }
             if (outcome.startsWith("not_found")) LibraryStore.settleSimklProgress(delivery, ticket, LegacyDeliveryState.UNMAPPED)
             else LibraryStore.settleSimklProgress(delivery, ticket)
+            LibraryStore.resumePendingProgress(ticket)
             Result.success()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: StaleAccountScopeException) { Result.success() }
@@ -188,6 +190,7 @@ class SimklSyncWorker(
             val state = if (error is SimklSignedOutException || error is SimklHttpException && error.status == 401)
                 LegacyDeliveryState.RECONNECT else LegacyDeliveryState.PENDING
             LibraryStore.settleSimklProgress(delivery, ticket, state)
+            if (delivery.attempts == 0) LibraryStore.resumePendingProgress(ticket)
             DiagnosticsLog.throwable("Simkl native completion remains pending", error)
             // OS attempts never consume this target. A primary-list failure is unrelated.
             if (state == LegacyDeliveryState.RECONNECT) Result.success() else Result.retry()

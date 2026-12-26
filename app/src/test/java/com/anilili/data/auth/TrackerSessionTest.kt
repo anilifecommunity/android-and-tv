@@ -112,6 +112,37 @@ class TrackerSessionTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun incompleteSnapshotsNeverStartAProgressMutation() = runBlocking<Unit> {
+        aniList("fixture-progress-owner")
+        val api = AniListClient(client(), json, server.url("/graphql").toString())
+        val session = requireNotNull(AccountService.captureSession())
+        val partial = listOf("{}", """{"mediaListEntry":{"id":9,"status":"CURRENT","repeat":0}}""",
+            """{"mediaListEntry":{"id":9,"status":"REPEATING","progress":11}}""")
+        for (media in partial) {
+            server.enqueue(MockResponse().setBody("""{"data":{"Media":$media}}"""))
+            try { withTrackerSession(session) { api.syncMediaListProgress(42, 3, 12) }; fail("Partial snapshot accepted") }
+            catch (_: IllegalStateException) { }
+        }
+        assertEquals(partial.size, server.requestCount)
+        server.enqueue(MockResponse().setBody("""{"data":{"Media":{"mediaListEntry":null}}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":{"SaveMediaListEntry":{"id":9,"status":"CURRENT","progress":3}}}"""))
+        assertEquals(3, withTrackerSession(session) { api.syncMediaListProgress(42, 3, 12) }?.progress)
+        assertEquals(partial.size + 2, server.requestCount)
+    }
+
+    @Test fun listMovesAndWatchedMarksRequireConfirmation() = runBlocking<Unit> {
+        aniList("fixture-progress-owner")
+        val api = AniListClient(client(), json, server.url("/graphql").toString())
+        val session = requireNotNull(AccountService.captureSession())
+        server.enqueue(MockResponse().setBody("""{"data":{"SaveMediaListEntry":null}}"""))
+        try { withTrackerSession(session) { api.updateMediaListStatus(42, "PAUSED") }; fail("Missing status accepted") }
+        catch (_: IllegalStateException) { }
+        server.enqueue(MockResponse().setBody("""{"data":{"Media":{"mediaListEntry":null}}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":{"SaveMediaListEntry":{"status":"COMPLETED","progress":2}}}"""))
+        try { withTrackerSession(session) { api.setWatched(42, 12) }; fail("Wrong episode count accepted") }
+        catch (_: IllegalStateException) { }
+    }
+
     @Test fun aniListProgressRequiresTheActualMutationResponseBeforeAcknowledgingDelivery() = runBlocking<Unit> {
         aniList("fixture-progress-owner")
         var confirmedProgress = "1"
