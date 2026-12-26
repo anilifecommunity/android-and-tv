@@ -40,6 +40,7 @@ class CommonsFilmProviderTest {
             assertNull(uri.userInfo)
             assertNull(stream.referer)
             assertTrue(stream.headers.isEmpty())
+            assertTrue("Commons requires the legacy-compatible OkHttp transport", stream.avoidCronet)
             assertTrue(stream.isMediaFile && stream.isActive)
             assertTrue(result.subtitles.isEmpty())
             stream.url

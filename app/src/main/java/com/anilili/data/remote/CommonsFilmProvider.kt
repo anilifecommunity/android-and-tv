@@ -43,6 +43,8 @@ internal object CommonsFilmProvider {
             isActive = true,
             width = film.width,
             height = film.height,
+            // Use PlaybackService's OkHttp client with its legacy trust anchors on older Android.
+            avoidCronet = true,
         )
         return SourcesResult(streams = listOf(stream), subtitles = emptyList(), skip = null, download = null)
     }
