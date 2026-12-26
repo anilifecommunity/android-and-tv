@@ -43,6 +43,20 @@ class LegacyProgressDeliveryTest {
             deliveryTargets = targets)
     }
 
+    @Test fun failedPageCannotStarveFreshCompletions() = runBlocking<Unit> {
+        database.transaction("profile") {
+            repeat(3) { index ->
+                queueLegacyProgress(accountScope(), 42, "legacy-episode:${index + 1}", index + 1, 12, listOf(first))
+            }
+            val page = pendingLegacyProgress(first, limit = 2)
+            page.forEach { retryLegacyProgress(accountScope(), it) }
+            val next = pendingLegacyProgress(first, limit = 2)
+            assertEquals(2, next.size)
+            assertEquals(1, next.count { it.attempts == 0 })
+            assertEquals(3, pendingLegacyProgress(first).size)
+        }
+    }
+
     @Test fun liveClockBelowCustomThresholdWinsOverAnOlderEligibleCheckpoint() = runBlocking<Unit> {
         database.transaction("profile") {
             completeLegacyEpisode(accountScope(), 42, 2.0, 3.0, null, false, 12, false, false, null, false,

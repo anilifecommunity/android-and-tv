@@ -475,6 +475,13 @@ class LibraryHistoryRuntimeIntegrationTest {
         profile = "profile"; assertEquals(before, stored()); assertEquals(before.history, LibraryStore.history.value)
     }
 
+    @Test fun watchlistRetryRemainsBoundedButRotatesPastFailedTitles() {
+        val pending = (1..45).toList()
+        assertEquals((1..40).toList(), LibraryStore.savedRetryBatch(pending, null))
+        assertEquals((41..45).toList() + (1..35).toList(), LibraryStore.savedRetryBatch(pending, 40))
+        assertEquals((1..40).toList(), LibraryStore.savedRetryBatch(pending, 99))
+    }
+
     @Test fun savedChoicesAndPendingDeliveryCommitTogetherAndNegativeCatalogueIdsStayLocal() = runBlocking<Unit> {
         runtime.initialize(source)
         LibraryStore.toggleWatchlist(WatchlistEntry(42, "Saved title", null))
@@ -807,6 +814,38 @@ class LibraryHistoryRuntimeIntegrationTest {
                     assertTrue(animeLocalRoleRows("progress-event").isEmpty())
                 }
             } finally { aniStore.clear(); malStore.clear(); AuthManager.init(context); MalAuthManager.init(context, client) }
+        }
+    }
+
+    @Test fun countCorrectionSupersedesOnlyEarlierEventsForThisTitleAndLogin() = runBlocking<Unit> {
+        com.anilili.data.auth.SecureTokenStore(context).save("fixture-explicit-correction-owner")
+        AuthManager.init(context)
+        try {
+            runtime.initialize(source)
+            val ticket = requireNotNull(LibraryStore.captureWriteTicket())
+            val tracker = requireNotNull(AccountService.captureSession())
+            val first = LegacyTrackerTarget(tracker.service, tracker.key)
+            val second = LegacyTrackerTarget(AccountService.MAL, "b".repeat(64))
+            suspend fun queue(id: Int, episode: Int) = runtime.mutate { account ->
+                queueLegacyProgress(account, id, "legacy-episode:$episode", episode, 12, listOf(first, second))
+            }!!
+            val older = queue(42, 8)
+            val other = queue(43, 2)
+            try {
+                LibraryStore.correctEpisodeCount(42, ticket) { throw IOException() }
+                fail("Failed correction succeeded")
+            } catch (_: IOException) { }
+            assertNotNull(runtime.inspect { legacyProgressDelivery(older, first) })
+            lateinit var newer: String
+            LibraryStore.correctEpisodeCount(42, ticket) { newer = queue(42, 9) }
+            runtime.inspect {
+                assertNull(legacyProgressDelivery(older, first))
+                assertNotNull(legacyProgressDelivery(older, second))
+                assertNotNull(legacyProgressDelivery(other, first))
+                assertNotNull(legacyProgressDelivery(newer, first))
+            }
+        } finally {
+            com.anilili.data.auth.SecureTokenStore(context).clear(); AuthManager.init(context)
         }
     }
 

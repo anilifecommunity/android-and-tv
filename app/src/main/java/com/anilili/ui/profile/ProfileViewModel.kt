@@ -138,6 +138,9 @@ class ProfileViewModel : ViewModel() {
                 }
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
+                // Keep a usable profile visible if the refresh triggered by a delivery fails.
+                if (refresh && previous?.service == service && _profile.value is UiState.Success &&
+                    libraryTicket?.tracker == AccountService.captureSession()) return@launch
                 _profile.value = UiState.Error(
                     e.toFailure(
                         AnililiError.ACCOUNT_PROFILE_LOAD_FAILED,

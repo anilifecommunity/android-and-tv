@@ -91,7 +91,7 @@ class ListProgressSyncWorker(
         }
         val service = requireNotNull(tracker).service
         if (!SettingsStore.completionEnabled(service)) return Result.success()
-        if (eventId != null && !LibraryStore.usesNativeProgress) return Result.retry()
+        if (libraryTicket == null || !LibraryStore.usesNativeProgress) return Result.retry()
         // A different tracker can change the library generation without changing this login.
         // KEEP can swallow the replacement wakeup while this event is still running.
         fun staleResult(): Result {
@@ -107,19 +107,18 @@ class ListProgressSyncWorker(
             LibraryStore.accountRequest(libraryTicket, targetSession = tracker, deliveryGuard = {
                 if (!SettingsStore.completionEnabled(service)) throw StaleAccountScopeException()
             }) {
-                if (eventId != null) {
-                    delivery = LibraryStore.queuedProgress(eventId, requireNotNull(libraryTicket), tracker) ?: return@accountRequest
-                    if (delivery?.state != LegacyDeliveryState.PENDING) return@accountRequest
-                }
-                val id = delivery?.event?.animeId ?: anilistId
-                val target = delivery?.event?.progress ?: progress
-                val total = delivery?.event?.totalEpisodes ?: totalEpisodes
+                val queued = LibraryStore.queuedProgress(eventId, libraryTicket, tracker) ?: return@accountRequest
+                if (queued.state != LegacyDeliveryState.PENDING) return@accountRequest
+                delivery = queued
+                val id = queued.event.animeId
+                val target = queued.event.progress
+                val total = queued.event.totalEpisodes ?: totalEpisodes
                 when (service) {
                     AccountService.MAL -> syncMal(id, target, total, libraryTicket, delivery)
                     AccountService.ANILIST -> syncAniList(id, target, resolvedTotal(id, total), libraryTicket, delivery)
                 }
             }
-            if (eventId != null) LibraryStore.resumePendingProgress(libraryTicket)
+            if (delivery != null) LibraryStore.resumePendingProgress(libraryTicket)
             Result.success()
         } catch (error: CancellationException) {
             throw error
@@ -131,30 +130,24 @@ class ListProgressSyncWorker(
                     "id=$anilistId episode=$progress",
                 error,
             )
-            if (eventId != null) {
-                val retained = delivery
-                val needsLogin = error.anililiFailure()?.error in setOf(AnililiError.ACCOUNT_SESSION_EXPIRED, AnililiError.ACCOUNT_SIGN_IN_REQUIRED)
-                if (retained != null && libraryTicket != null) {
-                    try { LibraryStore.accountRequest(libraryTicket, targetSession = tracker) {
-                        LibraryStore.retainProgress(retained, libraryTicket,
-                            if (needsLogin) LegacyDeliveryState.RECONNECT else LegacyDeliveryState.PENDING)
-                    } } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: StaleAccountScopeException) { return staleResult() }
-                    catch (storage: Exception) { DiagnosticsLog.throwable("Progress retry state could not be stored", storage) }
+            val retained = delivery ?: return Result.retry()
+            val needsLogin = error.anililiFailure()?.error in setOf(
+                AnililiError.ACCOUNT_SESSION_EXPIRED, AnililiError.ACCOUNT_SIGN_IN_REQUIRED,
+            )
+            try {
+                LibraryStore.accountRequest(libraryTicket, targetSession = tracker) {
+                    LibraryStore.retainProgress(retained, libraryTicket,
+                        if (needsLogin) LegacyDeliveryState.RECONNECT else LegacyDeliveryState.PENDING)
                 }
-                // Exhausting an OS work attempt never consumes a native completion event.
-                return if (needsLogin) Result.success() else Result.retry()
+                if (retained.attempts == 0) LibraryStore.resumePendingProgress(libraryTicket)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: StaleAccountScopeException) { return staleResult() }
+            catch (storage: Exception) {
+                DiagnosticsLog.throwable("Progress retry state could not be stored", storage)
+                return Result.retry()
             }
-            if (AccountService.active != null && runAttemptCount + 1 < attemptLimit(error)) {
-                Result.retry()
-            } else {
-                // Treat the exhausted item as consumed so a later episode appended to the unique
-                // chain is still allowed to run. Its larger progress can repair the remote state.
-                DiagnosticsLog.event(
-                    "${service.label} progress sync exhausted id=$anilistId episode=$progress",
-                )
-                Result.success()
-            }
+            // Exhausting an OS work attempt never consumes a native completion event.
+            if (needsLogin) Result.success() else Result.retry()
         }
     }
 

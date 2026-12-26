@@ -82,7 +82,7 @@ internal fun MediaDatabase.Transaction.applyLegacyExternalReturn(account: Accoun
     if (!reviewed && (result.baseline == null || result.baseline != before.baseline())) return ExternalReturnApply.REVIEW_REQUIRED
     if (!result.watched && before.watched || !reviewed && before.history == null) return ExternalReturnApply.REVIEW_REQUIRED
     // A handoff before the first checkpoint may still have another episode in Continue.
-    // Don't consume a receipt for a completion completeLegacyEpisode would ignore.
+    // Keep the receipt for review when the current row cannot accept this completion.
     if (!reviewed && result.watched && !before.watched && before.history?.episodeNumber != result.episode)
         return ExternalReturnApply.REVIEW_REQUIRED
     if (reviewed) {
