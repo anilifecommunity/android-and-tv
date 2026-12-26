@@ -20,7 +20,7 @@ Reviewed on 2026-12-25 against [2.0.0 Beta 1](https://github.com/anilifecommunit
 
 One Pace (`onepace`) has its own title route outside the 43 selectable IDs. The app retains the old AniBD label for previous downloads.
 
-[CommonsFilmProvider](../app/src/main/java/com/anilili/data/remote/CommonsFilmProvider.kt) maps the following films locally. The review checked AniList metadata, Commons public domain labels and HTTPS responses for all ten files. Each returned HTTP 200, WebM and byte-range support. Device playback still needs verification.
+[CommonsFilmProvider](../app/src/main/java/com/anilili/data/remote/CommonsFilmProvider.kt) maps the following films locally. The review checked AniList metadata, Commons public domain labels and HTTPS responses for all ten files. Each returned HTTP 200, WebM and byte-range support. On 2026-12-26, Namakura Gatana played on an Android 5.1.1 x86_64 emulator with the TV build and resumed with the mobile build on the same profile. The other nine films still need playback verification.
 
 | AniList ID | Film | AniList ID | Film |
 | --- | --- | --- | --- |

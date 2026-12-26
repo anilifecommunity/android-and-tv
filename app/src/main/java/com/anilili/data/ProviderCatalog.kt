@@ -231,7 +231,7 @@ object ProviderCatalog {
         "animeav1" to "Spanish",
         "kartoons" to "Hindi",
         "rift" to "Arabic",
-        CommonsFilmProvider.KEY to "Original (no captions)",
+        CommonsFilmProvider.KEY to CommonsFilmProvider.EDITION,
     )
 
     /**

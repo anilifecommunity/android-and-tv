@@ -33,14 +33,14 @@ internal fun WatchRecoveryDialog(
             if (options.isNotEmpty()) {
                 MidnightModalTitle("Other providers", "Choose a source", "Check the episode and audio before resuming.")
                 options.forEach { option ->
-                    val label = ProviderCatalog.label(option.provider) + " · " + option.variant.label
+                    val label = ProviderCatalog.label(option.provider) + " · " + option.trackLabel()
                     MidnightQuietAction(if (option.recentlyFailed) "$label · Failed recently" else label, { selected = option })
                 }
             }
             MidnightQuietAction("Back to player", dismiss)
         } else {
             MidnightModalTitle("Confirm the same episode", ProviderCatalog.label(target.provider),
-                "${data.seriesTitle} · Episode ${data.current.displayNumber} · ${target.variant.label}")
+                "${data.seriesTitle} · Episode ${data.current.displayNumber} · ${target.trackLabel()}")
             if (position > 0) MidnightQuietAction("Resume at ${recoveryTime(position)}", { recover(target, position) })
             MidnightQuietAction("Start over", { recover(target, 0) })
             MidnightQuietAction("Other providers", { selected = null })

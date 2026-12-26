@@ -6,6 +6,7 @@ import com.anilili.data.model.StreamItem
 /** Early Japanese films indexed by AniList ID. No title searches or third-party requests during discovery. */
 internal object CommonsFilmProvider {
     const val KEY = "commons"
+    const val EDITION = "Original (no captions)"
     private const val BASE = "https://upload.wikimedia.org/wikipedia/commons/"
 
     private data class Film(val path: String, val width: Int, val height: Int)

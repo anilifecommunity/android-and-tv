@@ -148,6 +148,7 @@ import com.anilili.data.model.EpisodeItem
 import com.anilili.data.model.SourceVariant
 import com.anilili.data.model.StreamItem
 import com.anilili.data.model.playsInWebView
+import com.anilili.data.remote.CommonsFilmProvider
 import com.anilili.data.remote.PipeBridge
 import com.anilili.data.settings.DownloadDestination
 import com.anilili.data.settings.DownloadQuality
@@ -2983,13 +2984,21 @@ private fun serverDescription(
     val languages = visibleSourceLanguages(data.languagesOf(option).sorted(), preferredLanguages)
     return listOfNotNull(
         "Playing now".takeIf { selected },
-        option.variant.spokenLabel(),
-        languages.joinToString(", ").ifEmpty { null },
+        option.trackLabel(option.variant.spokenLabel(), languages),
         "Has signs".takeIf { sourceOffersSigns(server, option.variant, data.capabilities) },
         "Fast".takeIf { ProviderCatalog.isFast(server) },
         "Can download".takeIf { sourceOffersDownload(server, option.variant, data.capabilities) },
         "Failed a moment ago".takeIf { option.recentlyFailed && !selected },
     ).joinToString(" · ")
+}
+
+/** Commons uses the SUB catalogue route for original films without a subtitle track. */
+internal fun WatchSourceOption.trackLabel(
+    variantLabel: String = variant.label,
+    languages: List<String> = emptyList(),
+): String {
+    if (provider == CommonsFilmProvider.KEY) return CommonsFilmProvider.EDITION
+    return if (languages.isEmpty()) variantLabel else variantLabel + " · " + languages.joinToString(", ")
 }
 
 /** A variant as a person would say it, for the second line of a server row. */
