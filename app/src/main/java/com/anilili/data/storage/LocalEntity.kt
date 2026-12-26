@@ -102,7 +102,7 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
         if (collection in setOf(LocalCollection.LIST, LocalCollection.GROUP)) require("name" in value)
         if (collection == LocalCollection.PORTABLE_SETTING) validatePortableSetting(key, value.getValue("value"))
         if (collection == LocalCollection.LOCAL_SETTING) {
-            require(key in LOCAL_SETTING_KEYS || READER_FIT_SETTING.matches(key) || READER_MODE_SETTING.matches(key) || LIST_KINDS_SETTING.matches(key) || TRACKER_PROOF_SETTING.matches(key) || PHYSICAL_PROGRESS_SETTING.matches(key) || EXTERNAL_RETURN_SETTING.matches(key) || WATCHED_UPLOAD_SETTING.matches(key))
+            require(key in LOCAL_SETTING_KEYS || READER_FIT_SETTING.matches(key) || READER_MODE_SETTING.matches(key) || LIST_KINDS_SETTING.matches(key) || TRACKER_PROOF_SETTING.matches(key) || PHYSICAL_PROGRESS_SETTING.matches(key) || EXTERNAL_RETURN_SETTING.matches(key) || WATCHED_UPLOAD_SETTING.matches(key) || DEVICE_LIST_SETTING.matches(key))
             if (TRACKER_PROOF_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.let { it.isString && TRACKER_KEY_PATTERN.matches(it.content) })
             if (PHYSICAL_PROGRESS_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.let { it.isString && it.content.toLongOrNull()?.let { generation -> generation >= 0 } == true })
             if (EXTERNAL_RETURN_SETTING.matches(key)) require(value.getValue("value").jsonPrimitive.let { it.isString && it.content == "applied" })
@@ -110,6 +110,9 @@ internal data class LocalEntity(val collection: LocalCollection, val value: Json
             if (key == "hiddenLibraryListIds") {
                 val ids = value.getValue("value").jsonArray
                 ids.forEach { require(it.jsonPrimitive.isString); validateLocalId(it.jsonPrimitive.content) }
+            } else if (DEVICE_LIST_SETTING.matches(key)) {
+                val ids = value.getValue("value").jsonArray
+                require(ids.size <= 20_000 && ids.all { !it.jsonPrimitive.isString && it.jsonPrimitive.intOrNull != null })
             } else if (LIST_KINDS_SETTING.matches(key)) {
                 val kinds = value.getValue("value").jsonArray
                 require(kinds.size in 1..MediaKind.entries.size && kinds.distinct().size == kinds.size)
@@ -156,6 +159,10 @@ internal fun listKindsSettingKey(profile: String, scope: String, id: String): St
 private val LOCAL_SETTING_KEYS = setOf("libraryViewNames", "hiddenLibraryListIds", "selectedMediaMode", "selectedStreamingFilter", "selectedReadingFilter", "readerPreferences")
 private val READER_FIT_SETTING = Regex("readerFit-[0-9a-f]{64}")
 private val READER_MODE_SETTING = Regex("readerMode-[0-9a-f]{64}")
+private val DEVICE_LIST_SETTING = Regex("deviceList-[0-9a-f]{64}")
+internal fun deviceListSettingKey(profile: String, scope: String, id: String) =
+    "deviceList-" + listKindsSettingKey(profile, scope, id).substringAfter('-')
+
 private val LIST_KINDS_SETTING = Regex("listKinds-[0-9a-f]{64}")
 private val BOOLEAN_SETTINGS = setOf("autoPlayNext", "autoSkipIntro", "skipFiller", "showSkipButton", "subtitlesOnDub", "showSubtitlesByDefault", "hideAdultContent", "displayRelatedManga", "blurSpoilers")
 

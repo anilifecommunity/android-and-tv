@@ -44,6 +44,24 @@ class LegacyListHydrationTest {
         SourceListStore(database).setMember(account, parent, manga, true)
     }
 
+    @Test fun signInKeepsGuestListsWithoutUploadingThemOrMaskingLaterAccountDeletes() = runBlocking<Unit> {
+        database.transaction("profile") {
+            clearLegacyTrackerState(accountScope(), requeueDeviceLists = false)
+        }
+        repeat(2) { hydrate(listOf("KEEP"), mapOf("keep" to listOf(card(77)))) }
+        val local = state()
+        assertTrue(local.customListOps.isEmpty)
+        assertEquals(setOf(42, -42, 77), local.customLists.single { it.name == "KEEP" }.entries.map { it.anilistId }.toSet())
+        assertEquals(43, local.customLists.single { it.name == "Other" }.entries.single().anilistId)
+        assertTrue(local.customLists.any { it.name == "Empty" })
+        hydrate(listOf("Other"), mapOf("other" to listOf(card(43))))
+        hydrate(emptyList(), emptyMap())
+        val after = state()
+        assertFalse(after.customLists.any { it.name == "Other" })
+        assertEquals(setOf(42, -42), after.customLists.single { listKey(it.name) == "keep" }.entries.map { it.anilistId }.toSet())
+        assertTrue(after.customListOps.isEmpty)
+    }
+
     @Test fun refreshKeepsQueuedChoicesMixedMembersStableIdsAndSettingsWithoutTrackerEcho() = runBlocking<Unit> {
         val account = database.accountScope("profile"); val source = SourceListStore(database)
         val keep = source.page(account).single { it.name == "Keep" }
