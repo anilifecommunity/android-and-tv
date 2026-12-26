@@ -1310,7 +1310,8 @@ private fun WatchContent(
             // keeps its place in the layout at every size.
             UnscaledUi {
             CompositionLocalProvider(LocalPlayerSeriesLogo provides seriesLogo) { PlayerAccentScope {
-            key(playerKind) {
+            // A retry can return the same URL. Give it fresh player state and prepare it again.
+            key(playerKind, data.playbackGeneration) {
                 when {
                     device.isTv && !fullscreen -> {
                         // Keep native PlayerView/WebView focus out of the TV episode grid: the
@@ -1467,7 +1468,6 @@ private fun WatchContent(
                         modifier = Modifier.fillMaxSize(),
                         onToggleFullscreen = onToggleFullscreen,
                         startPositionMs = data.startPositionMs,
-                        playbackGeneration = data.playbackGeneration,
                         initialPlayWhenReady = if (data.playbackGeneration > 0) true else null,
                         onProgress = onProgress,
                         onPreviousEpisode = onPrev,
