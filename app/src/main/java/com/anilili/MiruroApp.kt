@@ -131,6 +131,8 @@ class MiruroApp : Application(), ImageLoaderFactory {
         diagnosticsStep("EpisodeDownloads initialization") { EpisodeDownloads.initialize(this) }
         diagnosticsStep("WorkManager prune") { androidx.work.WorkManager.getInstance(this).pruneWork() }
         diagnosticsStep("SimklTracker.init") { com.anilili.data.remote.SimklTracker.init(this) }
+        // Also recover a commit interrupted before WorkManager enqueue on background-only starts.
+        diagnosticsStep("Resume pending progress") { com.anilili.data.library.LibraryStore.resumePendingProgress() }
         diagnosticsStep("DiagnosticsUploadManager.init") {
             com.anilili.diagnostics.DiagnosticsUploadManager.init(this)
         }

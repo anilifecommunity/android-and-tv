@@ -53,6 +53,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.anilili.data.AppGraph
 import com.anilili.data.library.HistoryEntry
+import com.anilili.data.library.EpisodeResume
 import com.anilili.data.library.LibraryStore
 import com.anilili.data.library.resumeFor
 import com.anilili.data.model.EpisodeItem
@@ -470,6 +471,7 @@ fun DownloadedEpisodeScreen(
                                         seriesCompleted = total != null && number.toInt() >= total,
                                         totalEpisodes = total,
                                         ticket = ticket,
+                                        playbackClock = EpisodeResume(positionMs, durationMs),
                                     )
                                     if (eligible) syncWatchedEpisode(meta.anilistId, number, total)
                                     else if (LibraryStore.historyFor(meta.anilistId)?.isEpisodeWatched(number) != true) locallyWatchedEpisodes.remove(number)

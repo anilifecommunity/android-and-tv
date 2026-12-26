@@ -438,7 +438,7 @@ private const val MAL_IMPORT_PER_BATCH_TIMEOUT_MS = 5_000L
 private const val MAL_IMPORT_MAX_TIMEOUT_MS = 10L * 60L * 1_000L
 
 /** Custom-list-only entries are duplicated across groups; flatten and classify by entry status. */
-internal fun MediaListCollection?.allEntries(): List<MediaListEntry> = this?.lists.orEmpty()
+internal fun MediaListCollection?.allEntries(): List<MediaListEntry> = checkNotNull(this) { "Missing AniList collection" }.lists
     .flatMap { it.entries }
     .distinctBy { it.id }
 

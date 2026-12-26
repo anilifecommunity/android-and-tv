@@ -92,6 +92,15 @@ class ListProgressSyncWorker(
         val service = requireNotNull(tracker).service
         if (!SettingsStore.completionEnabled(service)) return Result.success()
         if (eventId != null && !LibraryStore.usesNativeProgress) return Result.retry()
+        // A different tracker can change the library generation without changing this login.
+        // KEEP can swallow the replacement wakeup while this event is still running.
+        fun staleResult(): Result {
+            val current = AccountService.captureSession(service)
+            val currentProfile = LibraryStore.captureWriteTicket()?.profile ?: return Result.success()
+            return if (SettingsStore.completionEnabled(service) &&
+                matchesOrigin(profile, service.name, tracker.key, currentProfile, current?.service?.name, current?.key))
+                Result.retry() else Result.success()
+        }
         var delivery: LegacyProgressDelivery? = null
 
         return try {
@@ -115,8 +124,7 @@ class ListProgressSyncWorker(
         } catch (error: CancellationException) {
             throw error
         } catch (_: StaleAccountScopeException) {
-            // The durable event remains untouched, and cannot be sent to the replacement login.
-            Result.success()
+            staleResult()
         } catch (error: Exception) {
             DiagnosticsLog.throwable(
                 "${service.label} progress sync attempt ${runAttemptCount + 1}/${attemptLimit(error)} failed " +
@@ -131,7 +139,7 @@ class ListProgressSyncWorker(
                         LibraryStore.retainProgress(retained, libraryTicket,
                             if (needsLogin) LegacyDeliveryState.RECONNECT else LegacyDeliveryState.PENDING)
                     } } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: StaleAccountScopeException) { return Result.success() }
+                    catch (_: StaleAccountScopeException) { return staleResult() }
                     catch (storage: Exception) { DiagnosticsLog.throwable("Progress retry state could not be stored", storage) }
                 }
                 // Exhausting an OS work attempt never consumes a native completion event.

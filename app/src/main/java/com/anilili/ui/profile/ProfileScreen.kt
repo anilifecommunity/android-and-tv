@@ -211,6 +211,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -352,7 +354,15 @@ fun ProfileScreen(
         }
     }
     LaunchedEffect(loggedIn) {
+        val initial = LibraryStore.primaryProgressRevision.value
         vm.loadIfLoggedIn()
+        if (loggedIn) LibraryStore.primaryProgressRevision.collectLatest { revision ->
+            if (revision != initial) {
+                // Coalesce a burst of offline completions into one refresh while My List is open.
+                delay(1_500)
+                vm.refresh()
+            }
+        }
     }
 
     when (loginService) {

@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.serializer
@@ -81,6 +82,7 @@ object LibraryStore {
     internal suspend fun resumePlaybackAfterFailedProfileSwitch() = withContext(Dispatchers.Main.immediate) {
         playbackSwitchPending = false
         playbackWriters.forEach { it.resume() }
+        resumePendingProgress()
     }
     private val aniListSyncMutex = Mutex()
     private val accountRequestMutexes = AccountService.entries.associateWith { Mutex() }
@@ -92,6 +94,11 @@ object LibraryStore {
 
     private val _watchlist = MutableStateFlow<List<WatchlistEntry>>(emptyList())
     val watchlist = _watchlist.asStateFlow()
+
+    // The profile may have loaded just before a worker confirmed a new episode count.
+    // Signal committed primary deliveries only, including progress without a status change.
+    private val _primaryProgressRevision = MutableStateFlow(0L)
+    internal val primaryProgressRevision = _primaryProgressRevision.asStateFlow()
 
     private val _remoteStatuses = MutableStateFlow<Map<Int, String>>(emptyMap())
     val remoteStatuses = _remoteStatuses.asStateFlow()
@@ -441,6 +448,7 @@ object LibraryStore {
         seriesCompleted: Boolean,
         totalEpisodes: Int? = null,
         ticket: LibraryWriteTicket? = null,
+        playbackClock: EpisodeResume? = null,
     ): Boolean {
         val runtime = nativeRuntime
         if (runtime != null) {
@@ -456,7 +464,7 @@ object LibraryStore {
                 completeLegacyEpisode(account, anilistId, watchedEpisode,
                 nextEpisode, nextEpisodeTitle, seriesCompleted, totalEpisodes, privateSession, service == null,
                 if (service == null) null else DismissedRemoteRow(anilistId, remoteProgress[anilistId]), queueSaved,
-                deliveryTargets = targets, deliveryThresholdPercent = threshold) }
+                deliveryTargets = targets, deliveryThresholdPercent = threshold, playbackClock = playbackClock) }
             captured to result
             }
             if (result == LegacyCompletionResult.COMPLETED) resumePendingProgress(captured)
@@ -1367,6 +1375,7 @@ object LibraryStore {
             if (status == "COMPLETED" && row != null && row.episodeNumber <= progress && ownsContinue)
                 removeLegacyHistory(account, setOf(anilistId)) else emptySet()
         }
+        if (delivery != null && destination == captured.tracker) _primaryProgressRevision.update { it + 1 }
         if (removed.isNotEmpty()) scheduleWatchNext(removed = removed, ticket = captured)
     }
 

@@ -1439,6 +1439,8 @@ object SettingsStore {
             step("Tracker completion preferences migration failed") { store.edit { migrateTrackerCompletionPreferences(it) } }
             step("Hold-to-speed seed failed") { seedHoldToSpeedFromLegacyGestures() }
             var announcedReady = false
+            // save() changes the UI optimistically. Compare committed values across emissions.
+            var previousAutoSync: Boolean? = null
             store.data
                 .catch { error ->
                     if (hooks != null) throw error
@@ -1449,6 +1451,9 @@ object SettingsStore {
                     applyPreferences(preferences, announceLoaded = hooks == null)
                     if (!announcedReady) { announcedReady = true; hooks?.ready?.invoke() }
                     if (hooks != null) loaded.value = true
+                    val autoSync = preferences[AUTO_SYNC] ?: true
+                    if (previousAutoSync == false && autoSync) com.anilili.data.library.LibraryStore.resumePendingProgress()
+                    previousAutoSync = autoSync
                 }
           } catch (cancelled: CancellationException) { throw cancelled }
           catch (error: Throwable) {
