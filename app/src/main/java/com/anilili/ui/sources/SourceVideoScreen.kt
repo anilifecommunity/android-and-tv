@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.anilili.data.extensions.SourceMediaItem
+import com.anilili.data.privacy.IncognitoMode
 import com.anilili.playback.SleepTimer
 import com.anilili.playback.SourceVideoState
 import com.anilili.ui.adaptive.LocalAppDeviceProfile
@@ -22,7 +24,7 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
     onPosition: (String, Long, Long, Boolean) -> Unit, onSelect: (Int) -> Unit, onClose: () -> Unit,
     onLeaveUnsaved: () -> Unit, onEpisode: (com.anilili.data.extensions.SourceMediaUnit, Boolean) -> Unit,
     episodes: List<com.anilili.data.extensions.SourceMediaUnit>, inPictureInPicture: Boolean,
-    onPictureInPictureReadyChanged: (Boolean) -> Unit) {
+    onPictureInPictureReadyChanged: (Boolean) -> Unit, libraryItem: SourceMediaItem? = null) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val device = LocalAppDeviceProfile.current
@@ -46,12 +48,38 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
     PlayerSystemBarsEffect(activity, immersive = true, controlsVisible = controls && !inPictureInPicture, isTv = device.isTv)
     val leave = { if (!busy) onClose() }
     BackHandler(enabled = !inPictureInPicture, onBack = leave)
-    CompositionLocalProvider(LocalPlayerInPictureInPicture provides inPictureInPicture) {
+    val incognito by IncognitoMode.active.collectAsState()
+    val privateSession = video.privateSession || incognito
+    val labels = remember(video.unit, video.next, privateSession) { moviePlayerNavigation(video.unit, video.next, privateSession) }
+    val item = moviePlayerLibraryItem(libraryItem, video.unit, video.result.authority, video.account.profileId, privateSession)
+    var libraryOpen by remember(video.unit, item, inPictureInPicture) { mutableStateOf(false) }
+    val openLibrary: (() -> Unit)? = if (item != null && !busy && !saveFailed && !inPictureInPicture) {
+        { libraryOpen = true }
+    } else null
+    if (libraryOpen && item != null) {
+        SourceLibraryControl(video.result.authority.installation, item, !busy && !saveFailed, video.account,
+            onPickerDismiss = { libraryOpen = false })
+    }
+    val audio = remember(video.unit, variants, video.selected, video.requestedQuality) {
+        if (video.unit.isMovieOrTv) moviePlayerAudio(variants, video.selected, video.requestedQuality) else null
+    }
+    CompositionLocalProvider(
+        LocalPlayerInPictureInPicture provides inPictureInPicture,
+        LocalPlayerNavigationLabels provides labels,
+        LocalPlayerLibrary provides openLibrary,
+    ) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             PlayerAccentScope {
             key(video.unit.ref) {
                 PlayerSurface(stream = video.media.stream, subtitles = captions, skip = null,
-                    seriesTitle = video.title, episodeTitle = video.unit.title, artworkUrl = null, animeId = null,
+                    seriesTitle = video.title, episodeTitle = moviePlayerTitle(video.unit, video.title),
+                    pauseDescription = if (video.unit.isMovieOrTv) video.unit.description.orEmpty() else "",
+                    artworkUrl = null, animeId = null,
+                    onAddToList = openLibrary,
+                    audioSwitch = audio?.switch?.takeUnless { busy },
+                    onAudioSwitch = { choice ->
+                        if (!busy && audio != null && choice == audio.switch.other) onSelect(audio.otherIndex)
+                    },
                     provider = "extension", category = if (variants[video.selected].audio == com.anilili.data.extensions.SourceVideoAudio.DUB) "dub" else "sub",
                     episode = video.unit.ordinal.orEmpty(), startPositionMs = video.startMs,
                     autoAdvanced = video.autoAdvanced,
@@ -60,7 +88,7 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                     onEnded = { SleepTimer.consumeEpisodeEnd() }, onError = { error, _, _ -> failure = error.withCode() },
                     hasNextEpisode = video.next != null, hasPreviousEpisode = video.previous != null, isFullscreen = true,
                     onNextEpisode = { video.next?.let { onEpisode(it, false) } },
-                    onAutoAdvance = { if (!episodePicker) video.next?.let { onEpisode(it, true) } },
+                    onAutoAdvance = { if (!episodePicker && !libraryOpen) video.next?.let { onEpisode(it, true) } },
                     onPreviousEpisode = video.previous?.let { previous -> { onEpisode(previous, false) } },
                     nextSeasonLabel = video.next?.season?.takeIf { it != video.unit.season }?.let { "Season $it" },
                     nextEpisodeIndex = null,
@@ -72,8 +100,11 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                     onFinalProgress = { url, position, duration -> onPosition(url, position, duration, true) },
                     sourceOptions = variants.mapIndexed { index, source -> PlayerSourceOption("source-$index",
                         source.label ?: source.quality ?: "Source ${index + 1}",
-                        if (sourceVideoSupported(source)) listOfNotNull(source.quality, source.audioLanguage, source.audio.name.lowercase()).distinct().joinToString(" · ")
-                        else "Unsupported video format or subtitle timing",
+                        when {
+                            !sourceVideoSupported(source) -> "Unsupported video format or subtitle timing"
+                            video.unit.isMovieOrTv -> moviePlayerSourceDetail(source)
+                            else -> listOfNotNull(source.quality, source.audioLanguage, source.audio.name.lowercase()).distinct().joinToString(" · ")
+                        },
                         index == video.selected, !busy && sourceVideoSupported(source), { onSelect(index) }) })
             }
             }

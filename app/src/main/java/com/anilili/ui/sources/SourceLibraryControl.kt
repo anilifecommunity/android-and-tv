@@ -32,7 +32,8 @@ internal fun sourceLibraryStatusLabel(kind: MediaKind?, status: String?): String
 }
 
 @Composable
-internal fun SourceLibraryControl(source: InstalledExtensionSource, item: SourceMediaItem, enabled: Boolean, expectedAccount: AccountScope? = null) {
+internal fun SourceLibraryControl(source: InstalledExtensionSource, item: SourceMediaItem, enabled: Boolean,
+    expectedAccount: AccountScope? = null, onPickerDismiss: (() -> Unit)? = null) {
     val revision by AppGraph.mediaDatabase.changes.collectAsState()
     val profile by Profiles.activeId.collectAsState()
     val configuration by SettingsStore.extensionConfigurationRevision.collectAsState()
@@ -72,33 +73,44 @@ internal fun SourceLibraryControl(source: InstalledExtensionSource, item: Source
                 }
                 AppGraph.requireReadingAccount(captured)
                 choosing = false
+                onPickerDismiss?.invoke()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { message = "The library change could not be saved. Check storage and source settings, then retry." }
             finally { saving = false }
         }
     }
-    MidnightSettingRow(if (saving) "Saving My List…" else if (row?.saved == true) "My List: ${sourceLibraryStatusLabel(item.ref.kind, row?.status)}" else "Save to My List",
-        onClick = { choosing = true }, enabled = enabled && !saving && loadedRevision == revision && account != null,
-        busy = saving || (loadedRevision != revision && message == null), showChevron = false,
-        description = when {
-            saving -> "Waiting for this library change to be stored."
-            message != null -> null
-            loadedRevision != revision || account == null -> "Loading library state…"
-            !enabled -> "Wait for the current source request to finish."
-            else -> null
-        })
-    message?.let {
-        Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        MidnightQuietAction("Retry library", { retry++ }, enabled = !saving)
+    val ready = loadedRevision == revision && account != null
+    if (onPickerDismiss == null) {
+        MidnightSettingRow(if (saving) "Saving My List…" else if (row?.saved == true) "My List: ${sourceLibraryStatusLabel(item.ref.kind, row?.status)}" else "Save to My List",
+            onClick = { choosing = true }, enabled = enabled && !saving && loadedRevision == revision && account != null,
+            busy = saving || (loadedRevision != revision && message == null), showChevron = false,
+            description = when {
+                saving -> "Waiting for this library change to be stored."
+                message != null -> null
+                loadedRevision != revision || account == null -> "Loading library state…"
+                !enabled -> "Wait for the current source request to finish."
+                else -> null
+            })
+        message?.let {
+            Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            MidnightQuietAction("Retry library", { retry++ }, enabled = !saving)
+        }
     }
-    if (choosing) MidnightDialogHost(onDismiss = { choosing = false }, canDismiss = !saving,
+    if (choosing || onPickerDismiss != null) MidnightDialogHost(
+        onDismiss = { choosing = false; onPickerDismiss?.invoke() }, canDismiss = !saving,
         header = { Text("My List") }) {
         if (saving) Text("Saving My List…", modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        if (onPickerDismiss != null) {
+            Text(item.title)
+            if (!ready && message == null) Text("Loading library state…")
+            if (!ready && message != null) MidnightQuietAction("Retry library", { retry++ }, enabled = !saving)
+        }
         SOURCE_LIBRARY_STATUSES.forEach { status ->
             MidnightChoiceRow(sourceLibraryStatusLabel(item.ref.kind, status), row?.saved == true && row?.status == status,
-                { write(status) }, enabled = !saving)
+                { write(status) }, enabled = enabled && !saving && ready)
         }
-        if (row?.saved == true) MidnightQuietAction("Remove from My List", { write(null) }, enabled = !saving, destructive = true)
+        if (row?.saved == true) MidnightQuietAction("Remove from My List", { write(null) },
+            enabled = enabled && !saving && ready, destructive = true)
         message?.let { Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
 }

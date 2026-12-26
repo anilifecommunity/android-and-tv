@@ -20,6 +20,7 @@ import com.anilili.data.model.MediaKind
 import com.anilili.data.model.ReadingDownload
 import com.anilili.data.model.READING_DOWNLOAD_KINDS
 import com.anilili.data.profiles.Profiles
+import com.anilili.data.settings.ContentMode
 import com.anilili.data.settings.SettingsStore
 import com.anilili.data.storage.AccountScope
 import com.anilili.ui.adaptive.focusHighlight
@@ -27,14 +28,18 @@ import com.anilili.ui.components.PageSearch
 import com.anilili.ui.components.LocalAppChromeBottomInset
 import com.anilili.ui.dialogs.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
 private data class LibraryRequest(val profile: String, val revision: Long, val kind: MediaKind?, val offset: Int,
     val query: String, val status: String?, val hideAdult: Boolean, val history: Boolean, val groupId: String?, val listId: String?,
-    val selection: com.anilili.data.settings.ContentSelection?)
+    val selection: com.anilili.data.settings.ContentSelection?, val order: MovieLibraryOrder, val after: SourceLibraryEntry?)
 private class LibraryLoad(val request: LibraryRequest, val account: AccountScope?,
-    val page: SourceLibraryPage?, val error: String? = null, val group: SourceGroup? = null, val list: SourceList? = null)
+    val page: SourceLibraryPage?, val error: String? = null, val group: SourceGroup? = null, val list: SourceList? = null,
+    val moreSorted: Boolean = false)
 private class LibrarySelection(val source: InstalledExtensionSource, val saved: SavedSourceItem, val account: AccountScope, val unitId: String?)
 private class OfflineSelection(val account: AccountScope, val record: ReadingDownload? = null)
 private class LabelSelection(val account: AccountScope, val media: com.anilili.data.model.MediaRef?)
@@ -56,9 +61,14 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
     var listId by rememberSaveable(profile) { mutableStateOf<String?>(null) }
     var groupUnits by rememberSaveable(profile, groupId) { mutableStateOf(false) }
     var cursors by rememberSaveable(profile, kindName, status, query, history, hideAdult, groupId, listId, contentSelection) { mutableStateOf(listOf(0)) }
-    val offset = cursors.last()
+    val movies = contentSelection?.mode == ContentMode.MOVIE_TV
+    var movieOrder by rememberSaveable(profile) { mutableStateOf(MovieLibraryOrder.UPDATED) }
+    val order = if (movies && groupId == null && listId == null) movieOrder else MovieLibraryOrder.UPDATED
+    val sorted = order != MovieLibraryOrder.UPDATED
+    val offset = if (sorted) 0 else cursors.last()
     val kind = MediaKind.entries.firstOrNull { it.name == kindName && (contentSelection == null || it in contentSelection.kinds) }
     val filter = SourceLibraryFilter(kind, query, status, hideAdult, history, contentSelection)
+    var anchors by remember(profile, filter, order, revision) { mutableStateOf(emptyList<SourceLibraryEntry>()) }
     val statusKind = kind ?: contentSelection?.kinds?.firstOrNull()
     var retry by remember(profile) { mutableIntStateOf(0) }
     var opening by remember(profile) { mutableStateOf(false) }
@@ -102,7 +112,7 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         return
     }
     val scope = rememberCoroutineScope()
-    val request = LibraryRequest(profile, revision, kind, offset, query, status, hideAdult, history, groupId, listId, contentSelection)
+    val request = LibraryRequest(profile, revision, kind, offset, query, status, hideAdult, history, groupId, listId, contentSelection, order, anchors.lastOrNull())
     val load by produceState<LibraryLoad?>(null, request, retry) {
         try {
             val account = AppGraph.mediaDatabase.accountScope(profile)
@@ -110,10 +120,22 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
             val group = groupId?.let { requireNotNull(AppGraph.sourceGroups.get(account, it)) }
             val list = listId?.let { requireNotNull(AppGraph.sourceLists.get(account, it)) }
             if (list != null && !list.supports(filter)) { listId = null; return@produceState }
+            suspend fun readPage(cursor: Int) = AppGraph.sourceLibrary.page(account, request.kind, cursor,
+                hideAdult = request.hideAdult, query = request.query, status = request.status, history = request.history,
+                groupId = request.groupId, listId = request.listId, selection = request.selection)
+            if (sorted) {
+                if (request.query.isNotBlank()) delay(200)
+                val window = withContext(Dispatchers.Default) {
+                    sortedMovieLibraryWindow(order, request.after, read = ::readPage)
+                }
+                AppGraph.requireReadingAccount(account)
+                value = LibraryLoad(request, account, window.page, moreSorted = window.more)
+                return@produceState
+            }
             var cursor = offset
             var page: SourceLibraryPage
             do {
-                page = AppGraph.sourceLibrary.page(account, kind, cursor, hideAdult = hideAdult, query = query, status = status, history = history, groupId = groupId, listId = listId, selection = contentSelection)
+                page = readPage(cursor)
                 cursor = page.nextOffset ?: cursor
                 yield()
             } while (page.entries.isEmpty() && page.nextOffset != null)
@@ -192,14 +214,14 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
         }
     }
     val dismiss = { if (!opening) onDismiss() }
-    val content: @Composable ColumnScope.() -> Unit = {
+    val controls: @Composable () -> Unit = {
         Text(current?.group?.name ?: current?.list?.name ?: contentSelection?.mode?.label(language)?.let { "$it library" } ?: "Source library", style = MaterialTheme.typography.headlineSmall)
-        Text("Titles saved from installed sources.")
+        if (!movies) Text("Titles saved from installed sources.")
         contentSelection?.comicFormat?.let { Text("Format: ${it.label()}") }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { MidnightQuietAction("Series groups", { current?.account?.let { groups = LabelSelection(it, null) } }, enabled = current?.account != null && !opening) }
             item { MidnightQuietAction("Custom lists", { current?.account?.let { lists = LabelSelection(it, null) } }, enabled = current?.account != null && !opening) }
-            item { MidnightQuietAction("Reading downloads", { current?.account?.let { offline = OfflineSelection(it) } }, enabled = current?.account != null && !opening) }
+            if (!movies) item { MidnightQuietAction("Reading downloads", { current?.account?.let { offline = OfflineSelection(it) } }, enabled = current?.account != null && !opening) }
         }
         if (groupId != null || listId != null) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { MidnightQuietAction("All source titles", { groupId = null; listId = null }, enabled = !opening) }
@@ -207,40 +229,81 @@ internal fun SourceLibraryDialog(onDismiss: () -> Unit, onVideoReady: () -> Unit
                 item { MidnightQuietAction("Use automatic group cover", { groupWrite(account) { AppGraph.sourceGroups.cover(account, group.id, null) } }, enabled = !opening) }
             } }
         }
-        if (groupId == null && listId == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (movies && groupId == null && listId == null) {
+            MovieLibraryTabs(history, status) { showHistory, chosen ->
+                history = showHistory
+                status = chosen
+            }
+        } else if (groupId == null && listId == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!history, { history = false }, { Text("My List") }, modifier = Modifier.focusHighlight())
             FilterChip(history, { history = true }, { Text("History") }, modifier = Modifier.focusHighlight())
         }
         else if (groupId != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!groupUnits, { groupUnits = false }, { Text("Titles") }, modifier = Modifier.focusHighlight())
-            FilterChip(groupUnits, { groupUnits = true }, { Text("Episodes / chapters") }, modifier = Modifier.focusHighlight())
+            FilterChip(groupUnits, { groupUnits = true }, { Text(if (movies) "Episodes" else "Episodes / chapters") }, modifier = Modifier.focusHighlight())
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!movies || contentSelection?.streamingKind == null) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item { FilterChip(kind == null, { kindName = null }, { Text("All") }, modifier = Modifier.focusHighlight()) }
             items(MediaKind.entries.filter { contentSelection == null || it in contentSelection.kinds }) { option ->
-                FilterChip(kind == option, { kindName = option.name }, { Text(option.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                FilterChip(kind == option, { kindName = option.name }, { Text(if (!movies) option.name.lowercase().replaceFirstChar { it.uppercase() }
+                    else if (option == MediaKind.TV) "TV series" else "Movies") },
                     modifier = Modifier.focusHighlight())
             }
         }
-        PageSearch(query, { query = it.take(256) }, "Search source library", "Clear source library search")
-        MidnightQuietAction(status?.let { "Status: ${sourceLibraryStatusLabel(statusKind, it)}" } ?: "All statuses", { statusPicker = true })
+        PageSearch(query, { query = it.take(256) }, if (movies) "Search your titles" else "Search source library", "Clear source library search")
+        val statusLabel = status?.let { "Status: ${sourceLibraryStatusLabel(statusKind, it)}" } ?: "All statuses"
+        if (movies && groupId == null && listId == null) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { MidnightQuietAction(statusLabel, { statusPicker = true }) }
+                item { MovieLibrarySort(order) { movieOrder = it; cursors = listOf(0) } }
+            }
+        } else MidnightQuietAction(statusLabel, { statusPicker = true })
+    }
+    val content: @Composable ColumnScope.() -> Unit = {
+        if (!movies) controls()
         if (current == null || opening) LinearProgressIndicator(Modifier.fillMaxWidth())
         (message ?: current?.error)?.let { Text(it); MidnightQuietAction("Retry", { retry++; message = null }, enabled = !opening) }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (movies) item(key = "movie-library-controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { controls() }
+            }
             if (!groupUnits) current?.group?.let { group -> current?.account?.let { account ->
                 item(key = "group-cover:${group.id}") { SourceGroupCover(account, group) }
             } }
-            if (current?.page != null && entries.isEmpty()) item { Text("No source titles match these filters.") }
+            if (current?.page != null && entries.isEmpty()) item {
+                when {
+                    !movies -> Text("No source titles match these filters.")
+                    query.isNotEmpty() || status != null || kind != null -> {
+                        Text("No titles match these filters.")
+                        MidnightQuietAction("Clear filters", { query = ""; status = null; kindName = null })
+                    }
+                    groupId != null || listId != null -> Text("No matching movies or series in this collection.")
+                    history -> Text("Movies and episodes you play will appear here.")
+                    else -> Text("Open a movie or series and choose Save to My List to add it here.")
+                }
+            }
             if (groupId != null && groupUnits) {
                 if (active) sourceGroupUnits(entries, groupCache, !opening) { member, unit -> open(member, false, unit) }
             } else items(entries, key = { "${it.ref.kind}:${it.ref.mediaKey}" }) { row ->
                 val cover = current?.group?.coverAssetId == sourceGroupCoverId(row.ref)
+                if (movies && current?.account != null) {
+                    MovieLibraryRow(row, current.account, revision, cover, !opening,
+                        onOpen = { open(row, false) }, onResume = { open(row, true) },
+                        onOptions = { actions = LibraryActions(current.account, row, current.group) })
+                    return@items
+                }
                 MidnightSettingRow(row.title, description = "${row.ref.kind.name.lowercase()} · ${sourceLibraryStatusLabel(row.ref.kind, row.status)}" + if (cover) " · Group cover" else "",
                     enabled = !opening, onClick = { open(row, false) })
                 if (row.unitId != null && row.watchedAt != null) MidnightQuietAction("Continue ${row.title}", { open(row, true) }, enabled = !opening)
                 MidnightQuietAction("Options for ${row.title}", { current?.account?.let { actions = LibraryActions(it, row, current?.group) } }, enabled = !opening)
             }
-            if (cursors.size > 1) item { MidnightQuietAction("Previous page", { cursors = cursors.dropLast(1) }, enabled = !opening) }
+            if (sorted && anchors.isNotEmpty()) item {
+                MidnightQuietAction("Previous page", { anchors = anchors.dropLast(1) }, enabled = !opening)
+            }
+            if (current?.moreSorted == true && entries.isNotEmpty()) item {
+                MidnightQuietAction("Next page", { anchors = anchors + entries.last() }, enabled = !opening)
+            }
+            if (!sorted && cursors.size > 1) item { MidnightQuietAction("Previous page", { cursors = cursors.dropLast(1) }, enabled = !opening) }
             current?.page?.nextOffset?.let { next -> item { MidnightQuietAction("Next page", { cursors = cursors + next }, enabled = !opening) } }
         }
     }

@@ -412,7 +412,7 @@ internal class SourceBrowseViewModel(private val owner: String,
         if (_state.value.video === video) videoProgress.position(video, url, positionMs, durationMs, final)
     }
 
-    fun playVideo(unit: SourceMediaUnit, selected: Int? = null, autoAdvanced: Boolean = false) {
+    fun playVideo(unit: SourceMediaUnit, selected: Int? = null, autoAdvanced: Boolean = false, restart: Boolean = false) {
         val before = _state.value
         if (before.busy || unit.media.kind !in setOf(MediaKind.ANIME, MediaKind.MOVIE, MediaKind.TV) ||
             unit.unavailable != null || unit !in before.units.orEmpty() || resultStamp != stamp()) return
@@ -433,7 +433,11 @@ internal class SourceBrowseViewModel(private val owner: String,
             AppGraph.requireReadingAccount(account)
             val origin = prior?.origin ?: AppGraph.videoProgress.captureProgressOrigin(account)
             val stored = AppGraph.videoProgress.get(account, unit.media, unit.unitId)
-            val start = if (prior != null && position != null) position else stored?.takeUnless { it.completed }?.positionMs ?: 0L
+            val start = when {
+                prior != null && position != null -> position
+                restart -> 0L
+                else -> stored?.takeUnless { it.completed }?.positionMs ?: 0L
+            }
             var prepared: SourceVideoMedia? = null
             try {
                 val media = withContext(Dispatchers.IO) {

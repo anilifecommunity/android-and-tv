@@ -437,6 +437,18 @@ internal class MediaDatabase(context: Context, name: String = "anilife-media.db"
             if (it.moveToFirst()) LocalEntity(collection, storageJson.parseToJsonElement(it.getString(0)).jsonObject) else null
         }
 
+        /** Use the title index rather than looking up every episode of a long-running series. */
+        fun forEachMoviePosition(ref: MediaRef, read: (JsonObject) -> Unit) {
+            require(ref.kind == MediaKind.MOVIE || ref.kind == MediaKind.TV)
+            val collection = LocalCollection.PROGRESS
+            db.query(collection.table, arrayOf("payload"),
+                "profile_id=? AND scope=? AND kind=? AND media_key=?",
+                arrayOf(profile, scopeFor(collection), ref.kind.name, ref.mediaKey), null, null,
+                "updated_at DESC, entity_key").use { rows ->
+                while (rows.moveToNext()) read(storageJson.parseToJsonElement(rows.getString(0)).jsonObject)
+            }
+        }
+
         fun animeLocalRows(after: String?, limit: Int = 1000): List<LocalEntity> {
             require(limit in 1..1000 && (after == null || after.length in 1..512))
             return db.query("anime_local", arrayOf("payload"), "profile_id=? AND scope=?" + (if (after == null) "" else " AND entity_key>?"),

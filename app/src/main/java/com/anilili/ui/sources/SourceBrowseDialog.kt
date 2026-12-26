@@ -69,7 +69,7 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
             { url, position, duration, final -> vm.videoPosition(video, url, position, duration, final) },
             { vm.playVideo(video.unit, it) }, vm::back, { vm.leaveUnsavedVideo(video) },
             { unit, auto -> vm.playVideo(unit, autoAdvanced = auto) }, state.units.orEmpty(),
-            inPictureInPicture, onPictureInPictureReadyChanged)
+            inPictureInPicture, onPictureInPictureReadyChanged, libraryItem = state.detail?.item)
         return
     }
     if (playbackOnly) {
@@ -113,11 +113,20 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
         }
         MidnightFilledAction("Done", { homePicker = false })
     }
-    val back = { if (state.detailsOpen) vm.back() else onDismiss() }
+    val directMovie = initialItem?.ref?.kind in setOf(MediaKind.MOVIE, MediaKind.TV) &&
+        state.items.isEmpty() && !state.reconnecting
+    val back = { if (state.detailsOpen && !directMovie) vm.back() else onDismiss() }
     MidnightPage(onDismiss = back) {
         Text(if (state.detailsOpen) state.detail?.item?.title ?: "Details" else source.name,
             style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
+        val movie = state.detail?.takeIf { state.detailsOpen && !state.reconnecting &&
+            it.item.ref.kind in setOf(MediaKind.MOVIE, MediaKind.TV) }
+        if (movie != null) key(movie.item.ref.target) {
+            MovieDetails(movie, source, state, initialAccount, detailsScroll, Modifier.weight(1f).fillMaxWidth(),
+                onLoad = vm::chapters, onPlay = { unit, restart -> vm.playVideo(unit, restart = restart) },
+                related = movie.recommendations.filter { (!hideAdult || it.isAdult == false) && (selection == null || selection.matches(it.ref)) },
+                onRelated = { vm.select(it) })
+        } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp),
             state = if (state.detailsOpen) detailsScroll else resultsScroll,
             contentPadding = PaddingValues(vertical = 16.dp)) {
             if (!state.detailsOpen) {
@@ -223,6 +232,6 @@ internal fun SourceBrowseDialog(source: InstalledExtensionSource, onDismiss: () 
                 MidnightQuietAction("Find this title in the current source", vm::reconnectSavedTitle)
             }
         }
-        MidnightFilledAction(if (state.detailsOpen) "Back to results" else "Close", back)
+        MidnightFilledAction(if (state.detailsOpen && !directMovie) "Back to results" else "Close", back)
     }
 }

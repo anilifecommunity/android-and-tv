@@ -852,6 +852,7 @@ internal val cinemaPhoneTabs = phoneTabs
 internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean, contentMode: ContentMode = ContentMode.ANIME): String = when {
     this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
     this == Tab.SEARCH && contentMode != ContentMode.ANIME -> if (language.usesSpanish()) "Buscar en fuentes" else "Search sources"
+    this == Tab.SCHEDULE && contentMode == ContentMode.MOVIE_TV -> if (language.usesSpanish()) "Estrenos" else "Releases"
     this == Tab.SCHEDULE && contentMode != ContentMode.ANIME -> if (language.usesSpanish()) "Calendario de anime" else "Anime schedule"
     !cinema -> label(language)
     this == Tab.SEARCH -> if (language.usesSpanish()) "Explorar" else "Browse"
@@ -1102,7 +1103,12 @@ private fun MiruroRoot(
     // Held here rather than by Home, so the deck — and the titles it has already dealt — outlives
     // the popup closing and Home leaving composition.
     val randomVm: RandomAnimeViewModel = viewModel()
-    var showRandomPick by rememberSaveable { mutableStateOf(false) }
+    var showRandomPick by rememberSaveable(contentSelection.mode) { mutableStateOf(false) }
+    val movieMode = contentSelection.mode == ContentMode.MOVIE_TV
+    val openRandom = {
+        if (!movieMode) randomVm.ensurePick()
+        showRandomPick = true
+    }
 
     val navBarInsetForChrome = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hasPhoneBottomBarForChrome = showPhoneNavigation && !deviceProfile.useNavigationRail
@@ -1218,10 +1224,7 @@ private fun MiruroRoot(
                             onNotificationsClick = {
                                 nav.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true }
                             },
-                            onRandomClick = {
-                                randomVm.ensurePick()
-                                showRandomPick = true
-                            },
+                            onRandomClick = openRandom,
                             searchNavFocusRequester = tvSearchRailFocusRequester,
                             searchFieldFocusTarget = tvSearchFieldFocusTarget,
                             homeContentFocusTarget = tvHomePrimaryFocusTarget,
@@ -1288,7 +1291,7 @@ private fun MiruroRoot(
             // while the feed scrolls, either way: it used to step aside with the top bar on a
             // downward scroll, which hid it exactly while someone was browsing for something to
             // watch — and the capsule it sits on never hides, so it read as a button that vanished.
-            if (currentRoute == Routes.HOME && contentSelection.mode == ContentMode.ANIME && !deviceProfile.isTv && !chromeTakeover.active) {
+            if (currentRoute == Routes.HOME && (contentSelection.mode == ContentMode.ANIME || movieMode) && !deviceProfile.isTv && !chromeTakeover.active) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1303,15 +1306,18 @@ private fun MiruroRoot(
                         .tourTarget(TourTarget.DICE),
                 ) {
                     RandomAnimeButton(
-                        onClick = {
-                            randomVm.ensurePick()
-                            showRandomPick = true
-                        },
+                        onClick = openRandom,
+                        label = if (movieMode) "Random movie or series" else "Random anime",
                         backdrop = navBackdrop,
                     )
                 }
             }
-            if (showRandomPick) {
+            if (showRandomPick && movieMode) {
+                com.anilili.ui.sources.MovieRandomDialog(contentSelection,
+                    onDismiss = { showRandomPick = false },
+                    onSearch = { showRandomPick = false; nav.navigateTab(Routes.SEARCH) },
+                    onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } })
+            } else if (showRandomPick) {
                 val randomState by randomVm.state.collectAsState()
                 RandomAnimeDialog(
                     state = randomState,
@@ -1598,7 +1604,9 @@ private fun AppTvTopNavigation(
                     ) {
                         Icon(
                             Icons.Default.Casino,
-                            contentDescription = if (menuLanguage.usesSpanish()) "Anime al azar" else "Random anime",
+                            contentDescription = if (contentMode == ContentMode.MOVIE_TV) {
+                                if (menuLanguage.usesSpanish()) "Película o serie al azar" else "Random movie or series"
+                            } else if (menuLanguage.usesSpanish()) "Anime al azar" else "Random anime",
                             tint = randomFocus.content(ComposeColor.White.copy(.78f)),
                         )
                     }
@@ -2051,7 +2059,13 @@ private fun AppNavHost(
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route HOME content entered") }
                 ContentModeDestination(contentProfile) { contentSelection ->
                     if (contentSelection.mode != ContentMode.ANIME) TvTopNavigationInset {
-                        SourceContentHome(contentSelection,
+                        if (contentSelection.mode == ContentMode.MOVIE_TV) com.anilili.ui.sources.MovieHome(
+                            contentSelection,
+                            onSources = { nav.navigateTab(Routes.SOURCES) },
+                            onSearch = { nav.navigateTab(Routes.SEARCH) },
+                            onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                            primaryFocus = tvHomePrimaryFocusTarget)
+                        else SourceContentHome(contentSelection,
                             onSources = { nav.navigateTab(Routes.SOURCES) },
                             onSearch = { nav.navigateTab(Routes.SEARCH) },
                             onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
@@ -2114,7 +2128,12 @@ private fun AppNavHost(
                     ContentModeDestination(contentProfile) { selection ->
                         if (usesSourceSearch(selection.mode, entry.arguments?.getInt(Routes.Arg.STUDIO_ID),
                             entry.arguments?.getString(Routes.Arg.GENRE), entry.arguments?.getString(Routes.Arg.QUERY))) {
-                            SourceContentHome(selection,
+                            if (selection.mode == ContentMode.MOVIE_TV) com.anilili.ui.sources.MovieSearchScreen(selection,
+                                onSources = { nav.navigateTab(Routes.SOURCES) },
+                                onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                                onSchedule = { nav.navigateTab(Routes.SCHEDULE) },
+                                primaryFocus = tvSearchFieldFocusTarget)
+                            else SourceContentHome(selection,
                                 onSources = { nav.navigateTab(Routes.SOURCES) },
                                 onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
                                 primaryFocus = tvSearchFieldFocusTarget, search = true)
@@ -2132,7 +2151,12 @@ private fun AppNavHost(
             composable(Routes.SCHEDULE) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route SCHEDULE content entered") }
                 TvTopNavigationInset {
-                    ScheduleScreen(onAnimeClick = { id -> nav.navigate(Routes.detail(id)) })
+                    ContentModeDestination(contentProfile) { selection ->
+                        if (selection.mode == ContentMode.MOVIE_TV) com.anilili.ui.sources.MovieReleaseScreen(
+                            selection, onSearch = { nav.navigateTab(Routes.SEARCH) },
+                            onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } })
+                        else ScheduleScreen(onAnimeClick = { id -> nav.navigate(Routes.detail(id)) })
+                    }
                 }
             }
             composable(Routes.MORE) {

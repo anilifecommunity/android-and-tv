@@ -29,6 +29,39 @@ class VideoProgressStoreTest {
     }
     @After fun close() = runBlocking<Unit> { IncognitoMode.set(false); database.close(); context.deleteDatabase("video-progress.db") }
 
+    @Test fun watchedControlsRespectEditionSourceProfileAndUnknownDuration() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val origin = store.captureProgressOrigin(account)
+        store.save(account, ref(), "cut", 12_000, 90_000, false)
+        store.save(account, ref(), "removed", 23_000, 80_000, false)
+        store.markMovieWatched(account, ref(), "cut", true, origin)
+        store.markMovieWatched(account, ref(), "special", true, origin)
+        val available = setOf("cut", "special")
+        val positions = store.moviePositions(account, ref(), available)
+        assertEquals(mapOf("cut" to VideoPosition(90_000, 90_000, true),
+            "special" to VideoPosition(0, 0, true)), positions)
+        assertTrue(store.moviePositions(account, ref(MediaKind.TV), available).isEmpty())
+        assertTrue(store.moviePositions(account, ref(source = "another"), available).isEmpty())
+        assertTrue(store.moviePositions(database.accountScope("other"), ref(), available).isEmpty())
+        store.markMovieWatched(account, ref(), "cut", false, origin)
+        assertEquals(VideoPosition(0, 90_000, false), store.get(account, ref(), "cut"))
+        store.save(account, ref(), "cut", 15_000, 90_000, false)
+        assertEquals(VideoPosition(15_000, 90_000, false), store.get(account, ref(), "cut"))
+    }
+
+    @Test fun privateOrStaleActionsCannotOverwriteEpisodeProgress() = runBlocking<Unit> {
+        val account = database.accountScope("profile")
+        val origin = store.captureProgressOrigin(account)
+        val show = ref(MediaKind.TV)
+        store.save(account, show, "pilot", 2_000, 40_000, false)
+        IncognitoMode.set(true)
+        assertTrue(runCatching { store.markMovieWatched(account, show, "pilot", true, origin) }.isFailure)
+        IncognitoMode.set(false)
+        database.transaction(account.profileId) { adoptPhysicalProgress(setOf(show.target)) }
+        assertTrue(runCatching { store.markMovieWatched(account, show, "pilot", true, origin) }.isFailure)
+        assertEquals(VideoPosition(2_000, 40_000, false), store.get(account, show, "pilot"))
+    }
+
     @Test fun restartRetainsExactTypedPositionWithoutCrossingAnyIdentityBoundary() = runBlocking<Unit> {
         val account = database.accountScope("profile")
         store.save(account, ref(), "movie", 12_345, 100_000, false)

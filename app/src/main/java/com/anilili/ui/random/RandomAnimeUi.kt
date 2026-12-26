@@ -130,11 +130,12 @@ fun RandomAnimeButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     backdrop: HazeState? = null,
+    label: String = "Random anime",
 ) {
     val spin = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     FloatingNavDisc(
-        contentDescription = "Random anime",
+        contentDescription = label,
         onClick = {
             scope.launch { spin.animateTo(spin.value + 360f, DieSettle) }
             onClick()

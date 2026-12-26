@@ -20,10 +20,11 @@ class CinemaNavigationTest {
     }
 
     @Test
-    fun readingAndMovieNavigationNameSourceSearchAndAnimeOnlySchedule() {
+    fun readingAndMovieNavigationNameSourceSearchAndModeSpecificSchedule() {
         ContentMode.entries.filter { it != ContentMode.ANIME }.forEach { mode ->
             assertEquals("Search sources", Tab.SEARCH.navigationLabel(MenuLanguage.ENGLISH, false, mode))
-            assertEquals("Anime schedule", Tab.SCHEDULE.navigationLabel(MenuLanguage.ENGLISH, true, mode))
+            assertEquals(if (mode == ContentMode.MOVIE_TV) "Releases" else "Anime schedule",
+                Tab.SCHEDULE.navigationLabel(MenuLanguage.ENGLISH, true, mode))
             assertEquals("Buscar en fuentes", Tab.SEARCH.navigationLabel(MenuLanguage.SPANISH, true, mode))
             assertEquals("My List", Tab.MORE.navigationLabel(MenuLanguage.ENGLISH, false, mode))
         }
