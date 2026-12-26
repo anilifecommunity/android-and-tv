@@ -30,6 +30,8 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
     val captions by video.media.subtitleUpdates.collectAsState()
     val resolution by video.result.resolutionStatus.collectAsState()
     var failure by remember(video.media) { mutableStateOf<String?>(null) }
+    var interrupted by remember(video.media) { mutableStateOf<Long?>(null) }
+    val failedVariants = remember(video.result) { mutableSetOf<Int>() }
     var controls by remember { mutableStateOf(true) }
     var episodePicker by remember(video.unit.ref) { mutableStateOf(false) }
     DisposableEffect(video.media) {
@@ -56,8 +58,22 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                     episode = video.unit.ordinal.orEmpty(), startPositionMs = video.startMs,
                     autoAdvanced = video.autoAdvanced,
                     initialPlayWhenReady = video.resumePlayWhenReady,
+                    onPlaybackActiveChanged = { ready ->
+                        if (ready) com.anilili.data.AppGraph.sourceVideoPlayback.pictureReady(video)
+                    },
                     isLoadingSources = resolution == com.anilili.data.extensions.SourceResolutionStatus.RESOLVING,
-                    onEnded = { SleepTimer.consumeEpisodeEnd() }, onError = { error, _, _ -> failure = error.withCode() },
+                    onEnded = { SleepTimer.consumeEpisodeEnd() }, onError = { error, url, position ->
+                        if (url == video.media.stream.url && !busy && interrupted == null) {
+                            failure = error.withCode()
+                            failedVariants += video.selected
+                            val next = variants.indices.firstOrNull { i ->
+                                i !in failedVariants && sourceVideoSupported(variants[i]) &&
+                                    matchingTracks(variants[video.selected], variants[i])
+                            }
+                            interrupted = position.coerceAtLeast(0)
+                            if (next != null && failedVariants.size < 4) onSelect(next)
+                        }
+                    },
                     hasNextEpisode = video.next != null, hasPreviousEpisode = video.previous != null, isFullscreen = true,
                     onNextEpisode = { video.next?.let { onEpisode(it, false) } },
                     onAutoAdvance = { if (!episodePicker) video.next?.let { onEpisode(it, true) } },
@@ -65,7 +81,7 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
                     nextSeasonLabel = video.next?.season?.takeIf { it != video.unit.season }?.let { "Season $it" },
                     nextEpisodeIndex = null,
                     onShowEpisodePicker = if (episodes.size > 1) fun() { episodePicker = true } else null,
-                    onToggleFullscreen = leave, modifier = Modifier.fillMaxSize(), allowStallFailover = false,
+                    onToggleFullscreen = leave, modifier = Modifier.fillMaxSize(), allowStallFailover = true,
                     sourceProxyKey = video.media.session.key, onControlsVisibilityChanged = { controls = it },
                     notificationRoute = com.anilili.ui.nav.Routes.SOURCE_VIDEO,
                     onProgress = { url, position, duration -> onPosition(url, position, duration, false) },
@@ -90,6 +106,14 @@ internal fun SourceVideoScreen(video: SourceVideoState, busy: Boolean, message: 
             }
             if (!inPictureInPicture && (!device.isTv || failure != null || saveFailed)) TextButton(onClick = leave, enabled = !busy,
                 modifier = Modifier.align(Alignment.TopStart).padding(12.dp)) { Text("Back", color = Color.White) }
+        }
+    }
+    if (!busy && !saveFailed && !inPictureInPicture) interrupted?.let { position ->
+        key(video.media) {
+            SourceRecoveryDialog(video, position, retry = {
+                failedVariants.clear()
+                onSelect(video.selected)
+            }, dismiss = { interrupted = null })
         }
     }
     if (episodePicker && !inPictureInPicture) ReaderChapterPicker(episodes, video.unit,

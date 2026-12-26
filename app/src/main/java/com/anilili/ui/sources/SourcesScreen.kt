@@ -95,6 +95,7 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                 }
             }
         }
+        if (category == SourceCategory.STREAMING) item { ProviderFallbackSetting() }
         item { PageSearch(query, { query = it.take(128) }, "Search sources", "Clear source search", resultSummary = "${visible.size} sources") }
         state.message?.let { message -> item {
             MidnightInlineNotice(message)
@@ -123,6 +124,11 @@ private fun SourcesScreenContent(profile: String, onVideo: () -> Unit, vm: Sourc
                             installed != null -> "Installed ${installed.version}"
                             else -> "Available to install"
                         })
+                    if (category == SourceCategory.STREAMING && item.builtIn == null) {
+                        val coverage = item.kinds.map { it.name.lowercase().replaceFirstChar(Char::uppercaseChar) } +
+                            item.languages.map { it.uppercase() }
+                        if (coverage.isNotEmpty()) Text(coverage.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+                    }
                     if (item.builtIn != null || installed != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             MidnightQuietAction("Prefer", { vm.prefer(item) }, enabled = enabled && item.key !in busy)

@@ -36,13 +36,23 @@ internal fun discoverCloudStreamSources(code: NativePackageCode, providers: List
     val sources = providers.map { provider ->
         val selector = NativeCloudStreamSelector(provider.javaClass.name, provider.name,
             extensionSha256(provider.mainUrl.toByteArray(Charsets.UTF_8)))
-        val kinds = provider.supportedTypes.map(::cloudStreamKind).toSet()
+        val declared = provider.supportedTypes
+        val kinds = if (declared == setOf(TvType.Others) && code.isArchiveVideoPackage())
+            setOf(MediaKind.MOVIE, MediaKind.TV)
+        else declared.map(::cloudStreamKind).toSet()
         NativeSourceDescription(code.packageKey, null, selector, code.nativeVersion, kinds,
             listOf(provider.lang.ifBlank { "und" }), setOf("search", "detail", "episodes", "streams") + if (settings) setOf("settings") else emptySet(),
-            if (provider.supportedTypes.any { it.name == "NSFW" }) "adult" else "general")
+            if (declared.any { it.name == "NSFW" }) "adult" else "general")
     }
     return NativeDiscoveryDraft(code, sources)
 }
+
+// This release declares Others but returns Movie and TV playlists. Only adapt metadata after normal package review.
+internal val archiveVideoPackageKey = cloudStreamPackageKey(CLOUDSTREAM_REPOSITORY, "InternetArchiveProvider")
+
+private fun NativePackageCode.isArchiveVideoPackage() =
+    explicitIdentity && packageKey == archiveVideoPackageKey && nativeVersion == 1 &&
+        artifact.sha256 == "54f3de560bebeff2e4a10d1163f6146313c59061d21c3a230125611f01b531eb"
 
 internal fun cloudStreamKind(type: TvType): MediaKind = when (type) {
     TvType.Anime, TvType.AnimeMovie, TvType.OVA -> MediaKind.ANIME

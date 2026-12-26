@@ -148,6 +148,7 @@ import com.anilili.data.model.EpisodeItem
 import com.anilili.data.model.SourceVariant
 import com.anilili.data.model.StreamItem
 import com.anilili.data.model.playsInWebView
+import com.anilili.data.remote.CommonsFilmProvider
 import com.anilili.data.remote.PipeBridge
 import com.anilili.data.settings.DownloadDestination
 import com.anilili.data.settings.DownloadQuality
@@ -549,6 +550,9 @@ fun WatchScreen(
                     return@Box
                 }
 
+                if (!inPictureInPicture && data.failedPositionMs != null) {
+                    WatchRecoveryDialog(data, data.failedPositionMs, vm::recoverWith, vm::dismissRecovery)
+                }
                 val saved = watchlist.any { it.anilistId == data.anilistId }
                 CompositionLocalProvider(LocalPlayerInPictureInPicture provides inPictureInPicture) {
                 WatchContent(
@@ -1307,7 +1311,8 @@ private fun WatchContent(
             // keeps its place in the layout at every size.
             UnscaledUi {
             CompositionLocalProvider(LocalPlayerSeriesLogo provides seriesLogo) { PlayerAccentScope {
-            key(playerKind) {
+            // A retry can return the same URL. Give it fresh player state and prepare it again.
+            key(playerKind, data.playbackGeneration) {
                 when {
                     device.isTv && !fullscreen -> {
                         // Keep native PlayerView/WebView focus out of the TV episode grid: the
@@ -1464,6 +1469,7 @@ private fun WatchContent(
                         modifier = Modifier.fillMaxSize(),
                         onToggleFullscreen = onToggleFullscreen,
                         startPositionMs = data.startPositionMs,
+                        initialPlayWhenReady = if (data.playbackGeneration > 0) true else null,
                         onProgress = onProgress,
                         onPreviousEpisode = onPrev,
                         hasNextEpisode = data.canAdvance,
@@ -2978,13 +2984,21 @@ private fun serverDescription(
     val languages = visibleSourceLanguages(data.languagesOf(option).sorted(), preferredLanguages)
     return listOfNotNull(
         "Playing now".takeIf { selected },
-        option.variant.spokenLabel(),
-        languages.joinToString(", ").ifEmpty { null },
+        option.trackLabel(option.variant.spokenLabel(), languages),
         "Has signs".takeIf { sourceOffersSigns(server, option.variant, data.capabilities) },
         "Fast".takeIf { ProviderCatalog.isFast(server) },
         "Can download".takeIf { sourceOffersDownload(server, option.variant, data.capabilities) },
         "Failed a moment ago".takeIf { option.recentlyFailed && !selected },
     ).joinToString(" · ")
+}
+
+/** Commons uses the SUB catalogue route for original films without a subtitle track. */
+internal fun WatchSourceOption.trackLabel(
+    variantLabel: String = variant.label,
+    languages: List<String> = emptyList(),
+): String {
+    if (provider == CommonsFilmProvider.KEY) return CommonsFilmProvider.EDITION
+    return if (languages.isEmpty()) variantLabel else variantLabel + " · " + languages.joinToString(", ")
 }
 
 /** A variant as a person would say it, for the second line of a server row. */

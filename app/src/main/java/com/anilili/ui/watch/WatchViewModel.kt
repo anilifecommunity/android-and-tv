@@ -1,6 +1,12 @@
 package com.anilili.ui.watch
 
 import com.anilili.playback.PlaybackService
+import com.anilili.playback.ConfirmedDestinations
+import com.anilili.playback.RecoveryAction
+import com.anilili.playback.compatibleTracks
+import com.anilili.playback.recovery
+import com.anilili.data.settings.ProviderFallback
+import com.anilili.data.profiles.Profiles
 
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -123,6 +129,7 @@ data class WatchData(
     /** Track languages discovered per server/audio pair, filled in as sources are validated. */
     val capabilities: Map<Pair<String, SourceVariant>, SourceCapabilities> = emptyMap(),
     val notice: String? = null,
+    val failedPositionMs: Long? = null,
 ) {
     val current: EpisodeItem get() = episodes[currentIndex]
 
@@ -345,9 +352,6 @@ private enum class InternalFallback {
 
     /** The provider has nothing untried left; the caller picks a different server. */
     EXHAUSTED,
-
-    /** It has an embed left, but a confirmed server outranks it; see `deferredEmbedSources`. */
-    EMBED_DEFERRED,
 }
 
 private data class SkipLookupKey(
@@ -357,7 +361,70 @@ private data class SkipLookupKey(
     val durationSeconds: Int,
 )
 
+private data class WatchUnit(
+    val profile: String?, val anime: Int, val number: Double, val provider: String,
+    val variant: SourceVariant, val episodeId: String,
+)
+
+private data class RecoveryRequest(
+    val from: WatchUnit, val to: WatchUnit, val position: Long, val automatic: Boolean,
+)
+
 class WatchViewModel : ViewModel() {
+    private companion object {
+        val confirmedEditions = ConfirmedDestinations<WatchUnit>()
+    }
+    private val attemptedRecovery = mutableSetOf<WatchUnit>()
+
+    private fun watchUnit(data: WatchData, provider: String, variant: SourceVariant): WatchUnit? {
+        val number = data.current.number
+        val lookup = ProviderCatalog.dubCapableCategory(provider, variant.category)
+        val item = mergedEpisodes.provider(provider)?.episodes(lookup)?.singleOrNull { it.number == number }
+            ?: return null
+        return WatchUnit(Profiles.activeId.value, data.anilistId, number, provider, variant, item.pipeId)
+    }
+
+    fun dismissRecovery() {
+        val data = (_state.value as? UiState.Success)?.data ?: return
+        _state.value = UiState.Success(data.copy(failedPositionMs = null))
+    }
+
+    fun recoverWith(option: WatchSourceOption, position: Long) {
+        val data = (_state.value as? UiState.Success)?.data ?: return
+        if (data.failedPositionMs == null || data.isResolving) return
+        val same = option.provider == data.provider
+        if (!same && SettingsStore.providerFallback.value == ProviderFallback.DISABLED) return
+        if (option.provider in SettingsStore.disabledProviders.value) return
+        val from = watchUnit(data, data.provider, data.sourceVariant)
+        val to = watchUnit(data, option.provider, option.variant)
+        if (from == null || to == null) {
+            _state.value = UiState.Success(data.copy(notice = "Episode details changed. Reopen the episode to continue."))
+            return
+        }
+        failedSources.remove(ProviderSourceIdentity(to.provider, to.variant))
+        stalledSources.remove(ProviderSourceIdentity(to.provider, to.variant))
+        launchResolve(from.number, RecoveryRequest(from, to, position, false))
+    }
+
+    private fun recoverAfterFailure(data: WatchData, position: Long) {
+        sourceValidationJob?.cancel()
+        val from = watchUnit(data, data.provider, data.sourceVariant)
+        val to = from?.let(confirmedEditions::destination)
+        val mode = SettingsStore.providerFallback.value
+        if (from != null && to != null && mode.recovery(true) == RecoveryAction.RESUME &&
+            !com.anilili.data.privacy.IncognitoMode.on && to !in attemptedRecovery &&
+            to.provider !in SettingsStore.disabledProviders.value &&
+            watchUnit(data, to.provider, to.variant) == to
+        ) {
+            attemptedRecovery += from
+            attemptedRecovery += to
+            launchResolve(from.number, RecoveryRequest(from, to, position.coerceAtLeast(0), true))
+            return
+        }
+        _state.value = UiState.Success(data.copy(failedPositionMs = position.coerceAtLeast(0),
+            isResolving = false, notice = null, sourceOptions = sourceOptions(data.current.number)))
+    }
+
     private val repo = AppGraph.repository
 
     private val _state = MutableStateFlow<UiState<WatchData>>(UiState.Loading)
@@ -497,24 +564,6 @@ class WatchViewModel : ViewModel() {
      */
     private val stalledSources = mutableSetOf<ProviderSourceIdentity>()
 
-    /**
-     * Sources whose remaining offer for this episode is an embed, put behind a server that has
-     * already been proven to answer.
-     *
-     * Stepping from a provider's own direct stream down to its own embed is normally the right move
-     * — it keeps the viewer on the server they chose. It stops being right when the embed is the
-     * *worse* answer and a better one is already known: an embed costs the native controls, the
-     * subtitle offset, PiP and Cast, and the one that prompted this sat on a page that never
-     * finished loading at all, leaving a black rectangle with no controls on it for as long as the
-     * viewer was willing to wait. The background sweep had confirmed two other servers for that
-     * exact episode seconds earlier and nothing consulted them.
-     *
-     * Deferred rather than failed, and restored by [resolveAndPlay] if no other server works out,
-     * because "there is something better" is not "this is broken" — the embed is still the last
-     * thing standing between the viewer and no episode. Cleared with the other per-episode
-     * exclusions, so the next episode makes the judgement again from scratch.
-     */
-    private val deferredEmbedSources = mutableSetOf<ProviderSourceIdentity>()
     private val unavailableSources = mutableSetOf<EpisodeSourceKey>()
     private val confirmedSources = mutableSetOf<EpisodeSourceKey>()
 
@@ -594,7 +643,6 @@ class WatchViewModel : ViewModel() {
         scheduledRemoteProgressEpisodes.clear()
         failedSources.clear()
         stalledSources.clear()
-        deferredEmbedSources.clear()
         unavailableSources.clear()
         confirmedSources.clear()
         refusedStreamHosts.clear()
@@ -1276,7 +1324,7 @@ class WatchViewModel : ViewModel() {
                 category = category,
                 sourceVariant = requestedVariant,
                 episodes = episodes,
-                excludedSources = failedSources + stalledSources + deferredEmbedSources +
+                excludedSources = failedSources + stalledSources +
                     incompatibleSources + heldEmbeds,
                 maxAttempts = maxAttempts,
                 // The picker keeps a failed server visible, so tapping it has to reach it. What
@@ -1344,7 +1392,10 @@ class WatchViewModel : ViewModel() {
         }
     }
 
-    private suspend fun resolveAndPlay(number: Double) {
+    private suspend fun resolveAndPlay(number: Double, recovery: RecoveryRequest? = null) {
+        if (recovery == null) attemptedRecovery.clear()
+        fun restricted(catalog: EpisodesResult) = if (recovery == null) catalog
+            else EpisodesResult(catalog.providers.filter { it.name == recovery.to.provider })
         failedStreamUrls.clear()
         // Survives the resolve, unlike the set above: a stream that just refused this episode is
         // still refusing it a second after the viewer changed server and changed back.
@@ -1355,8 +1406,8 @@ class WatchViewModel : ViewModel() {
         skipLookupJob?.cancel()
         skipLookupJob = null
         skipLookupKey = null
-        val requestedProvider = preferred
-        val requestedVariant = sourceVariant
+        val requestedProvider = recovery?.to?.provider ?: preferred
+        val requestedVariant = recovery?.to?.variant ?: sourceVariant
         DiagnosticsLog.event(
             "Watch resolve start id=$anilistId episode=${fmt(number)} preferred=$requestedProvider " +
                 "category=${category.api} variant=${requestedVariant.route} " +
@@ -1364,6 +1415,8 @@ class WatchViewModel : ViewModel() {
         )
         lastRequestedNumber = number
         val previous = (_state.value as? UiState.Success)?.data
+        if (recovery != null && (previous == null || recovery.from.profile != Profiles.activeId.value ||
+                previous.current.number != recovery.from.number || previous.anilistId != recovery.from.anime)) return
         // Spent here, and only here, so the flag cannot outlive the advance that set it. A resolve
         // of the episode already on screen is a server failover mid-binge, not a new episode, so it
         // inherits rather than clears: on an embed the torn-down page cannot vouch for itself.
@@ -1371,13 +1424,13 @@ class WatchViewModel : ViewModel() {
         val autoAdvanced = pendingAutoAdvance ||
             previous?.autoAdvanced == true && previousNumber == number
         pendingAutoAdvance = false
-        _state.value = previous?.let { UiState.Success(it.copy(isResolving = true, notice = null)) }
+        _state.value = previous?.let { UiState.Success(it.copy(isResolving = true, notice = null, failedPositionMs = null)) }
             ?: UiState.Loading
         // Keep completion state paired with the exact catalog snapshot passed to the first
         // resolution. The background merge can finish while that resolution is suspended; using
         // the live flag afterward would falsely imply that the first attempt saw those providers.
         val initialCatalogIncludedFullAnivexa = mergedIncludesAnivexa
-        val initialEpisodes = mergedEpisodes
+        val initialEpisodes = restricted(mergedEpisodes)
         var resolution = resolveSourcesForPlayback(
             number = number,
             preferredProvider = requestedProvider,
@@ -1390,7 +1443,7 @@ class WatchViewModel : ViewModel() {
             hasResolvedSource = resolved != null,
             initialCatalogIncludedFullAnivexa = initialCatalogIncludedFullAnivexa,
         )
-        if (shouldRetryMergedCatalog) {
+        if (shouldRetryMergedCatalog && recovery == null) {
             // The quick partial catalog missed; the slower servers may still carry this episode,
             // so wait for the full merge before declaring no source.
             DiagnosticsLog.event(
@@ -1412,28 +1465,6 @@ class WatchViewModel : ViewModel() {
         }
         unavailableThisResolve.forEach { source ->
             unavailableSources += EpisodeSourceKey(number, source.provider, source.variant)
-        }
-        // An embed put behind a better server was only ever second in the queue, not out of it. If
-        // the servers it was put behind have come to nothing, it is now the best thing left, so the
-        // deferral is dropped and the walk runs once more rather than telling a viewer there is no
-        // source while a playable page sits unused.
-        if (resolved == null && deferredEmbedSources.isNotEmpty()) {
-            DiagnosticsLog.event(
-                "Watch restoring deferred embeds episode=${fmt(number)} " +
-                    "sources=${deferredEmbedSources.joinToString { "${it.provider}:${it.variant.route}" }}",
-            )
-            deferredEmbedSources.clear()
-            resolution = resolveSourcesForPlayback(
-                number = number,
-                preferredProvider = requestedProvider,
-                requestedVariant = requestedVariant,
-                episodes = mergedEpisodes,
-                maxAttempts = Int.MAX_VALUE,
-            )
-            resolution.unavailableSources.forEach { source ->
-                unavailableSources += EpisodeSourceKey(number, source.provider, source.variant)
-            }
-            resolved = resolution.resolved
         }
         if (resolved == null) {
             _loadingStatus.value = null
@@ -1457,6 +1488,7 @@ class WatchViewModel : ViewModel() {
                         capabilities = sourceCapabilities.toMap(),
                         isResolving = false,
                         notice = failure.withCode(),
+                        failedPositionMs = recovery?.position,
                     ),
                 )
             } ?: UiState.Error(failure)
@@ -1466,6 +1498,7 @@ class WatchViewModel : ViewModel() {
         unavailableSources -= EpisodeSourceKey(number, resolved.provider, resolved.variant)
         confirmedSources += EpisodeSourceKey(number, resolved.provider, resolved.variant)
         val fallbackNotice = when {
+            recovery?.automatic == true -> "Resumed on ${ProviderCatalog.label(resolved.provider)}."
             resolved.provider != requestedProvider && requestedProvider != DEFAULT_PREFERRED_PROVIDER ->
                 "${ProviderCatalog.label(requestedProvider)} is unavailable for this episode. " +
                     "Playing ${ProviderCatalog.label(resolved.provider)} ${resolved.variant.label} instead."
@@ -1493,7 +1526,7 @@ class WatchViewModel : ViewModel() {
             else -> SkipTimingStatus.WAITING_FOR_DURATION
         }
         val index = spine.indexOfFirst { it.number == number }.coerceAtLeast(0)
-        val resume = linkedStart?.takeIf { it.first == number }?.second
+        val resume = recovery?.position ?: linkedStart?.takeIf { it.first == number }?.second
             ?: LibraryStore.historyFor(anilistId)?.resumeFor(number)?.positionMs ?: 0L
         val chosen = firstUnrefusedStream(
             provider = resolved.provider,
@@ -1501,8 +1534,30 @@ class WatchViewModel : ViewModel() {
             refusedUrls = refusedStreamUrls,
             refusedHosts = refusedStreamHosts,
         )
-        category = resolved.variant.category
+        if (recovery != null && previous != null) {
+            val destination = watchUnit(previous, resolved.provider, resolved.variant)
+            val sameTarget = destination == recovery.to && resolved.provider !in SettingsStore.disabledProviders.value
+            val verified = sameTarget && !com.anilili.data.privacy.IncognitoMode.on &&
+                previous.category == resolved.variant.category &&
+                chosen?.isEmbed == false && compatibleTracks(previous.chosenStream?.audio, chosen.audio,
+                    previous.sources.subtitles.map { it.language }, sources.subtitles.map { it.language },
+                    SettingsStore.preferredAudioLanguage.value.storedValue, SettingsStore.preferredSubtitleLanguage.value.storedValue)
+            val mode = SettingsStore.providerFallback.value
+            if (!sameTarget || (recovery.automatic && mode.recovery(verified) != RecoveryAction.RESUME) ||
+                (mode == ProviderFallback.DISABLED && recovery.from.provider != resolved.provider)) {
+                _loadingStatus.value = null
+                _state.value = UiState.Success(previous.copy(isResolving = false, failedPositionMs = recovery.position,
+                    notice = "Confirm the episode and language before switching."))
+                return
+            }
+            if (!recovery.automatic && !com.anilili.data.privacy.IncognitoMode.on &&
+                recovery.from.provider != recovery.to.provider) {
+                confirmedEditions.confirm(recovery.from, recovery.to)
+            }
+            preferred = resolved.provider
+        }
         sourceVariant = resolved.variant
+        category = resolved.variant.category
         // The playing server's own resolve is the most authoritative reading there is of what it
         // offers — better than the validation sweep's, which may have sampled another episode — so
         // file it before the state below hands `sourceCapabilities` to the picker.
@@ -1559,6 +1614,7 @@ class WatchViewModel : ViewModel() {
                 popularity = popularity,
                 description = description,
                 startPositionMs = resume,
+                playbackGeneration = if (recovery == null) 0 else (previous?.playbackGeneration ?: 0) + 1,
                 autoAdvanced = autoAdvanced,
                 nextSeason = nextSeason,
                 preferredProvider = globalPreferredProvider,
@@ -1571,7 +1627,7 @@ class WatchViewModel : ViewModel() {
         // An auto-advanced episode is about to play whatever the switch says, so its row is owed
         // straight away exactly as if the switch were on; holding it back would leave a binge
         // missing from Continue Watching until the second progress report.
-        if (SettingsStore.playOnOpen.value || requireExternalPlayer || autoAdvanced) {
+        if (recovery == null && (SettingsStore.playOnOpen.value || requireExternalPlayer || autoAdvanced)) {
             recordHistory(number, resolved.provider)
         } else {
             // Opening an episode is not watching it. With "Play when an episode opens" off the
@@ -1772,7 +1828,6 @@ class WatchViewModel : ViewModel() {
         )
         failedSources.clear()
         stalledSources.clear()
-        deferredEmbedSources.clear()
         if (current != null) {
             _state.value = UiState.Success(
                 current.copy(
@@ -2210,7 +2265,6 @@ class WatchViewModel : ViewModel() {
         }
         failedSources.clear()
         stalledSources.clear()
-        deferredEmbedSources.clear()
         requireExternalPlayer = externalPlayer
         pendingAutoAdvance = autoAdvance
         launchResolve(spine[index].number)
@@ -2357,7 +2411,6 @@ class WatchViewModel : ViewModel() {
         DiagnosticsLog.event("Watch retry requested episode=${fmt(lastRequestedNumber)}")
         failedSources.clear()
         stalledSources.clear()
-        deferredEmbedSources.clear()
         unavailableSources.removeAll {
             it.episode == lastRequestedNumber && it.variant.category == category
         }
@@ -2380,7 +2433,7 @@ class WatchViewModel : ViewModel() {
     }
 
     /** All episode resolution goes through here so a failure becomes an error state, not a crash. */
-    private fun launchResolve(number: Double, before: (suspend () -> Unit)? = null) {
+    private fun launchResolve(number: Double, recovery: RecoveryRequest? = null, before: (suspend () -> Unit)? = null) {
         DiagnosticsLog.event("Watch launchResolve episode=${fmt(number)}")
         sourceValidationJob?.cancel()
         sourceValidationIsExhaustive = false
@@ -2388,10 +2441,16 @@ class WatchViewModel : ViewModel() {
         resolveJob = viewModelScope.launch {
             try {
                 before?.invoke()
-                resolveAndPlay(number)
+                resolveAndPlay(number, recovery)
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
                 _loadingStatus.value = null
+                val prior = (_state.value as? UiState.Success)?.data
+                if (recovery != null && prior != null && recovery.from.profile == Profiles.activeId.value) {
+                    _state.value = UiState.Success(prior.copy(isResolving = false, failedPositionMs = recovery.position,
+                        notice = "Could not open that provider. Try another source."))
+                    return@launch
+                }
                 _state.value = UiState.Error(
                     e.toFailure(
                         AnililiError.SOURCE_RESOLVE_FAILED,
@@ -2413,19 +2472,12 @@ class WatchViewModel : ViewModel() {
      * [InternalFallback.MOVED] means the move was made, or that this stream had already been given
      * up on and there is nothing further to do; either way the caller stops. [EXHAUSTED] means the
      * provider is out of streams and the caller should go on to pick a different server.
-     * [EMBED_DEFERRED] means it has one left but it is an embed and a proven server exists — see
-     * [deferredEmbedSources].
-     *
-     * [allowEmbed] is false only where the alternative has actually been checked. A stall passes
-     * true: it is not a claim that anything is broken, and dropping a server over one slow twenty
-     * seconds is the thing [onPlaybackStalled] exists to avoid.
      */
     private fun tryInternalFallback(
         data: WatchData,
         streamUrl: String,
         positionMs: Long,
         reason: String,
-        allowEmbed: Boolean = true,
     ): InternalFallback {
         val providerLabel = ProviderCatalog.label(data.provider)
         if (!failedStreamUrls.add(streamUrl)) {
@@ -2446,15 +2498,8 @@ class WatchViewModel : ViewModel() {
             )
             return InternalFallback.EXHAUSTED
         }
-        if (!allowEmbed && next.isEmbed) {
-            DiagnosticsLog.event(
-                "Watch $providerLabel embed held back next=${next.diagnosticLabel()} " +
-                    "attempted=${failedStreamUrls.size}; a confirmed server goes first",
-            )
-            return InternalFallback.EMBED_DEFERRED
-        }
         val previous = data.sources.streams.firstOrNull { it.url == streamUrl }
-        val resume = maxOf(data.startPositionMs, positionMs.coerceAtLeast(0L))
+        val resume = positionMs.coerceAtLeast(0L)
         DiagnosticsLog.event(
             "Watch $providerLabel internal fallback $reason=${previous?.diagnosticLabel() ?: "unknown"} " +
                 "next=${next.diagnosticLabel()} attempted=${failedStreamUrls.size} resumeMs=$resume",
@@ -2471,21 +2516,6 @@ class WatchViewModel : ViewModel() {
     }
 
     /**
-     * Whether a server other than the one playing has been proven to answer for this episode.
-     *
-     * "Proven" is what [launchSourceValidation] wrote down, and it is a modest claim — a resolve
-     * returned a URL, not that the URL plays. It is enough to outrank a web page that has to be
-     * loaded before anyone finds out whether it has a video on it, and not enough to justify giving
-     * up on the current server, which is why the embed is deferred rather than dropped.
-     */
-    private fun hasConfirmedFallbackProvider(data: WatchData): Boolean =
-        confirmedSources.any { key ->
-            key.episode == data.current.number &&
-                key.provider != data.provider &&
-                key !in unavailableSources
-        }
-
-    /**
      * A stream that kept buffering even after the player re-prepared it in place.
      *
      * Held apart from [onPlaybackError] because the two are not the same claim. A playback error is
@@ -2497,7 +2527,7 @@ class WatchViewModel : ViewModel() {
      */
     fun onPlaybackStalled(streamUrl: String, positionMs: Long) {
         val data = (_state.value as? UiState.Success)?.data ?: return
-        if (data.isResolving) return
+        if (data.isResolving || data.failedPositionMs != null || data.sources.streams.none { it.url == streamUrl }) return
         val streamHost = runCatching { Uri.parse(streamUrl).host }.getOrNull()
         DiagnosticsLog.event(
             "Watch playback stalled provider=${data.provider} episode=${data.current.displayNumber} " +
@@ -2518,21 +2548,13 @@ class WatchViewModel : ViewModel() {
             )
             return
         }
-        sourceValidationJob?.cancel()
-        launchResolve(data.current.number) {
-            _state.value = UiState.Success(
-                data.copy(
-                    isResolving = true,
-                    notice = "${ProviderCatalog.label(data.provider)} kept buffering. " +
-                        "Trying another server…",
-                ),
-            )
-        }
+        recoverAfterFailure(data, positionMs)
     }
 
     fun onPlaybackError(failure: AnililiFailure, streamUrl: String, positionMs: Long) {
         val data = (_state.value as? UiState.Success)?.data ?: return
-        if (data.isResolving) return
+        if (data.isResolving || data.failedPositionMs != null ||
+            (streamUrl.isNotBlank() && data.sources.streams.none { it.url == streamUrl })) return
         val streamHost = runCatching { Uri.parse(streamUrl).host }.getOrNull()
         DiagnosticsLog.event(
             "Watch playback error code=${failure.code} provider=${data.provider} " +
@@ -2557,7 +2579,9 @@ class WatchViewModel : ViewModel() {
                 val duration = lastKnownDurationMs
                 historyWriter.submit { ticket -> LibraryStore.updateProgress(data.anilistId, data.current.number, positionMs, duration, ticket) }
             } else null
-            launchResolve(data.current.number) {
+            val unit = watchUnit(data, data.provider, data.sourceVariant)
+                ?: return recoverAfterFailure(data, positionMs)
+            launchResolve(data.current.number, RecoveryRequest(unit, unit, positionMs.coerceAtLeast(0), false)) {
                 saved?.await()
                 _state.value = UiState.Success(
                     data.copy(
@@ -2594,26 +2618,11 @@ class WatchViewModel : ViewModel() {
                 streamUrl = streamUrl,
                 positionMs = positionMs,
                 reason = "failed",
-                allowEmbed = !hasConfirmedFallbackProvider(data),
             )
         } else {
             InternalFallback.EXHAUSTED
         }
         if (internalFallback == InternalFallback.MOVED) return
-        if (internalFallback == InternalFallback.EMBED_DEFERRED) {
-            deferredEmbedSources += ProviderSourceIdentity(data.provider, data.sourceVariant)
-            sourceValidationJob?.cancel()
-            launchResolve(data.current.number) {
-                _state.value = UiState.Success(
-                    data.copy(
-                        isResolving = true,
-                        notice = failoverNotice(data.provider, failure),
-                    ),
-                )
-            }
-            return
-        }
-
         val failedSource = ProviderSourceIdentity(data.provider, data.sourceVariant)
         if (!failedSources.add(failedSource)) {
             DiagnosticsLog.event(
@@ -2638,25 +2647,8 @@ class WatchViewModel : ViewModel() {
             platformCode = failure.platformCode,
         )
         unavailableSources += EpisodeSourceKey(data.current.number, data.provider, data.sourceVariant)
-        launchResolve(data.current.number) {
-            _state.value = UiState.Success(
-                data.copy(
-                    isResolving = true,
-                    notice = failoverNotice(data.provider, failure),
-                ),
-            )
-        }
+        recoverAfterFailure(data, positionMs)
     }
-
-    /**
-     * What the viewer reads while the app moves to another server.
-     *
-     * The failure's own sentence is deliberately not repeated here. It said "Lost the connection to
-     * this server", and this banner is already saying which server and that another is being tried —
-     * so what is left to add is the code, for the case where every server fails and they report it.
-     */
-    private fun failoverNotice(provider: String, failure: AnililiFailure): String =
-        "${ProviderCatalog.label(provider)} failed (${failure.code}). Trying another source…"
 
     /**
      * Files away the track languages a resolve turned up.
@@ -2713,6 +2705,7 @@ class WatchViewModel : ViewModel() {
     private fun launchSourceValidation(number: Double, exhaustive: Boolean = false) {
         // Probing a server can fetch another full thousand-episode catalog. Keep this work out
         // of long-series TV playback unless the viewer explicitly opens the source picker.
+        if (!exhaustive && SettingsStore.providerFallback.value == ProviderFallback.DISABLED) return
         if (deferSupplementalCatalog && !exhaustive) return
         if (sourceValidationIsExhaustive && sourceValidationJob?.isActive == true) {
             return

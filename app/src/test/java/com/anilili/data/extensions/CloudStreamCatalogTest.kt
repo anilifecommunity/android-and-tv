@@ -85,6 +85,43 @@ class CloudStreamCatalogTest {
         assertTrue(runCatching { late!!.invoke(newExtractorLink("late", "Late", "https://video.example/late.mp4", ExtractorLinkType.VIDEO)) }.isFailure)
     }
 
+    @Test fun archiveMoviesRequireTheExplicitPackageAndIgnoreAudioResults() = runBlocking<Unit> {
+        val repo = videoRepositoryDirectory.single { it.url == CLOUDSTREAM_REPOSITORY }.url
+        val hash = "54f3de560bebeff2e4a10d1163f6146313c59061d21c3a230125611f01b531eb"
+        val api = object : MainAPI() {
+            override var mainUrl = "https://archive.org"
+            override var name = "Internet Archive"
+            override val supportedTypes = setOf(TvType.Others)
+            override suspend fun search(query: String, page: Int): SearchResponseList = newSearchResponseList(listOf(
+                newMovieSearchResponse("Recording", "$mainUrl/details/audio", TvType.Audio),
+                newMovieSearchResponse("Film", "$mainUrl/details/film", TvType.Movie),
+            ), true)
+            override suspend fun load(url: String) = newMovieLoadResponse("Film", url, TvType.Movie, "film")
+        }
+        fun registration(url: String = repo, id: String = "InternetArchiveProvider", explicit: Boolean = true,
+            digest: String = hash, version: Int = 1): NativeSourceDescription {
+            val code = NativePackageCode(url, id, explicit, NativeExtensionArtifact(28037, digest),
+                "recloudstream.InternetArchivePlugin", version, false)
+            return describeCloudStreamSources(code, listOf(api), false, emptyMap()).single()
+        }
+        val source = registration()
+        assertEquals(setOf(MediaKind.MOVIE, MediaKind.TV), source.contentKinds)
+        for (other in listOf(registration(url = "https://other.example/repo.json"), registration(id = "Copy"),
+            registration(explicit = false), registration(digest = "0".repeat(64)), registration(version = 2))) {
+            assertEquals(setOf(MediaKind.TV), other.contentKinds)
+        }
+        val origin = SourceCatalogOrigin(repo, source)
+        val page = decodeSourceMediaPage(origin, cloudStreamCall(api, source, SourceMethod.SEARCH,
+            buildJsonArray { add("film"); add(1) }))
+        assertEquals(true, page.hasMore)
+        val film = page.items.single()
+        assertEquals(MediaKind.MOVIE, film.ref.kind)
+        val detail = decodeSourceMediaDetail(origin, cloudStreamCall(api, source, SourceMethod.DETAIL,
+            detailArguments(film.locator)), film.ref)
+        assertEquals(film.ref.target, detail.item.ref.target)
+        assertEquals("film", CloudStreamLocator.unit(requireNotNull(detail.units).single().locator))
+    }
+
     @Test fun paginatedNativeSearchRetainsPagingAndAnimeFilmClassification() = runBlocking<Unit> {
         val api = object : MainAPI() {
             override suspend fun search(query: String, page: Int): SearchResponseList {

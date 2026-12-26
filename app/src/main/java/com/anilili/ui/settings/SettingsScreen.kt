@@ -2412,6 +2412,9 @@ fun SettingsScreen(
                         onClick = { openPicker = SettingsPicker.SERVER_PRIORITY },
                     )
                 }
+                item(key = "Playback fallback") {
+                    com.anilili.ui.sources.ProviderFallbackSetting()
+                }
                 item(key = "Preferred server languages") {
                     MidnightSettingRow(
                         title = "Preferred server languages",
