@@ -2299,7 +2299,7 @@ fun PlayerSurface(
                 // dropped again on the narrow tiers, where the row really has no room for it.
                 if (onShowEpisodePicker != null || episodes.isNotEmpty() && onSelectEpisode != null) {
                     PlayerActionPill(
-                        label = "Episodes",
+                        label = LocalPlayerNavigationLabels.current?.picker ?: "Episodes",
                         icon = Icons.AutoMirrored.Filled.ViewList,
                         onClick = {
                             if (onShowEpisodePicker != null) onShowEpisodePicker() else episodeDrawerExpanded = true
@@ -2793,7 +2793,9 @@ fun PlayerSurface(
                         episodeDrawerExpanded = true
                     }
                 } else null,
-                onSources = LocalPlayerSourcePicker.current,
+                onSources = LocalPlayerSourcePicker.current ?: if (LocalPlayerNavigationLabels.current != null && sourceOptions.size > 1) {
+                    { sourcesPanelExpanded = true }
+                } else null,
                 download = LocalPlayerDownload.current,
                 // Reports for the whole row, not for a control: a focus event node answers for
                 // every focus target under it, which is exactly the question being asked here.
@@ -2902,7 +2904,7 @@ fun PlayerSurface(
             // Hidden, not dismissed: its countdown still runs, so the next episode still follows.
             visible = nextEpisodeCardVisible && !inPictureInPicture,
             secondsRemaining = nextEpisodeSecondsLeft,
-            nextEpisodeLabel = nextEpisodeItem?.let { next ->
+            nextEpisodeLabel = LocalPlayerNavigationLabels.current?.upNext ?: nextEpisodeItem?.let { next ->
                 "Episode ${next.displayNumber}" + (next.distinctTitle?.let { ": $it" } ?: "")
             } ?: nextSeasonLabel?.let { "$it · Episode 1" } ?: "Next episode",
             onPlayNow = {

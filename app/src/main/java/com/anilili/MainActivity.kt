@@ -852,6 +852,7 @@ internal val cinemaPhoneTabs = phoneTabs
 internal fun Tab.navigationLabel(language: MenuLanguage, cinema: Boolean, contentMode: ContentMode = ContentMode.ANIME): String = when {
     this == Tab.SETTINGS -> if (language.usesSpanish()) "Perfil" else "Profile"
     this == Tab.SEARCH && contentMode != ContentMode.ANIME -> if (language.usesSpanish()) "Buscar en fuentes" else "Search sources"
+    this == Tab.SCHEDULE && contentMode == ContentMode.MOVIE_TV -> if (language.usesSpanish()) "Estrenos" else "Releases"
     this == Tab.SCHEDULE && contentMode != ContentMode.ANIME -> if (language.usesSpanish()) "Calendario de anime" else "Anime schedule"
     !cinema -> label(language)
     this == Tab.SEARCH -> if (language.usesSpanish()) "Explorar" else "Browse"
@@ -2051,7 +2052,13 @@ private fun AppNavHost(
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route HOME content entered") }
                 ContentModeDestination(contentProfile) { contentSelection ->
                     if (contentSelection.mode != ContentMode.ANIME) TvTopNavigationInset {
-                        SourceContentHome(contentSelection,
+                        if (contentSelection.mode == ContentMode.MOVIE_TV) com.anilili.ui.sources.MovieHome(
+                            contentSelection,
+                            onSources = { nav.navigateTab(Routes.SOURCES) },
+                            onSearch = { nav.navigateTab(Routes.SEARCH) },
+                            onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                            primaryFocus = tvHomePrimaryFocusTarget)
+                        else SourceContentHome(contentSelection,
                             onSources = { nav.navigateTab(Routes.SOURCES) },
                             onSearch = { nav.navigateTab(Routes.SEARCH) },
                             onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
@@ -2114,7 +2121,12 @@ private fun AppNavHost(
                     ContentModeDestination(contentProfile) { selection ->
                         if (usesSourceSearch(selection.mode, entry.arguments?.getInt(Routes.Arg.STUDIO_ID),
                             entry.arguments?.getString(Routes.Arg.GENRE), entry.arguments?.getString(Routes.Arg.QUERY))) {
-                            SourceContentHome(selection,
+                            if (selection.mode == ContentMode.MOVIE_TV) com.anilili.ui.sources.MovieSearchScreen(selection,
+                                onSources = { nav.navigateTab(Routes.SOURCES) },
+                                onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
+                                onSchedule = { nav.navigateTab(Routes.SCHEDULE) },
+                                primaryFocus = tvSearchFieldFocusTarget)
+                            else SourceContentHome(selection,
                                 onSources = { nav.navigateTab(Routes.SOURCES) },
                                 onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } },
                                 primaryFocus = tvSearchFieldFocusTarget, search = true)
@@ -2132,7 +2144,12 @@ private fun AppNavHost(
             composable(Routes.SCHEDULE) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route SCHEDULE content entered") }
                 TvTopNavigationInset {
-                    ScheduleScreen(onAnimeClick = { id -> nav.navigate(Routes.detail(id)) })
+                    ContentModeDestination(contentProfile) { selection ->
+                        if (selection.mode == ContentMode.MOVIE_TV) com.anilili.ui.sources.MovieReleaseScreen(
+                            selection, onSearch = { nav.navigateTab(Routes.SEARCH) },
+                            onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } })
+                        else ScheduleScreen(onAnimeClick = { id -> nav.navigate(Routes.detail(id)) })
+                    }
                 }
             }
             composable(Routes.MORE) {

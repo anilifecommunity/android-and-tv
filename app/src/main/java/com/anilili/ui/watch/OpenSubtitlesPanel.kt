@@ -84,8 +84,10 @@ internal fun OpenSubtitlesPanel(
     val resultsFocus = remember { FocusRequester() }
     val accountLoggedIn by OpenSubtitlesAuthManager.loggedIn.collectAsState()
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
-    var season by remember { mutableStateOf("") }
-    var episode by remember(initialEpisode) { mutableStateOf(openSubtitlesEpisodeField(initialEpisode)) }
+    val navigation = LocalPlayerNavigationLabels.current
+    val defaults = remember(initialEpisode, navigation) { openSubtitlesDefaults(initialEpisode, navigation) }
+    var season by remember(defaults) { mutableStateOf(defaults.first) }
+    var episode by remember(defaults) { mutableStateOf(defaults.second) }
     // Seeded from the saved choice and only falling back to the device when there is none, so a
     // viewer whose phone is not in the language they read sets it once instead of every episode.
     val savedLanguages by SettingsStore.subtitleSearchLanguages.collectAsState()
@@ -141,7 +143,7 @@ internal fun OpenSubtitlesPanel(
         runCatching { closeFocus.requestFocus() }
     }
     LaunchedEffect(accountLoggedIn) {
-        if (!accountLoggedIn || automaticSearchStarted) return@LaunchedEffect
+        if (!accountLoggedIn || automaticSearchStarted || navigation?.privateSession == true) return@LaunchedEffect
         while (busyMessage != null) kotlinx.coroutines.delay(16)
         automaticSearchStarted = true
         searchCurrentEpisode()
@@ -309,6 +311,8 @@ internal fun OpenSubtitlesPanel(
                     Text(
                         if (hasSearched) {
                             "No subtitles found for $query${episode.takeIf(String::isNotBlank)?.let { " episode $it" }.orEmpty()}. You can adjust the title, season, episode, or languages and search again."
+                        } else if (navigation?.privateSession == true) {
+                            "Private playback. Choose Search to send the title to OpenSubtitles."
                         } else {
                             "This opens with an automatic search for $initialQuery${episode.takeIf(String::isNotBlank)?.let { " episode $it" }.orEmpty()}."
                         },
@@ -416,6 +420,13 @@ private fun SubtitleResultRow(
 }
 
 private const val MAX_VISIBLE_RESULTS = 20
+
+/** Match the editable filters. A movie's unit ordinal may identify an edition, never an episode. */
+internal fun openSubtitlesDefaults(episode: String, navigation: PlayerNavigationLabels?): Pair<String, String> {
+    if (navigation?.movie == true) return "" to ""
+    val season = navigation?.season?.takeIf { it in 1L..999L }?.toString().orEmpty()
+    return season to openSubtitlesEpisodeField(episode)
+}
 
 internal fun openSubtitlesEpisodeField(value: String): String = value.trim()
     .toDoubleOrNull()

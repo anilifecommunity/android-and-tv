@@ -16,6 +16,10 @@ import com.anilili.ui.dialogs.*
 @Composable
 internal fun ReaderChapterPicker(chapters: List<SourceMediaUnit>, current: SourceMediaUnit,
     onSelect: (SourceMediaUnit) -> Unit, onClose: () -> Unit, title: String = "Chapters") {
+    if (current.isMovieOrTv) {
+        MoviePlayerPicker(chapters, current, onSelect, onClose)
+        return
+    }
     val scroll = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(0, chapters.indexOf(current) - 2))
     MidnightPage(onDismiss = onClose) {
         Text(title, style = MaterialTheme.typography.headlineSmall)

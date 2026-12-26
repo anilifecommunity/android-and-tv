@@ -21,6 +21,8 @@ internal fun sourceVideoNeighbours(units: List<SourceMediaUnit>, current: Source
     fun adjacent(step: Int): SourceMediaUnit? {
         val candidates = eligible.filter { if (step > 0) compare(it, current) > 0 else compare(it, current) < 0 }
         val next = if (step > 0) candidates.minWithOrNull(::compare) else candidates.maxWithOrNull(::compare)
+        // Stop at an unavailable TV episode instead of offering a dead button or skipping ahead.
+        if (current.media.kind == MediaKind.TV && next?.unavailable != null) return null
         return next?.takeIf { chosen -> eligible.filter { compare(it, chosen) == 0 }.distinctBy { it.ref }.size == 1 }
     }
     return adjacent(-1) to adjacent(1)

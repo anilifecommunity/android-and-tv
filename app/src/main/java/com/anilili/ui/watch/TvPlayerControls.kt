@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -720,8 +721,13 @@ internal fun TvPlayerControls(
                     }
                 }
                 onEpisodes?.let { callback ->
-                    TvControlButton("Episode list", onFocused = { focusedLabel = it }, onClick = callback) {
+                    TvControlButton(LocalPlayerNavigationLabels.current?.picker ?: "Episode list", onFocused = { focusedLabel = it }, onClick = callback) {
                         Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null)
+                    }
+                }
+                LocalPlayerLibrary.current?.let { callback ->
+                    TvControlButton("My List", onFocused = { focusedLabel = it }, onClick = callback) {
+                        Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null)
                     }
                 }
                 onSources?.let { callback ->

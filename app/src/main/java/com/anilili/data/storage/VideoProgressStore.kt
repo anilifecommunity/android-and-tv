@@ -20,14 +20,45 @@ internal class VideoProgressStore(private val database: MediaDatabase) {
         put("ref", storageJson.encodeToJsonElement(ref)); put("unitId", unitId)
     })
 
+    private fun position(row: JsonObject) = VideoPosition(row["positionMs"]?.jsonPrimitive?.longOrNull ?: 0,
+        row["durationMs"]?.jsonPrimitive?.longOrNull ?: 0, row["completed"]?.jsonPrimitive?.booleanOrNull == true)
+
+    /** Most recent first, restricted to the exact units available from this source. */
+    suspend fun moviePositions(account: AccountScope, ref: MediaRef, ids: Set<String>): Map<String, VideoPosition> =
+        database.transaction(account.profileId) {
+            requireAccountScope(account)
+            val result = linkedMapOf<String, VideoPosition>()
+            forEachMoviePosition(ref) { row ->
+                val unit = row["unitId"]?.jsonPrimitive?.contentOrNull
+                if (unit != null && unit in ids) result[unit] = position(row)
+            }
+            result
+        }
+
+    suspend fun markMovieWatched(account: AccountScope, ref: MediaRef, unitId: String, watched: Boolean,
+        origin: PhysicalProgressOrigin) {
+        require(ref.kind == MediaKind.MOVIE || ref.kind == MediaKind.TV)
+        val base = record(ref, unitId)
+        database.transaction(account.profileId) {
+            requireAccountScope(account)
+            requirePhysicalProgress(origin, ref.target)
+            check(!IncognitoMode.on)
+            val previous = entity(base.collection, base.key)?.value.orEmpty()
+            val duration = previous["durationMs"]?.jsonPrimitive?.longOrNull ?: 0L
+            put(LocalEntity(base.collection, JsonObject(previous + base.value + buildJsonObject {
+                put("positionMs", if (watched) duration else 0L)
+                put("durationMs", duration)
+                put("completed", watched)
+                put("updatedAt", System.currentTimeMillis())
+            })))
+        }
+    }
+
     suspend fun get(account: AccountScope, ref: MediaRef, unitId: String): VideoPosition? {
         val key = record(ref, unitId).key
         return database.transaction(account.profileId) {
             requireAccountScope(account)
-            entity(LocalCollection.PROGRESS, key)?.value?.let { row ->
-                VideoPosition(row["positionMs"]?.jsonPrimitive?.longOrNull ?: 0,
-                    row["durationMs"]?.jsonPrimitive?.longOrNull ?: 0, row["completed"]?.jsonPrimitive?.booleanOrNull == true)
-            }
+            entity(LocalCollection.PROGRESS, key)?.value?.let(::position)
         }
     }
 
