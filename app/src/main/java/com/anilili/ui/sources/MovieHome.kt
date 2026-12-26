@@ -31,8 +31,22 @@ internal fun movieContinueLabel(kind: MediaKind, mark: VideoPosition?): String? 
 }
 
 private class ContinueMovie(val row: SourceLibraryEntry, val position: VideoPosition, val label: String)
-private class ContinueTarget(val account: AccountScope, val source: InstalledExtensionSource,
+internal class ContinueTarget(val account: AccountScope, val source: InstalledExtensionSource,
     val saved: SavedSourceItem, val unitId: String?)
+
+internal suspend fun openSavedMovie(account: AccountScope, row: SourceLibraryEntry, adultFilter: Boolean,
+    resume: Boolean): ContinueTarget {
+    AppGraph.requireReadingAccount(account)
+    val saved = requireNotNull(AppGraph.sourceLibrary.open(account, row.ref))
+    check((!resume || saved.unitId == row.unitId) && (!adultFilter || saved.item.isAdult == false))
+    val source = AppGraph.sourceSessions.installedSources(account.profileId).single {
+        it.ownerKey == saved.ownerKey && sourceLibrarySourceMatches(it, row.ref)
+    }
+    AppGraph.requireReadingAccount(account)
+    check(SettingsStore.hideAdultContent.value == adultFilter && SettingsStore.contentAvailability.value.moviesAndTv &&
+        SettingsStore.extensionSourceChoices.value?.disabled?.contains(saved.ownerKey) == false)
+    return ContinueTarget(account, source, saved, saved.unitId.takeIf { resume })
+}
 
 /** This shelf uses only local history. Opening a card explicitly contacts its original provider. */
 @Composable
@@ -95,15 +109,8 @@ private fun MovieContinueRow(profile: String, selection: ContentSelection, adult
                 error = false
                 scope.launch {
                     try {
-                        AppGraph.requireReadingAccount(current)
-                        val saved = requireNotNull(AppGraph.sourceLibrary.open(current, card.row.ref))
-                        check(saved.unitId == card.row.unitId && (!adultFilter || saved.item.isAdult == false))
-                        val source = AppGraph.sourceSessions.installedSources(profile).single {
-                            it.ownerKey == saved.ownerKey && sourceLibrarySourceMatches(it, card.row.ref)
-                        }
-                        AppGraph.requireReadingAccount(current)
-                        check(!IncognitoMode.on && SettingsStore.extensionSourceChoices.value?.disabled?.contains(saved.ownerKey) == false)
-                        selected = ContinueTarget(current, source, saved, saved.unitId.takeUnless { card.position.completed })
+                        val opened = openSavedMovie(current, card.row, adultFilter, resume = !card.position.completed)
+                        if (!IncognitoMode.on) selected = opened
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { error = true }
                     finally { opening = false }

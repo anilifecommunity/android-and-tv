@@ -1103,7 +1103,12 @@ private fun MiruroRoot(
     // Held here rather than by Home, so the deck — and the titles it has already dealt — outlives
     // the popup closing and Home leaving composition.
     val randomVm: RandomAnimeViewModel = viewModel()
-    var showRandomPick by rememberSaveable { mutableStateOf(false) }
+    var showRandomPick by rememberSaveable(contentSelection.mode) { mutableStateOf(false) }
+    val movieMode = contentSelection.mode == ContentMode.MOVIE_TV
+    val openRandom = {
+        if (!movieMode) randomVm.ensurePick()
+        showRandomPick = true
+    }
 
     val navBarInsetForChrome = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hasPhoneBottomBarForChrome = showPhoneNavigation && !deviceProfile.useNavigationRail
@@ -1219,10 +1224,7 @@ private fun MiruroRoot(
                             onNotificationsClick = {
                                 nav.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true }
                             },
-                            onRandomClick = {
-                                randomVm.ensurePick()
-                                showRandomPick = true
-                            },
+                            onRandomClick = openRandom,
                             searchNavFocusRequester = tvSearchRailFocusRequester,
                             searchFieldFocusTarget = tvSearchFieldFocusTarget,
                             homeContentFocusTarget = tvHomePrimaryFocusTarget,
@@ -1289,7 +1291,7 @@ private fun MiruroRoot(
             // while the feed scrolls, either way: it used to step aside with the top bar on a
             // downward scroll, which hid it exactly while someone was browsing for something to
             // watch — and the capsule it sits on never hides, so it read as a button that vanished.
-            if (currentRoute == Routes.HOME && contentSelection.mode == ContentMode.ANIME && !deviceProfile.isTv && !chromeTakeover.active) {
+            if (currentRoute == Routes.HOME && (contentSelection.mode == ContentMode.ANIME || movieMode) && !deviceProfile.isTv && !chromeTakeover.active) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1304,15 +1306,18 @@ private fun MiruroRoot(
                         .tourTarget(TourTarget.DICE),
                 ) {
                     RandomAnimeButton(
-                        onClick = {
-                            randomVm.ensurePick()
-                            showRandomPick = true
-                        },
+                        onClick = openRandom,
+                        label = if (movieMode) "Random movie or series" else "Random anime",
                         backdrop = navBackdrop,
                     )
                 }
             }
-            if (showRandomPick) {
+            if (showRandomPick && movieMode) {
+                com.anilili.ui.sources.MovieRandomDialog(contentSelection,
+                    onDismiss = { showRandomPick = false },
+                    onSearch = { showRandomPick = false; nav.navigateTab(Routes.SEARCH) },
+                    onVideo = { nav.navigate(Routes.SOURCE_VIDEO) { launchSingleTop = true } })
+            } else if (showRandomPick) {
                 val randomState by randomVm.state.collectAsState()
                 RandomAnimeDialog(
                     state = randomState,
@@ -1599,7 +1604,9 @@ private fun AppTvTopNavigation(
                     ) {
                         Icon(
                             Icons.Default.Casino,
-                            contentDescription = if (menuLanguage.usesSpanish()) "Anime al azar" else "Random anime",
+                            contentDescription = if (contentMode == ContentMode.MOVIE_TV) {
+                                if (menuLanguage.usesSpanish()) "Película o serie al azar" else "Random movie or series"
+                            } else if (menuLanguage.usesSpanish()) "Anime al azar" else "Random anime",
                             tint = randomFocus.content(ComposeColor.White.copy(.78f)),
                         )
                     }

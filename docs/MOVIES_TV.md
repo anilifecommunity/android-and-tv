@@ -7,6 +7,7 @@ Enable **Movies & TV** in **Settings → Content**, switch modes and choose an i
 | Area | What the viewer can do | What the source must provide |
 | --- | --- | --- |
 | Home | Resume a recent film or episode, or open the episode list after finishing an episode. The strip is hidden in private mode. | A current installation and the original saved title binding. The strip reads local history only. |
+| Random pick | Use the dice on Home or the TV navigation bar to choose from Watchlist or My List. Pick again to skip the previous choice when alternatives exist. | No network requests until you open the suggested title. |
 | Search | Choose up to four providers, search by title, filter Movies or TV, narrow by genre, sort by title or score, retry and load more per provider. | Search capability. Genres and scores appear only when supplied. Scores use provider values, which may have different scales. |
 | Details | Check the synopsis, rating, cast, recommendations and library status. Pick the exact cut or episode, resume, start over or change watched status. | Availability, cuts, metadata and artwork come from the selected source. |
 | Series | Pick a season, find episodes by title or number, reverse the order, and filter by watched or in-progress state. | Explicit episode and season numbering for automatic next-episode decisions. |

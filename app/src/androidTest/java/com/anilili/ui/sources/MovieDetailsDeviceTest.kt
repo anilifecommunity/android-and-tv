@@ -26,11 +26,21 @@ import java.util.concurrent.atomic.AtomicReference
 class MovieDetailsDeviceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    // API 22 does not search the virtual Compose descendants via findAccessibilityNodeInfosByText.
+    private fun matchingNode(node: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? {
+        if (node.isVisibleToUser && node.text?.contains(text, ignoreCase = true) == true) return node
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            matchingNode(child, text)?.let { return it }
+        }
+        return null
+    }
+
     private fun find(text: String): AccessibilityNodeInfo {
         val deadline = SystemClock.uptimeMillis() + 12_000
         while (SystemClock.uptimeMillis() < deadline) {
             val root = instrumentation.uiAutomation.rootInActiveWindow
-            root?.findAccessibilityNodeInfosByText(text)?.firstOrNull { it.isVisibleToUser }?.let { return it }
+            if (root != null) matchingNode(root, text)?.let { return it }
             SystemClock.sleep(150)
         }
         throw AssertionError("Missing action $text")
@@ -53,7 +63,7 @@ class MovieDetailsDeviceTest {
             scenario.onActivity { activity ->
                 activity.setContent {
                     CompositionLocalProvider(LocalAppDeviceProfile provides rememberAppDeviceProfile()) {
-                        MaterialTheme {
+                        MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
                             MovieDetails(detail, source, SourceBrowseState(detail = detail, units = units),
                                 null, rememberLazyListState(), Modifier.fillMaxSize(), {},
                                 { selected, _ -> chosen.set(selected) }, emptyList(), {})

@@ -12,6 +12,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MovieLibraryTest {
+    @Test fun randomPicksRespectTheMovieModeAndAvoidImmediateRepeats() = runBlocking<Unit> {
+        val last = row("Already shown", "1")
+        val next = row("Next", "2", kind = MediaKind.TV)
+        val anime = row("Other mode", "3", kind = MediaKind.ANIME)
+        val pages = mapOf(0 to SourceLibraryPage(listOf(anime, last), 4),
+            4 to SourceLibraryPage(listOf(next, last.copy(saved = false)), null))
+        assertSame(next, pickSavedMovie(last) { pages.getValue(it) })
+        assertSame(last, pickSavedMovie(last) { SourceLibraryPage(listOf(last), null) })
+        assertNull(pickSavedMovie(null) { SourceLibraryPage(listOf(anime, next.copy(saved = false)), null) })
+    }
+
     private fun row(title: String, id: String, watched: Long? = null, kind: MediaKind = MediaKind.MOVIE): SourceLibraryEntry {
         val source = MediaSourceRef("quickjs", "repository", "fixture", id, IdentityProvenance("fixture"))
         val ref = MediaRef(kind, source.mediaKey(kind), emptyList(), sourceRef = source)
