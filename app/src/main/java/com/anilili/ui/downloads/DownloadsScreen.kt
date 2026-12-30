@@ -100,6 +100,8 @@ import com.anilili.playback.OfflineSeries
 import com.anilili.playback.formatDownloadBytes
 import com.anilili.playback.offlineEpisodeBlocks
 import com.anilili.playback.offlineEpisodes
+import com.anilili.playback.removalNotice
+import com.anilili.playback.removeOfflineFiles
 import com.anilili.playback.offlineSeries
 import com.anilili.playback.transferSizeLabel
 import com.anilili.ui.adaptive.LocalAppDeviceProfile
@@ -228,9 +230,7 @@ private fun VideoDownloadsScreen(onPlayDownload: (String) -> Unit, modifier: Mod
         MidnightConfirmDialog(
             kicker = "Remove download",
             title = "Remove this episode?",
-            body = "${episodePendingRemoval.metadata.seriesTitle} · Episode " +
-                "${episodePendingRemoval.metadata.episodeNumber} goes from this device, along " +
-                "with its MP4 copy in Downloads when one exists. Your watch progress is untouched.",
+            body = removalNotice(listOf(episodePendingRemoval)),
             confirmText = "Remove episode",
             onConfirm = {
                 removeOfflineEpisode(context, episodePendingRemoval)
@@ -248,12 +248,10 @@ private fun VideoDownloadsScreen(onPlayDownload: (String) -> Unit, modifier: Mod
             } else {
                 "Remove ${selectedEpisodes.size} episodes?"
             },
-            body = "${episodeCountLabel(selectedEpisodes.size)} of " +
-                "${openSeries?.title ?: "this anime"} go from this device, along with any MP4 " +
-                "copies in the Downloads folder. Your watch progress is untouched.",
+            body = removalNotice(selectedEpisodes),
             confirmText = "Remove ${episodeCountLabel(selectedEpisodes.size)}",
             onConfirm = {
-                selectedEpisodes.forEach { removeOfflineEpisode(context, it) }
+                removeOfflineFiles(context, selectedEpisodes)
                 selectedIds = emptySet()
                 bulkRemovalPending = false
             },
@@ -265,11 +263,10 @@ private fun VideoDownloadsScreen(onPlayDownload: (String) -> Unit, modifier: Mod
         MidnightConfirmDialog(
             kicker = "Remove downloads",
             title = "Remove all episodes?",
-            body = "Every saved episode of ${doomed.title} goes from this device, along with any " +
-                "MP4 copies in the Downloads folder. Your watch progress is untouched.",
+            body = removalNotice(doomed.episodes),
             confirmText = "Remove all",
             onConfirm = {
-                doomed.episodes.forEach { removeOfflineEpisode(context, it) }
+                removeOfflineFiles(context, doomed.episodes)
                 seriesPendingRemoval = null
                 openSeriesId = null
             },
@@ -326,11 +323,14 @@ private fun VideoDownloadsScreen(onPlayDownload: (String) -> Unit, modifier: Mod
             },
         )
 
-        com.anilili.ui.dialogs.MidnightQuietAction("Reading downloads", onReading, modifier = Modifier.padding(horizontal = 24.dp))
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (openSeries == null) LocalAnimeAction(Modifier.weight(1f))
+            com.anilili.ui.dialogs.MidnightQuietAction("Reading downloads", onReading, modifier = Modifier.weight(1f))
+        }
         if (allSeries.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "Nothing downloaded yet. Save an episode from its watch page to keep it here.",
+                    "Save an episode from its watch page or use Auto-detect to link a folder of anime videos.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 32.dp),
@@ -943,7 +943,8 @@ private fun EpisodeRow(
                         playbackLabel,
                         // An episode that only exists as an MP4 has no Media3 download state left
                         // to report, so say where it lives instead.
-                        download?.stateLabel(storageIsFull) ?: DownloadLocationFiles.describeLocation(
+                        download?.stateLabel(storageIsFull) ?: if (episode.exported?.linked == true) "Linked folder"
+                        else DownloadLocationFiles.describeLocation(
                             context,
                             episode.exported?.uri?.let(Uri::parse),
                         ),
@@ -1263,6 +1264,5 @@ internal fun EpisodeDownload.stateLabel(storageIsFull: Boolean = false): String 
  * behind that still looks downloaded.
  */
 internal fun removeOfflineEpisode(context: Context, episode: OfflineEpisode) {
-    if (episode.download != null) EpisodeDownloads.remove(context, episode.id)
-    if (episode.exported != null) EpisodeExport.deleteExported(context, episode.id)
+    removeOfflineFiles(context, listOf(episode))
 }

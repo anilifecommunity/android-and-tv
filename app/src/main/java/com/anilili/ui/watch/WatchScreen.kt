@@ -862,7 +862,9 @@ private fun WatchContent(
         MidnightConfirmDialog(
             kicker = "Remove download",
             title = if (isMovie) "Remove this movie?" else "Remove this episode?",
-            body = if (isMovie) {
+            body = if (exportedEpisode?.linked == true) {
+                "The link and any app download will be removed. The original video and your watch progress are kept."
+            } else if (isMovie) {
                 "${data.seriesTitle} goes from this device, along with its MP4 copy in Downloads " +
                     "when one exists. Your watch progress is untouched."
             } else {
@@ -873,7 +875,8 @@ private fun WatchContent(
             confirmText = if (isMovie) "Remove movie" else "Remove episode",
             onConfirm = {
                 episodeDownload?.let { EpisodeDownloads.remove(context, downloadId) }
-                exportedEpisode?.let { EpisodeExport.deleteExported(context, downloadId) }
+                if (exportedEpisode?.linked == true) com.anilili.playback.LocalAnimeLibrary.remove(setOf(downloadId))
+                else exportedEpisode?.let { EpisodeExport.deleteExported(context, downloadId) }
                 removeCurrentDownloadDialogVisible = false
             },
             onDismiss = { removeCurrentDownloadDialogVisible = false },
