@@ -432,6 +432,9 @@ object EpisodeExport {
         temporary.delete()
 
         return runCatching {
+            // Wait before taking the save pipeline's transfer permits. Subtitle requests
+            // need those same permits, and device-only exports can remove the cached copy.
+            EpisodeDownloads.awaitSubtitles(download)
             var exportIsConfigured = false
             EpisodeDownloads.saveCompletedEpisode(
                 context = app,

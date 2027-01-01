@@ -49,6 +49,30 @@ class LocalAnimeIndexTest {
         assertEquals(1, match(group(video("3")), added.index).index.videos.size)
     }
 
+    @Test fun importedTracksSurviveRestartAndFollowRescansWithoutNetwork() {
+        val video = video("1")
+        val original = match(group(video)).index
+        val sub = ExportedSubtitle("content://test/2", "English", "en", "text/vtt")
+        val updated = match(group(video.copy(subtitles = listOf(sub))), original) { error("Unexpected search") }.index
+        val restored = Json.decodeFromString<LocalAnimeIndex>(Json.encodeToString(updated))
+        val offline = restored.videos.single().asOfflineFile()
+        assertTrue(offline.linked)
+        assertEquals(listOf(sub), offline.subtitles)
+        val rescanned = match(group(video), restored).index
+        assertTrue(rescanned.videos.single().asOfflineFile().subtitles.isEmpty())
+        assertEquals(original.videos.single().addedAt, rescanned.videos.single().addedAt)
+    }
+
+    @Test fun sidecarsCannotAttachByPartialEpisodeOrAmbiguousStem() {
+        val tracks = LocalAnimeSubtitles(listOf("E1.mkv", "E2.mkv", "E2.mp4"))
+        for (name in listOf("E10.en.srt", "E1.5.srt", "E2.fr.srt", "E1.mkv.part", "E1.txt")) {
+            tracks.add(name, null) { error("Opened unexpected subtitle") }
+        }
+        tracks.add("E1.English.1.ttml", null) { "content://test/1" }
+        assertEquals("en", tracks.forVideo("E1.mkv").single().language)
+        assertEquals("application/ttml+xml", tracks.forVideo("E1.mkv").single().mimeType)
+    }
+
     @Test fun staleHintsAmbiguityAndOutagesCannotSilentlyChooseAnAnime() {
         val folder = group(video("3")).copy(hintedId = 99)
         assertEquals(1, match(folder).index.videos.single().animeId)

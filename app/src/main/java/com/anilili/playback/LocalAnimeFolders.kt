@@ -25,6 +25,7 @@ internal data class LocalVideo(
     val size: Long,
     val episode: String?,
     val category: String = "sub",
+    val subtitles: List<ExportedSubtitle> = emptyList(),
 )
 
 internal data class LocalAnimeFolder(
@@ -164,6 +165,13 @@ internal object LocalAnimeFolders {
                 }
             }
             val files = entries.filter { !it.directory && LocalAnimeMatcher.isVideo(it.name) }
+            val subtitles = LocalAnimeSubtitles(files.map { it.name })
+            if (files.isNotEmpty()) for (entry in entries) {
+                signal.throwIfCanceled()
+                if (!entry.directory && !partial.containsMatchIn(entry.name)) {
+                    subtitles.add(entry.name, entry.size) { document(entry.id).toString() }
+                }
+            }
             val resources = entries.firstOrNull { files.isNotEmpty() && it.directory && it.name.equals("Resources", true) }
             val info = if (resources == null) null else optional {
                 val sidecar = children(resources).firstOrNull { !it.directory && it.name.equals("info.json", true) }
@@ -198,6 +206,7 @@ internal object LocalAnimeFolders {
                 groups.getOrPut(key) { Group(series, id) }.files += LocalVideo(
                     document(file.id).toString(), file.name, file.size?.coerceAtLeast(0L) ?: 0L,
                     LocalAnimeMatcher.episode(file.name) ?: latest?.episode, category,
+                    subtitles.forVideo(file.name),
                 )
                 videos++
             }

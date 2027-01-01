@@ -11,11 +11,14 @@ Anime/
   saved.lib
   Cowboy Bebop/
     Cowboy Bebop - E1 - Asteroid Blues [Sub].mkv
+    Cowboy Bebop - E1 - Asteroid Blues [Sub].en.srt
     Cowboy Bebop - E2 [Dub].mp4
     Resources/info.json
   Frieren/
     Season 2/
       S02E01.mkv
+      S02E01.ja.ass
+      S02E01.pt-BR.forced.vtt
   Example/
     01.mp4
     02.mp4
@@ -27,15 +30,31 @@ Anime/
 - Removing a linked episode hides its link. **Restore skipped and removed videos** includes it on the next scan. **Disconnect folder** clears the index without touching videos. Selecting a new folder replaces the selected tree. App-owned MP4 exports and cache downloads retain their original removal behavior.
 - An interrupted or unreadable listing should not erase the previous library. Very large collections should be split into smaller folders. Tree traversal stops at 2,000 videos, 10,000 directory entries, 512 directory reads or eight nested levels. TV fallback lists Android-indexed media only. Actual playback depends on device codecs.
 
+## External subtitles
+
+Put subtitle files beside the video and use the same name before the extension. For `E01.mkv`, use `E01.srt`, `E01.en.srt` or `E01.eng.ass`. The scanner also understands VTT, SSA and TTML (including XML). It links up to 32 tracks per video and skips empty files, known sizes over 8 MB and ambiguous names shared by multiple videos. Pick a track in the player. Adding or moving a subtitle requires **Scan again**. Removing links leaves subtitle files untouched.
+
+For external tracks, prefer **Choose folder**. The fallback TV browser can link only subtitle files that Android indexes and permits the app to read. On some TVs, video access hides separate text files entirely. Embedded tracks still work where supported by the player.
+
+## Subtitles saved while watching
+
+When video caching is enabled, AniLife keeps a temporary copy of complete subtitle files the built-in player reads from a provider. A single-episode or season download checks that cache first. The title ID, episode, provider, audio category, source variant, language and track label must match. A refreshed signed URL can still use the same track. The cache stores no provider URLs, request headers or account tokens. It has a seven-day lifetime, a 32 MB budget and a 512-track limit. Clearing the app cache leaves subtitles already saved in Downloads intact.
+
+The downloader still requests uncached tracks. It can retry a failed request and refresh expired links once per episode on the same provider. The refresh button beside a completed episode with missing subtitles retries the missing tracks without downloading the video again. MP4 export waits for subtitle work before saving the video and its companion files. Embedded HLS tracks continue through Media3.
+
+A provider must supply a readable subtitle file or embedded track. A burned-in translation cannot be switched on or off. Playback caching does not collect manually attached files, generated translations or extension relay traffic.
+
 ## Desktop interoperability
 
 No change to ordinary desktop downloads is required. Android reads the existing `Title - E<number> - Episode title [Sub|Dub].ext` convention, treats `saved.lib` and `Resources/info.json` as optional hints and validates candidate identities against AniList. The desktop fallback ID can be generated locally and may exceed Android’s integer range. Sidecars never provide a playback path or a URL to fetch.
 
-Keep private collections separate from the folder you select. The scanner skips the default `Anime Collection` directory and visible `.anilife-collection` markers. A document provider can hide markers, and Android cannot inspect the ancestors of the selected tree. MediaStore exposes only indexed video rows.
+Keep private collections separate from the folder you select. The scanner skips the default `Anime Collection` directory and visible `.anilife-collection` markers. A document provider can hide markers, and Android cannot inspect the ancestors of the selected tree. MediaStore may hide these markers.
 
 ## Maintainer checks
 
 1. Select a folder with an empty subfolder, two episodes, a duplicate, and one unrelated title. Check the automatic match and the review list. Cancel a scan and confirm the existing index remains.
 2. Restart offline and play an episode. Check seeking, Continue Watching, next episode and the dub filter. Remove a link and confirm the source file is still readable. Repeat with D-pad navigation.
 3. Add a new episode and scan again. Unplug the drive, reconnect it, revoke access, reselect the folder and check that no duplicate rows appear. Confirm changing the selected folder leaves the download destination unchanged.
-4. Run the mobile and TV debug unit-test tasks with `--tests "com.anilili.playback.LocalAnime*"` and `--tests "com.anilili.playback.OfflineEpisodesTest"` on each task.
+4. Put `E01.en.srt` and `E01.ja.ass` beside `E01.mp4`, rescan and switch tracks during offline playback. Verify `E010.en.srt` is not attached. Remove the linked episode and check all three original files remain.
+5. Stream an episode with an external subtitle selected, then download from the same server. Check offline captions after clearing the app cache. Repeat with another variant and confirm no cross-server or cross-variant match.
+6. Run the mobile and TV debug unit-test tasks with `--tests "com.anilili.playback.LocalAnime*"`, `--tests "com.anilili.playback.*Subtitle*Test"` and `--tests "com.anilili.playback.OfflineEpisodesTest"` on each task.

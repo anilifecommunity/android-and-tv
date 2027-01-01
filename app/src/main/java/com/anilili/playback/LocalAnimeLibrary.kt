@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.AtomicFile
+import androidx.core.net.toUri
 import com.anilili.data.AppGraph
 import java.io.File
 import java.util.concurrent.CancellationException
@@ -45,7 +46,7 @@ internal object LocalAnimeLibrary {
     private val ui = MutableStateFlow(FolderState())
     val state = ui.asStateFlow()
     private val json = Json { ignoreUnknownKeys = true }
-    private lateinit var app: Context
+    private lateinit var app: android.app.Application
     private lateinit var storage: AtomicFile
     private var index = LocalAnimeIndex()
     private var scanJob: Job? = null
@@ -53,13 +54,13 @@ internal object LocalAnimeLibrary {
 
     @Synchronized fun initialize(context: Context) {
         if (::app.isInitialized) return
-        app = context.applicationContext
+        app = context.applicationContext as android.app.Application
         storage = AtomicFile(File(app.noBackupFilesDir, "local-anime-v1.json"))
         scope.launch {
             try {
                 val saved = storage.readFully().decodeToString()
                 index = json.decodeFromString<LocalAnimeIndex>(saved)
-                if (index.tree.isNotEmpty() && !hasGrant(Uri.parse(index.tree))) {
+                if (index.tree.isNotEmpty() && !hasGrant(index.tree.toUri())) {
                     ui.value = FolderState(selected = true, message = "Folder access expired. Choose the folder again.")
                 } else publish(index)
             } catch (_: java.io.FileNotFoundException) {
@@ -78,7 +79,7 @@ internal object LocalAnimeLibrary {
     private fun release(tree: String) {
         if (tree.isEmpty()) return
         runCatching {
-            val uri = Uri.parse(tree)
+            val uri = tree.toUri()
             // A shared export destination or an earlier grant belongs to another feature.
             val location = DownloadLocations.current(app)
             if (location is DownloadLocation.DocumentTree && location.treeUri == tree) return
@@ -91,7 +92,7 @@ internal object LocalAnimeLibrary {
         index = value
         files.value = value.videos.map { it.asOfflineFile() }
         val label = if (value.tree.isBlank()) "" else runCatching {
-            val tree = Uri.parse(value.tree)
+            val tree = value.tree.toUri()
             val path = if (TvVideoFolders.selected(tree)) tree.pathSegments.last() else DocumentsContract.getTreeDocumentId(tree)
             path.substringAfterLast('/').substringAfterLast(':')
         }.getOrNull().orEmpty().ifBlank { "Selected folder" }
@@ -129,7 +130,7 @@ internal object LocalAnimeLibrary {
             ready.await()
             gate.withLock {
                 val old = index
-                val uri = picked ?: old.tree.takeIf { it.isNotEmpty() }?.let(Uri::parse) ?: return@withLock
+                val uri = picked ?: old.tree.takeIf { it.isNotEmpty() }?.toUri() ?: return@withLock
                 val same = uri.toString() == old.tree
                 var acquired = false
                 ui.update { it.copy(busy = true, message = "Finding anime videos…") }

@@ -22,6 +22,7 @@ internal data class LinkedVideo(
     val addedAt: Long,
     val total: Int?,
     val movie: Boolean,
+    val subtitles: List<ExportedSubtitle> = emptyList(),
 ) {
     val id: String get() = EpisodeDownloads.idFor(animeId, category, episode)
 
@@ -31,7 +32,7 @@ internal data class LinkedVideo(
             anilistId = animeId, seriesTitle = title, episodeNumber = episode, artworkUrl = cover,
             provider = AUTO_PROVIDER, category = category, streamType = fileName.substringAfterLast('.', "mp4").lowercase(),
         ),
-        linked = true, linkedEpisodeCount = total,
+        linked = true, linkedEpisodeCount = total, subtitles = subtitles,
     )
 
     override fun toString() = "LinkedVideo($id)"
@@ -80,7 +81,7 @@ internal fun linkedVideos(
     if (!value.isFinite() || value <= 0 || (anime.episodes != null && anime.episodes > 0 && value > anime.episodes))
         return@mapNotNull null
     LinkedVideo(folder.key, file.uri, file.name, file.size.coerceAtLeast(0), number, file.category,
-        anime.id, anime.title, anime.cover, now, anime.episodes, anime.movie)
+        anime.id, anime.title, anime.cover, now, anime.episodes, anime.movie, file.subtitles)
 }
 
 internal suspend fun matchLocalAnime(

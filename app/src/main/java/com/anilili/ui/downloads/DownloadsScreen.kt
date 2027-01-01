@@ -988,7 +988,16 @@ private fun EpisodeRow(
             // thing that gets the episode moving again.
             // A download the app gave up on offered nothing but Delete, which throws away
             // everything already fetched. Retry keeps the bytes and re-queues the same request.
-            if (download?.canRetry == true) {
+            if (download?.isComplete == true && download.hasMissingOfflineSubtitles) {
+                val retryFocus = rememberFocusFill()
+                IconButton(
+                    colors = retryFocus.iconButtonColors(IconButtonDefaults.iconButtonColors()),
+                    onClick = { EpisodeDownloads.retrySubtitles(download) },
+                    modifier = Modifier.focusFill(retryFocus, CircleShape),
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Retry missing subtitles")
+                }
+            } else if (download?.canRetry == true) {
                 val controlFocus9 = rememberFocusFill()
                 IconButton(
                     colors = controlFocus9.iconButtonColors(IconButtonDefaults.iconButtonColors()),onClick = onRetry, modifier = Modifier.focusFill(controlFocus9, CircleShape)) {

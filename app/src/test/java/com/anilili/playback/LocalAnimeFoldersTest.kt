@@ -8,8 +8,11 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import androidx.media3.common.MimeTypes
+import com.anilili.BuildConfig
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -24,6 +27,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 
@@ -42,6 +46,71 @@ class LocalAnimeFoldersTest {
     }
 
     private fun scan() = runBlocking { LocalAnimeFolders.scan(context, tree) }
+
+    @Test fun subtitleDocumentsStayInTheirOwnFolderAndUseTheirActualMimeTypes() {
+        provider.rootName = "Cowboy Bebop"
+        provider.children["root"] = listOf(
+            Node("video", "E01.mkv"), Node("video2", "E010.mp4"), Node("other", "Other", true),
+            Node("sub/?#", "e01.en.srt"), Node("two", "E01.jpn.ass"), Node("three", "E01.vtt"),
+            Node("other-track", "E010.pt-BR.forced.SSA"), Node("partial", "E01.part.srt"),
+            Node("empty", "E01.fr.srt", size = 0), Node("huge", "E01.es.srt", size = MAX_SUBTITLE_BYTES + 1),
+        )
+        provider.children["other"] = listOf(Node("wrong", "E01.en.srt"))
+        val contents = temporary.newFile().apply { writeText("1\n00:00:00,000 --> 00:00:01,000\nHello\n") }
+        provider.metadata["sub/?#"] = contents
+        val videos = scan().folders.single().videos
+        assertTrue(provider.opened.isEmpty())
+        val tracks = videos.first().subtitles.associateBy { it.language }
+        assertEquals(3, videos.first().subtitles.size)
+        assertEquals(MimeTypes.TEXT_SSA, tracks.getValue("ja").mimeType)
+        assertEquals(MimeTypes.TEXT_VTT, tracks.getValue("und").mimeType)
+        val english = tracks.getValue("en")
+        assertEquals(MimeTypes.APPLICATION_SUBRIP, english.mimeType)
+        assertEquals(contents.readText(), context.contentResolver.openInputStream(Uri.parse(english.uri))!!
+            .bufferedReader().use { it.readText() })
+        assertEquals("pt-BR", videos.last().subtitles.single().language)
+        assertEquals(MimeTypes.TEXT_SSA, videos.last().subtitles.single().mimeType)
+    }
+
+    @Test fun tvIndexOnlyAttachesReadableSubtitlesInTheSelectedFolder() = runBlocking<Unit> {
+        shadowOf(context).grantPermissions(TvVideoFolders.permission)
+        if (BuildConfig.FLAVOR != "tv") {
+            assertFalse(TvVideoFolders.allowed(context))
+            return@runBlocking
+        }
+        val source = temporary.newFile().apply { writeText("WEBVTT\n\n") }
+        val media = object : TreeProvider() {
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+                assertEquals("r", mode)
+                if (uri.lastPathSegment == "3") throw SecurityException()
+                assertEquals("2", uri.lastPathSegment)
+                return ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+
+            override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
+                selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
+                val modern = Build.VERSION.SDK_INT >= 29
+                val folder = if (modern) "Anime/Cowboy Bebop/" else "/storage/sdcard/Anime/Cowboy Bebop/"
+                return MatrixCursor(requireNotNull(projection)).apply {
+                    if (uri.lastPathSegment == "file") {
+                        for ((id, name) in listOf(2 to "E01.en.vtt", 3 to "E01.es.srt", 4 to "E01.fr.vtt")) {
+                            val path = if (id == 4) folder + "Other/" else folder
+                            addRow(arrayOf<Any?>(id, name, 8L, if (modern) path else path + name))
+                        }
+                    } else if (modern) {
+                        addRow(arrayOf<Any?>(1, "E01.mp4", 200L, folder, "external_primary"))
+                    } else addRow(arrayOf<Any?>(1, "E01.mp4", 200L, folder + "E01.mp4"))
+                }
+            }
+        }
+        media.attachInfo(context, ProviderInfo().apply { authority = "media" })
+        ShadowContentResolver.registerProviderInternal("media", media)
+        val folder = TvVideoFolders.choices(context).single { "Cowboy Bebop" in it.label }
+        val selected = TvVideoFolders.scan(context, folder.uri)
+        val track = selected.folders.single().videos.single().subtitles.single()
+        assertEquals("en", track.language)
+        assertTrue(track.uri.endsWith("/file/2"))
+    }
 
     @Test fun desktopLayoutUsesOnlyNumericHintsAndFilenameAudio() {
         provider.children["root"] = listOf(Node("series", "Frieren", true), Node("catalog", "saved.lib"))
@@ -189,7 +258,7 @@ class LocalAnimeFoldersTest {
 
     private data class Node(val id: String, val name: String, val directory: Boolean = false, val size: Long? = 100L)
 
-    private class TreeProvider : ContentProvider() {
+    private open class TreeProvider : ContentProvider() {
         val children = mutableMapOf<String, List<Node>>()
         val metadata = mutableMapOf<String, File>()
         val opened = mutableSetOf<String>()

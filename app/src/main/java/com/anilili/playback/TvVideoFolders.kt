@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import com.anilili.BuildConfig
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -89,10 +90,60 @@ internal object TvVideoFolders {
             )
         }
         if (groups.isEmpty()) throw IOException("TV folder is empty or unavailable")
+        val subtitles = groups.entries.groupBy { it.key.first }.mapValues { (_, series) ->
+            LocalAnimeSubtitles(series.flatMap { it.value }.map { it.name })
+        }
+        findSubtitles(context, volume, parent, subtitles)
         LocalFolderScan(groups.map { (key, videos) ->
             val id = UUID.nameUUIDFromBytes("${key.first}\u0000${key.second}".toByteArray()).toString()
-            LocalAnimeFolder(id, key.second, videos)
+            val tracks = subtitles.getValue(key.first)
+            LocalAnimeFolder(id, key.second, videos.map { it.copy(subtitles = tracks.forVideo(it.name)) })
         }, skipped = 0, truncated = count > MAX_VIDEOS)
+    }
+
+    /** Video access alone may hide text files. Only use indexed siblings we can actually open. */
+    @Suppress("DEPRECATION")
+    private suspend fun findSubtitles(
+        context: Context,
+        volume: String,
+        parent: String,
+        folders: Map<String, LocalAnimeSubtitles>,
+    ) {
+        val modern = Build.VERSION.SDK_INT >= 29
+        val pathColumn = if (modern) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
+        val columns = arrayOf(MediaStore.Files.FileColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE, pathColumn)
+        val files = MediaStore.Files.getContentUri(volume)
+        val prefix = if (modern) "$parent/" else "/$parent/"
+        val job = currentCoroutineContext()
+        try {
+            context.contentResolver.query(files, columns, "$pathColumn LIKE ?", arrayOf("$prefix%"), null)?.use { cursor ->
+                var count = 0
+                while (cursor.moveToNext() && ++count <= MAX_ROWS) {
+                    job.ensureActive()
+                    val path = cursor.getString(3) ?: continue
+                    // Require the exact volume and folder even for names containing LIKE wildcards.
+                    val folder = (if (modern) path else path.substringBeforeLast('/', "")).trim('/')
+                    val index = folders[folder] ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    val size = if (cursor.isNull(2)) null else cursor.getLong(2)
+                    index.add(name, size) {
+                        val uri = ContentUris.withAppendedId(files, cursor.getLong(0))
+                        try {
+                            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { uri.toString() }
+                        } catch (_: IOException) {
+                            null
+                        } catch (_: SecurityException) {
+                            null
+                        }
+                    }
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: RuntimeException) {
+            // Some TVs only implement Video.Media. Keep their playable videos.
+        }
     }
 
     private val season = Regex("""(?i)(?:season|s)\s*0*(\d{1,2})""")

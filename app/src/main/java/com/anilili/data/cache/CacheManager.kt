@@ -17,7 +17,7 @@ import java.io.File
  */
 object CacheManager {
     /** Cache subdirectories we measure and clear, all relative to [Context.getCacheDir]. */
-    private val MANAGED_DIRS = listOf("media", "images", "http", SOURCE_PAGE_CACHE_DIRECTORY)
+    private val MANAGED_DIRS = listOf("media", "images", "http", SOURCE_PAGE_CACHE_DIRECTORY, com.anilili.playback.SUBTITLE_CACHE_DIR)
 
     /** Total bytes currently held by the managed caches. Does disk IO; call off the main thread. */
     fun usageBytes(context: Context): Long {

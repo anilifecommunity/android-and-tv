@@ -61,7 +61,7 @@ internal fun LocalAnimeAction(modifier: Modifier = Modifier) {
         onDismiss = close,
         header = {
             MidnightModalTitle("Downloads", "Auto-detect anime", if (state.selected)
-                "${state.label} · ${state.count} linked videos" else null)
+                "${state.label} · ${state.count} linked " + if (state.count == 1) "video" else "videos" else null)
         },
         footer = { MidnightQuietAction("Close", close, Modifier.fillMaxWidth()) },
     ) {

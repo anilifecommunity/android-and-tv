@@ -280,6 +280,7 @@ class PlaybackService : MediaSessionService() {
         // KwikPlaylistDataSource sits outermost so it sees a finished playlist whatever produced
         // it, and it only rewrites one that is unmistakably Kwik's — see its own notes for why an
         // implicit IV is wrong there and how quietly it fails.
+        val subtitleCache = PlaybackSubtitleCache.inApp(this)
         val playbackDataSource = DataSource.Factory {
             val sourceKey = activeSourceProxyKey
             if (sourceKey != null) SourceProxyDataSource(
@@ -291,7 +292,10 @@ class PlaybackService : MediaSessionService() {
                         activePlaylistKey
                     },
                 ) { activePlaylistKey },
-            )
+            ).let { source ->
+                val tracks = activeSubtitleTracks
+                if (tracks != null && MediaCache.enabled) subtitleCache.capture(source, tracks) else source
+            }
         }
 
         // Constrained phones can hit the same playback heap ceiling as Fire TV, so the automatic
@@ -911,6 +915,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         DiagnosticsLog.event("PlaybackService.onDestroy")
+        activeSubtitleTracks = null
         if (activeSourceProxyKey != null) com.anilili.data.AppGraph.sourceVideoPlayback.releaseOtherThan(null)
         val closeCronet = synchronized(transportLock) {
             transportDestroyed = true
@@ -997,6 +1002,9 @@ class PlaybackService : MediaSessionService() {
 
         @Volatile
         private var activeSourceProxyKey: String? = null
+
+        @Volatile
+        private var activeSubtitleTracks: EpisodeDownloadMetadata? = null
 
         /**
          * Whether the current source is one long file rather than a list of segments.
@@ -1136,7 +1144,9 @@ class PlaybackService : MediaSessionService() {
             avoidCronet: Boolean = false,
             progressive: Boolean = false,
             sourceProxyKey: String? = null,
+            subtitleTracks: EpisodeDownloadMetadata? = null,
         ) {
+            activeSubtitleTracks = if (sourceProxyKey == null) subtitleTracks else null
             if (activeSourceProxyKey != null && activeSourceProxyKey != sourceProxyKey)
                 com.anilili.data.AppGraph.sourceVideoPlayback.releaseOtherThan(sourceProxyKey)
             activeSourceProxyKey = sourceProxyKey
