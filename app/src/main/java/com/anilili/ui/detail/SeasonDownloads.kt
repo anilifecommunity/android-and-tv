@@ -275,7 +275,9 @@ internal fun rememberSeasonDownloads(
 
     val deleteEpisodeDownload: (EpisodeDownloadTarget) -> Unit = { target ->
         EpisodeDownloads.remove(context, target.downloadId)
-        EpisodeExport.deleteExported(context, target.downloadId)
+        if (exportedEpisodes.any { it.downloadId == target.downloadId && it.linked })
+            com.anilili.playback.LocalAnimeLibrary.remove(setOf(target.downloadId))
+        else EpisodeExport.deleteExported(context, target.downloadId)
     }
 
     val onEpisodeAction: (EpisodeDownloadTarget, EpisodeDownloadAction) -> Unit = { target, action ->
@@ -381,7 +383,9 @@ internal fun rememberSeasonDownloads(
         MidnightConfirmDialog(
             kicker = "Remove download",
             title = "Remove episode ${target.episode.displayNumber}?",
-            body = "${seasonMedia.title.preferred} · Episode ${target.episode.displayNumber} goes " +
+            body = if (exportedEpisodes.any { it.downloadId == target.downloadId && it.linked })
+                "The link and any app download will be removed. The original video and your watch progress are kept."
+            else "${seasonMedia.title.preferred} · Episode ${target.episode.displayNumber} goes " +
                 "from this device, along with its MP4 copy in Downloads when one exists. Your " +
                 "watch progress is untouched.",
             confirmText = "Remove episode",

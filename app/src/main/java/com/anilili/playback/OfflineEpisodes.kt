@@ -1,5 +1,25 @@
 package com.anilili.playback
 
+/** Preserve the app's MP4 and ownership when the same episode is also in the selected folder. */
+internal fun mergeOfflineFiles(owned: List<ExportedEpisode>, links: List<ExportedEpisode>): List<ExportedEpisode> =
+    if (links.isEmpty()) owned else (owned + links).distinctBy { it.downloadId }
+
+internal fun removeOfflineFiles(context: android.content.Context, episodes: List<OfflineEpisode>) {
+    val unlink = mutableSetOf<String>()
+    for (episode in episodes) {
+        if (episode.download != null) EpisodeDownloads.remove(context, episode.id)
+        val file = episode.exported ?: continue
+        if (file.linked) unlink += episode.id else EpisodeExport.deleteExported(context, episode.id)
+    }
+    if (unlink.isNotEmpty()) LocalAnimeLibrary.remove(unlink)
+}
+
+internal fun removalNotice(episodes: List<OfflineEpisode>): String = when {
+    episodes.all { it.exported?.linked == true && it.download == null } ->
+        "Only the links in Downloads will be removed. Original videos and watch progress stay on this device."
+    else -> "Anilife will remove its downloaded copies and exported MP4s. Videos in linked folders and watch progress are kept."
+}
+
 /**
  * One episode in the offline library, whichever way it happens to be stored.
  *

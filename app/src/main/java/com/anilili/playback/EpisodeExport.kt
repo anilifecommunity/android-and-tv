@@ -47,7 +47,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
@@ -108,6 +111,9 @@ data class ExportedEpisode(
     val sizeBytes: Long = 0,
     val exportedAtMs: Long = 0,
     val subtitles: List<ExportedSubtitle> = emptyList(),
+    /** A read-only projection from LocalAnimeLibrary. Never persisted as an owned export. */
+    @kotlinx.serialization.Transient val linked: Boolean = false,
+    @kotlinx.serialization.Transient val linkedEpisodeCount: Int? = null,
 )
 
 /**
@@ -137,6 +143,8 @@ object EpisodeExport {
     val statuses: StateFlow<Map<String, EpisodeExportStatus>> = _statuses.asStateFlow()
     private val _exported = MutableStateFlow<List<ExportedEpisode>>(emptyList())
     val exported: StateFlow<List<ExportedEpisode>> = _exported.asStateFlow()
+    private val libraryFiles = combine(exported, LocalAnimeLibrary.linked, ::mergeOfflineFiles)
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     @Volatile private var initialized = false
     private var observer: Job? = null
@@ -155,7 +163,7 @@ object EpisodeExport {
 
     fun exported(context: Context): StateFlow<List<ExportedEpisode>> {
         initialize(context)
-        return exported
+        return libraryFiles
     }
 
     /** Removes the MP4 and its sidecars from Downloads, and forgets the episode. */
@@ -185,6 +193,7 @@ object EpisodeExport {
     }
 
     fun initialize(context: Context) {
+        LocalAnimeLibrary.initialize(context)
         if (initialized || !isSupported) return
         synchronized(this) {
             if (initialized) return
@@ -423,6 +432,9 @@ object EpisodeExport {
         temporary.delete()
 
         return runCatching {
+            // Wait before taking the save pipeline's transfer permits. Subtitle requests
+            // need those same permits, and device-only exports can remove the cached copy.
+            EpisodeDownloads.awaitSubtitles(download)
             var exportIsConfigured = false
             EpisodeDownloads.saveCompletedEpisode(
                 context = app,

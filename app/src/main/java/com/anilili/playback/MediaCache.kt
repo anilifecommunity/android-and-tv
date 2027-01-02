@@ -79,6 +79,7 @@ object MediaCache {
     private fun resize(context: Context, cache: SimpleCache, size: VideoCacheSize) {
         val storage = readStorage(context)
         val budget = videoCacheBudget(size, storage)
+        if (size == VideoCacheSize.OFF) PlaybackSubtitleCache.inApp(context).clear()
         // The evictor is only ever called under the cache's own monitor, so the trim takes it too.
         synchronized(cache) { evictor.resize(cache, budget) }
         _appliedBytes.value = budget
@@ -116,6 +117,7 @@ object MediaCache {
      * currently locked by an in-flight read is left in place. Does disk IO; call off the main thread.
      */
     fun clear(context: Context) {
+        PlaybackSubtitleCache.inApp(context).clear()
         val cache = get(context)
         for (key in cache.keys.toList()) {
             try {

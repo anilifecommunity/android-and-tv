@@ -1023,6 +1023,8 @@ fun PlayerSurface(
             activeStream.avoidCronet,
             activeStream.isProgressive,
             sourceProxyKey,
+            // Only provider tracks. The player's attached files and translations stay private.
+            subtitleTracks = com.anilili.playback.streamingSubtitleTracks(animeId, episode, provider, category, subtitles),
         )
         val watchRoute = notificationRoute ?: animeId?.let { Routes.watch(it, provider, category, episode) }
         val metadata = MediaMetadata.Builder()

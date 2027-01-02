@@ -151,7 +151,7 @@ fun DownloadedEpisodeScreen(
             exportedEpisode != null -> PlayableEpisode(
                 stream = StreamItem(
                     url = exportedEpisode.uri,
-                    type = "mp4",
+                    type = if (exportedEpisode.linked) exportedEpisode.metadata.streamType ?: "mp4" else "mp4",
                     quality = "Downloaded",
                     audio = exportedEpisode.metadata.category,
                     referer = null,
@@ -279,7 +279,8 @@ fun DownloadedEpisodeScreen(
     // account's confirmation takes the row off instead (ListProgressSyncWorker).
     val seriesLength by produceState<Int?>(initialValue = null, playable?.metadata?.anilistId) {
         val id = playable?.metadata?.anilistId ?: return@produceState
-        value = runCatching { AppGraph.repository.animeInfo(id)?.episodes }
+        value = exportedEpisode?.linkedEpisodeCount?.takeIf { it > 0 }
+            ?: runCatching { AppGraph.repository.animeInfo(id)?.episodes }
             .onFailure { it.rethrowIfCancellation() }
             .getOrNull()
             ?.takeIf { it > 0 }
@@ -369,6 +370,7 @@ fun DownloadedEpisodeScreen(
                             )
                         }
                     },
+                    subtitleOffsetMs = metadata.subtitleOffsetMs,
                     skip = metadata.skip?.takeIf { it.hasUsableWindow() } ?: lookedUpSkip,
                     seriesTitle = metadata.seriesTitle,
                     episodeTitle = metadata.episodeTitle?.takeIf(String::isNotBlank)

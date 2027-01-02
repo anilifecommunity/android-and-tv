@@ -161,6 +161,7 @@ data class EpisodeDownloadMetadata(
      * before the field existed; the downloaded player looks those up itself.
      */
     val skip: SkipTimes? = null,
+    val subtitleOffsetMs: Long = 0L,
 )
 
 enum class EpisodeDownloadState {
@@ -327,6 +328,7 @@ object EpisodeDownloads {
         .followSslRedirects(true)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 
     /**
@@ -555,6 +557,26 @@ object EpisodeDownloads {
             return
         }
         val id = idFor(metadata.anilistId, metadata.category, metadata.episodeNumber)
+        _preparingIds.value += id
+        scope.launch {
+            // The same path handles a single download, a season queue, and a server retry.
+            val supplemented = if (!MediaCache.enabled) metadata else runCatching {
+                PlaybackSubtitleCache.inApp(appContext).supplement(metadata)
+            }.getOrDefault(metadata)
+            val ready = downloadSubtitleInventory(supplemented)
+            withContext(Dispatchers.Main.immediate) {
+                enqueuePrepared(id, ready, requestedStream, quality, onResult)
+            }
+        }
+    }
+
+    private fun enqueuePrepared(
+        id: String,
+        metadata: EpisodeDownloadMetadata,
+        requestedStream: StreamItem,
+        quality: DownloadQuality,
+        onResult: (Result<Unit>) -> Unit,
+    ) {
         // Kwik hands out the same rendition as one MP4 as well as a playlist, and for a download
         // that is one ranged request instead of a key plus ~140 encrypted segments — already in
         // the container the export step would otherwise rewrap it into. Its renditions are
@@ -578,8 +600,8 @@ object EpisodeDownloads {
             subtitles = metadata.subtitles
                 .distinctBy { it.url }
                 .distinctBy { it.language.trim().lowercase() to it.label.trim().lowercase() }
-                .mapIndexed { index, subtitle ->
-                    subtitle.copy(fileName = subtitle.fileName ?: subtitleFileName(id, index, subtitle.url, subtitle.mimeType))
+                .map { subtitle ->
+                    subtitle.copy(fileName = subtitleFileName(metadata, subtitle))
                 },
             quality = if (stream.isHls) quality.label else stream.label,
             streamType = if (stream.isHls) "hls" else "direct",
@@ -589,10 +611,9 @@ object EpisodeDownloads {
         manifestIdByUri[stream.url] = id
         Uri.parse(stream.url).host?.let { manifestIdByHost[it] = id }
         preparingDownloadId = id
-        _preparingIds.value += id
 
         if (!stream.isHls) {
-            val result = runCatching {
+            val result = runCatching<Unit> {
                 val data = json.encodeToString(preparedMetadata).encodeToByteArray()
                 val request = DownloadRequest.Builder(id, Uri.parse(stream.url))
                     .setMimeType(directFileFormat(stream).mimeType)
@@ -638,7 +659,7 @@ object EpisodeDownloads {
             .create(mediaItem)
         helper.prepare(object : DownloadHelper.Callback {
             override fun onPrepared(helper: DownloadHelper, tracksInfoAvailable: Boolean) {
-                val result = runCatching {
+                val result = runCatching<Unit> {
                     val trackParameters = TrackSelectionParameters.Builder()
                         .setForceHighestSupportedBitrate(true)
                         .apply {
@@ -801,15 +822,12 @@ object EpisodeDownloads {
         initialize(context)
         val directory = subtitleDirectory()
         return metadata.subtitles.mapNotNull { subtitle ->
-            val fileName = subtitle.fileName ?: return@mapNotNull null
-            val file = File(directory, fileName).takeIf(File::isFile) ?: return@mapNotNull null
+            val file = subtitle.savedFile(directory) ?: return@mapNotNull null
             SubtitleItem(
                 url = Uri.fromFile(file).toString(),
                 label = subtitle.label,
                 language = subtitle.language,
-                mimeType = subtitle.mimeType,
-                referer = subtitle.referer,
-                headers = subtitle.headers,
+                mimeType = subtitleMimeTypeFor(file.name, null) ?: subtitle.mimeType,
             )
         }
     }
@@ -822,8 +840,7 @@ object EpisodeDownloads {
         initialize(context)
         val directory = subtitleDirectory()
         return metadata.subtitles.mapNotNull { subtitle ->
-            val fileName = subtitle.fileName ?: return@mapNotNull null
-            val file = File(directory, fileName).takeIf(File::isFile) ?: return@mapNotNull null
+            val file = subtitle.savedFile(directory) ?: return@mapNotNull null
             subtitle to file
         }
     }
@@ -966,6 +983,13 @@ object EpisodeDownloads {
             }
             // Asked first: a failure being answered by another source is not news the viewer needs
             // a notification about, and it would be contradicted a few seconds later anyway.
+            if (download.state == Download.STATE_COMPLETED) {
+                // A process restart can leave a persistent video transfer without its
+                // original subtitle coroutine. Recover only missing tracks.
+                metadataById[download.request.id]?.let {
+                    downloadSubtitleFiles(download.request.id, it, replace = false)
+                }
+            }
             if (!considerAnotherProvider(download)) notifyTerminalState(download)
             refreshDownloads()
         }
@@ -1198,7 +1222,7 @@ object EpisodeDownloads {
         val metadata = decodeMetadata(request) ?: return null
         val rawPercent = percentDownloaded
         val subtitleDownloaded = metadata.subtitles.count { subtitle ->
-            subtitle.fileName?.let { File(subtitleDirectory(), it).isFile } == true
+            subtitle.savedFile(subtitleDirectory()) != null
         }
         return EpisodeDownload(
             id = request.id,
@@ -1227,56 +1251,75 @@ object EpisodeDownloads {
             DiagnosticsLog.throwable("Episode download metadata invalid id=${request.id}", it)
         }.getOrNull()
 
-    private fun downloadSubtitleFiles(id: String, metadata: EpisodeDownloadMetadata) {
-        if (metadata.subtitles.isEmpty()) return
+    /** Called only for a resolved online episode on the watch screen, never a background catalog probe. */
+    internal suspend fun prefetchSubtitles(
+        animeId: Int, episode: String, provider: String, variant: String,
+        stream: StreamItem, subtitles: List<SubtitleItem>,
+    ) {
+        if (subtitles.isEmpty() || stream.isEmbed || !MediaCache.enabled) return
+        // Give Media3 first use of the connection and reuse any track it just captured.
+        delay(1_000)
+        withContext(Dispatchers.IO) {
+            val metadata = streamingSubtitleTracks(animeId, episode, provider, variant, subtitles)
+                ?: return@withContext
+            prefetchSubtitleFiles(
+                PlaybackSubtitleCache.inApp(appContext),
+                metadata.copy(subtitles = subtitles.map { it.downloadTrack() }),
+                stream, userAgent, { MediaCache.enabled }, ::fetchSubtitle,
+            )
+        }
+    }
+
+    private suspend fun fetchSubtitle(url: String, headers: Map<String, String>): ByteArray {
+        val request = Request.Builder().url(url)
+            .apply { headers.forEach { (name, value) -> header(name, value) } }.build()
+        return runInterruptible {
+            savePipeline.download {
+                subtitleClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw SubtitleHttpError(response.code)
+                    if (response.code == 206) throw IOException("Incomplete subtitle response")
+                    val body = response.body ?: throw IOException("Subtitle response was empty")
+                    if (body.contentLength() > MAX_SUBTITLE_BYTES) throw IOException("Subtitle too large")
+                    body.byteStream().use { it.readSubtitleBytes() }
+                }
+            }
+        }
+    }
+
+    internal fun retrySubtitles(download: EpisodeDownload) {
+        if (download.isComplete && download.hasMissingOfflineSubtitles) {
+            downloadSubtitleFiles(download.id, download.metadata, replace = false)
+        }
+    }
+
+    internal suspend fun awaitSubtitles(download: EpisodeDownload) {
+        val job = subtitleJobs[download.id] ?: if (download.hasMissingOfflineSubtitles) {
+            downloadSubtitleFiles(download.id, download.metadata, replace = false)
+        } else null
+        job?.join()
+    }
+
+    @Synchronized
+    private fun downloadSubtitleFiles(id: String, metadata: EpisodeDownloadMetadata, replace: Boolean = true): Job? {
+        if (metadata.subtitles.isEmpty()) return null
+        if (!replace) subtitleJobs[id]?.let { return it }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val directory = subtitleDirectory().apply { mkdirs() }
+                val cache = if (MediaCache.enabled) PlaybackSubtitleCache.inApp(appContext) else null
+                val recovery = OfflineSubtitleRecovery(metadata, cache, userAgent, fetch = ::fetchSubtitle)
                 metadata.subtitles.forEach { subtitle ->
+                    kotlin.coroutines.coroutineContext.ensureActive()
                     val fileName = subtitle.fileName ?: return@forEach
-                    val target = File(directory, fileName)
+                    if (subtitle.savedFile(directory) != null) return@forEach
                     val temporary = File(directory, "$fileName.part")
                     runCatching {
-                        val profiles = subtitleRequestHeaderProfiles(metadata, subtitle, userAgent)
-                        var completed = false
-                        profiles.forEachIndexed { attempt, headers ->
-                            if (completed) return@forEachIndexed
-                            val request = Request.Builder()
-                                .url(subtitle.url)
-                                .apply { headers.forEach { (name, value) -> header(name, value) } }
-                                .build()
-                            runInterruptible {
-                                savePipeline.download {
-                                    subtitleClient.newCall(request).execute().use { response ->
-                                        if (!response.isSuccessful) {
-                                            val canRetry = response.code in setOf(401, 403) && attempt < profiles.lastIndex
-                                            if (canRetry) {
-                                                DiagnosticsLog.event(
-                                                    "Episode subtitle retrying minimal headers id=$id " +
-                                                        "language=${subtitle.language} http=${response.code}",
-                                                )
-                                                return@use
-                                            }
-                                            throw IOException("Subtitle HTTP ${response.code}")
-                                        }
-                                        val body = response.body ?: throw IOException("Subtitle response was empty")
-                                        temporary.outputStream().use { output ->
-                                            body.byteStream().use { input -> input.copyTo(output) }
-                                        }
-                                        completed = true
-                                    }
-                                }
-                            }
-                        }
-                        if (!completed) throw IOException("Subtitle request was rejected")
+                        val payload = withSubtitleFetch(metadata, subtitle) { recovery.obtain(subtitle) }
+                        val target = File(directory, subtitle.storageName(payload.extension))
                         kotlin.coroutines.coroutineContext.ensureActive()
-                        if (target.exists() && !target.delete()) {
-                            throw IOException("Could not replace subtitle file")
-                        }
-                        if (!temporary.renameTo(target)) {
-                            temporary.copyTo(target, overwrite = true)
-                            temporary.delete()
-                        }
+                        temporary.writeBytes(payload.bytes)
+                        kotlin.coroutines.coroutineContext.ensureActive()
+                        if (!temporary.renameTo(target)) throw IOException("Could not publish subtitle")
                         DiagnosticsLog.event(
                             "Episode subtitle downloaded id=$id language=${subtitle.language} " +
                                 "label=${subtitle.label.take(48)}",
@@ -1284,9 +1327,7 @@ object EpisodeDownloads {
                     }.onFailure { error ->
                         temporary.delete()
                         if (error is CancellationException) throw error
-                        // DL-05 has no action on purpose: the episode itself is downloading fine and
-                        // the viewer can still pick a track in the player. It is logged under a code
-                        // so "my downloads have no subtitles" can be counted rather than guessed at.
+                        // Keep the video playable. Downloads offers a separate retry for DL-05.
                         AnililiError.DOWNLOAD_SUBTITLE_WRITE_FAILED.report(
                             cause = error,
                             attributes = mapOf(
@@ -1305,6 +1346,7 @@ object EpisodeDownloads {
         subtitleJobs.put(id, job)?.cancel()
         refreshDownloads()
         job.start()
+        return job
     }
 
     private fun requestHeaders(metadata: EpisodeDownloadMetadata): Map<String, String> {
@@ -1368,7 +1410,7 @@ object EpisodeDownloads {
         val directory = subtitleDirectory()
         metadata.subtitles.forEach { subtitle ->
             subtitle.fileName?.let { fileName ->
-                File(directory, fileName).delete()
+                subtitle.savedFile(directory)?.delete()
                 File(directory, "$fileName.part").delete()
             }
         }
@@ -1377,19 +1419,12 @@ object EpisodeDownloads {
     private fun subtitleDirectory(): File =
         File(appContext.filesDir, SUBTITLE_DIRECTORY)
 
-    private fun subtitleFileName(
-        id: String,
-        index: Int,
-        url: String,
-        mimeType: String?,
-    ): String {
-        val extension = Uri.parse(url).lastPathSegment
-            ?.substringAfterLast('.', "")
-            ?.lowercase()
-            ?.takeIf { it in SUPPORTED_SUBTITLE_EXTENSIONS }
-            ?: subtitleExtensionFor(mimeType)
+    private fun subtitleFileName(metadata: EpisodeDownloadMetadata, track: EpisodeDownloadSubtitle): String {
+        val extension = subtitleExtensionFor(track.mimeType)
+            ?: Uri.parse(track.url).lastPathSegment?.substringAfterLast('.', "")?.lowercase()
+                ?.takeIf { it in SUPPORTED_SUBTITLE_EXTENSIONS }
             ?: "vtt"
-        return "${id.hashCode().toUInt().toString(16)}-$index.$extension"
+        return "${subtitleStorageKey(metadata, track)}.$extension"
     }
 
     private fun startProgressPoller() {

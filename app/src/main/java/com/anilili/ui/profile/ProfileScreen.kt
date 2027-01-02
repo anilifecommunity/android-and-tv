@@ -154,6 +154,8 @@ import com.anilili.playback.OfflineSeries
 import com.anilili.playback.episodeDownloadBadges
 import com.anilili.playback.offlineEpisodeBlocks
 import com.anilili.playback.offlineEpisodes
+import com.anilili.playback.removalNotice
+import com.anilili.playback.removeOfflineFiles
 import com.anilili.playback.offlineSeries
 import com.anilili.ui.UiState
 import com.anilili.ui.adaptive.CaptionedCardShape
@@ -503,11 +505,10 @@ fun ProfileScreen(
         MidnightConfirmDialog(
             kicker = "Remove downloads",
             title = "Remove all episodes?",
-            body = "Every saved episode of ${series.title} goes from this device, along with any " +
-                "MP4 copies in the Downloads folder. Your watch progress is untouched.",
+            body = removalNotice(series.episodes),
             confirmText = "Remove all",
             onConfirm = {
-                series.episodes.forEach { removeOfflineEpisode(context, it) }
+                removeOfflineFiles(context, series.episodes)
                 showDownloadsRemoveAll = false
                 selectedDownloadSeriesId = null
             },
@@ -520,9 +521,7 @@ fun ProfileScreen(
         MidnightConfirmDialog(
             kicker = "Remove download",
             title = "Remove this episode?",
-            body = "${episode.metadata.seriesTitle} · Episode ${episode.metadata.episodeNumber} " +
-                "goes from this device, along with its MP4 copy in Downloads when one exists. " +
-                "Your watch progress is untouched.",
+            body = removalNotice(listOf(episode)),
             confirmText = "Remove episode",
             onConfirm = {
                 removeOfflineEpisode(context, episode)
@@ -1761,7 +1760,8 @@ private fun EpisodeDownloadCard(
                         // An episode that only exists as an MP4 has no Media3 download state left
                         // to report, so say where it lives instead.
                         download?.state?.displayLabel(download.percent)
-                            ?: DownloadLocationFiles.describeLocation(
+                            ?: if (episode.exported?.linked == true) "Linked folder"
+                            else DownloadLocationFiles.describeLocation(
                                 context,
                                 episode.exported?.uri?.let(Uri::parse),
                             ),
@@ -1979,8 +1979,7 @@ private fun SeriesDownloadCard(
  * behind that still looks downloaded.
  */
 private fun removeOfflineEpisode(context: android.content.Context, episode: OfflineEpisode) {
-    if (episode.download != null) EpisodeDownloads.remove(context, episode.id)
-    if (episode.exported != null) EpisodeExport.deleteExported(context, episode.id)
+    removeOfflineFiles(context, listOf(episode))
 }
 
 @OptIn(ExperimentalFoundationApi::class)

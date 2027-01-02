@@ -10,6 +10,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Optional MediaStore folder browser for TVs without a system document-tree picker. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+
     <application
         android:icon="@drawable/tv_launcher_icon"
         android:roundIcon="@drawable/tv_launcher_icon"
