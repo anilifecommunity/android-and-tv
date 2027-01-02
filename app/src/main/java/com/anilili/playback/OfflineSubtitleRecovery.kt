@@ -15,6 +15,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Refresh a signed URL once per episode, never change servers or open a challenge UI. */
 internal suspend fun refreshSubtitleSource(metadata: EpisodeDownloadMetadata): EpisodeDownloadMetadata? {
     val provider = metadata.provider
+    if (provider == "xfdm" && metadata.category == "sub") {
+        return downloadSubtitleInventory(metadata.copy(subtitles = emptyList()))
+    }
     if (ProviderCatalog.requiresResolverWebView(provider)) return null
     val category = Category.from(metadata.category)
     val variant = metadata.variant?.let(SourceVariant::fromRoute) ?: SourceVariant.defaultFor(category)
@@ -31,10 +34,7 @@ internal suspend fun refreshSubtitleSource(metadata: EpisodeDownloadMetadata): E
         val sources = repository.sources(episode.pipeId, provider, variant, metadata.anilistId,
             allowInteractiveChallenges = false)
         val stream = downloadSeedStream(provider, sources) ?: return@withTimeoutOrNull null
-        metadata.copy(headers = stream.headers, referer = stream.referer, subtitles = sources.subtitles.map {
-            EpisodeDownloadSubtitle(it.url, it.label, it.language, referer = it.referer,
-                headers = it.headers, mimeType = it.mimeType)
-        })
+        metadata.copy(headers = stream.headers, referer = stream.referer, subtitles = sources.subtitles.map { it.downloadTrack() })
     }
 }
 

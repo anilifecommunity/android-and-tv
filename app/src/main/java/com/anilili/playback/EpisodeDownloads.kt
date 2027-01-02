@@ -161,6 +161,7 @@ data class EpisodeDownloadMetadata(
      * before the field existed; the downloaded player looks those up itself.
      */
     val skip: SkipTimes? = null,
+    val subtitleOffsetMs: Long = 0L,
 )
 
 enum class EpisodeDownloadState {
@@ -562,8 +563,9 @@ object EpisodeDownloads {
             val supplemented = if (!MediaCache.enabled) metadata else runCatching {
                 PlaybackSubtitleCache.inApp(appContext).supplement(metadata)
             }.getOrDefault(metadata)
+            val ready = downloadSubtitleInventory(supplemented)
             withContext(Dispatchers.Main.immediate) {
-                enqueuePrepared(id, supplemented, requestedStream, quality, onResult)
+                enqueuePrepared(id, ready, requestedStream, quality, onResult)
             }
         }
     }
@@ -1249,6 +1251,41 @@ object EpisodeDownloads {
             DiagnosticsLog.throwable("Episode download metadata invalid id=${request.id}", it)
         }.getOrNull()
 
+    /** Called only for a resolved online episode on the watch screen, never a background catalog probe. */
+    internal suspend fun prefetchSubtitles(
+        animeId: Int, episode: String, provider: String, variant: String,
+        stream: StreamItem, subtitles: List<SubtitleItem>,
+    ) {
+        if (subtitles.isEmpty() || stream.isEmbed || !MediaCache.enabled) return
+        // Give Media3 first use of the connection and reuse any track it just captured.
+        delay(1_000)
+        withContext(Dispatchers.IO) {
+            val metadata = streamingSubtitleTracks(animeId, episode, provider, variant, subtitles)
+                ?: return@withContext
+            prefetchSubtitleFiles(
+                PlaybackSubtitleCache.inApp(appContext),
+                metadata.copy(subtitles = subtitles.map { it.downloadTrack() }),
+                stream, userAgent, { MediaCache.enabled }, ::fetchSubtitle,
+            )
+        }
+    }
+
+    private suspend fun fetchSubtitle(url: String, headers: Map<String, String>): ByteArray {
+        val request = Request.Builder().url(url)
+            .apply { headers.forEach { (name, value) -> header(name, value) } }.build()
+        return runInterruptible {
+            savePipeline.download {
+                subtitleClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) throw SubtitleHttpError(response.code)
+                    if (response.code == 206) throw IOException("Incomplete subtitle response")
+                    val body = response.body ?: throw IOException("Subtitle response was empty")
+                    if (body.contentLength() > MAX_SUBTITLE_BYTES) throw IOException("Subtitle too large")
+                    body.byteStream().use { it.readSubtitleBytes() }
+                }
+            }
+        }
+    }
+
     internal fun retrySubtitles(download: EpisodeDownload) {
         if (download.isComplete && download.hasMissingOfflineSubtitles) {
             downloadSubtitleFiles(download.id, download.metadata, replace = false)
@@ -1270,28 +1307,14 @@ object EpisodeDownloads {
             try {
                 val directory = subtitleDirectory().apply { mkdirs() }
                 val cache = if (MediaCache.enabled) PlaybackSubtitleCache.inApp(appContext) else null
-                val recovery = OfflineSubtitleRecovery(metadata, cache, userAgent) { url, headers ->
-                    val request = Request.Builder().url(url)
-                        .apply { headers.forEach { (name, value) -> header(name, value) } }.build()
-                    runInterruptible {
-                        savePipeline.download {
-                            subtitleClient.newCall(request).execute().use { response ->
-                                if (!response.isSuccessful) throw SubtitleHttpError(response.code)
-                                if (response.code == 206) throw IOException("Incomplete subtitle response")
-                                val body = response.body ?: throw IOException("Subtitle response was empty")
-                                if (body.contentLength() > MAX_SUBTITLE_BYTES) throw IOException("Subtitle too large")
-                                body.byteStream().use { it.readSubtitleBytes() }
-                            }
-                        }
-                    }
-                }
+                val recovery = OfflineSubtitleRecovery(metadata, cache, userAgent, fetch = ::fetchSubtitle)
                 metadata.subtitles.forEach { subtitle ->
                     kotlin.coroutines.coroutineContext.ensureActive()
                     val fileName = subtitle.fileName ?: return@forEach
                     if (subtitle.savedFile(directory) != null) return@forEach
                     val temporary = File(directory, "$fileName.part")
                     runCatching {
-                        val payload = recovery.obtain(subtitle)
+                        val payload = withSubtitleFetch(metadata, subtitle) { recovery.obtain(subtitle) }
                         val target = File(directory, subtitle.storageName(payload.extension))
                         kotlin.coroutines.coroutineContext.ensureActive()
                         temporary.writeBytes(payload.bytes)

@@ -89,8 +89,7 @@ internal class PlaybackSubtitleCache(
     private fun valid(file: File) = file.isFile && now() - file.lastModified() in 0 until ttlMs &&
         file.length() in 1..(MAX_SUBTITLE_BYTES + 8192)
 
-    private fun save(metadata: EpisodeDownloadMetadata, track: EpisodeDownloadSubtitle, bytes: ByteArray) {
-        val payload = subtitlePayload(bytes, track.language)
+    internal fun save(metadata: EpisodeDownloadMetadata, track: EpisodeDownloadSubtitle, payload: SubtitlePayload) {
         if (track.language.length > 128 || track.label.length > 512 || payload.bytes.size > maxBytes) return
         val key = subtitleStorageKey(metadata, track)
         synchronized(lock) {
@@ -185,7 +184,10 @@ internal class PlaybackSubtitleCache(
                 buffer = null
                 if (expected < 0 || bytes.size().toLong() == expected) {
                     // Media3 calls read on its loader thread. A cache failure cannot fail playback.
-                    runCatching { save(metadata, checkNotNull(track), bytes.toByteArray()) }
+                    runCatching {
+                        val captured = checkNotNull(track)
+                        save(metadata, captured, subtitlePayload(bytes.toByteArray(), captured.language))
+                    }
                 }
             }
             return count

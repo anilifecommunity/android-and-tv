@@ -664,16 +664,8 @@ object BulkEpisodeDownloads {
                     hardSubsOnly = item.hardSubsOnly,
                     referer = stream.referer,
                     headers = stream.headers,
-                    subtitles = resolved.sources.subtitles.map {
-                        EpisodeDownloadSubtitle(
-                            url = it.url,
-                            label = it.label,
-                            language = it.language,
-                            referer = it.referer,
-                            headers = it.headers,
-                            mimeType = it.mimeType,
-                        )
-                    },
+                    subtitles = resolved.sources.subtitles.map { it.downloadTrack() },
+                    subtitleOffsetMs = resolved.sources.subtitleOffsetMs,
                     skip = resolved.sources.skip?.takeIf { it.hasUsableWindow() },
                     // Everything already ruled out, plus the source about to be tried. A download
                     // that dies mid-transfer reads this to know what not to fall back to.

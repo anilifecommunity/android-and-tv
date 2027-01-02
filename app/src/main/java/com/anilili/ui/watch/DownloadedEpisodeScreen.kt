@@ -370,6 +370,7 @@ fun DownloadedEpisodeScreen(
                             )
                         }
                     },
+                    subtitleOffsetMs = metadata.subtitleOffsetMs,
                     skip = metadata.skip?.takeIf { it.hasUsableWindow() } ?: lookedUpSkip,
                     seriesTitle = metadata.seriesTitle,
                     episodeTitle = metadata.episodeTitle?.takeIf(String::isNotBlank)

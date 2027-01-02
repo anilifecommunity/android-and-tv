@@ -167,7 +167,7 @@ import com.anilili.playback.DownloadStorage
 import com.anilili.playback.EpisodeDownload
 import com.anilili.playback.EpisodeDownloadMetadata
 import com.anilili.playback.EpisodeDownloadState
-import com.anilili.playback.EpisodeDownloadSubtitle
+import com.anilili.playback.downloadTrack
 import com.anilili.playback.EpisodeDownloadUi
 import com.anilili.playback.EpisodeDownloads
 import com.anilili.playback.EpisodeExport
@@ -817,6 +817,20 @@ private fun WatchContent(
         EpisodeDownloads.canSaveToDevice(streamForDownload) &&
         !EpisodeExport.transformerUnsupported(context)
     val downloadPreparing = downloadId in preparingIds
+    // A late subtitle list (e.g. XFDM) starts another pass. Changing the episode or
+    // starting its download cancels the old pass, even with playback paused on TV.
+    LaunchedEffect(
+        downloadId, data.provider, data.sourceVariant, data.chosenStream, data.sources.subtitles,
+        data.isResolving, hasDownloadEntry, downloadPreparing,
+    ) {
+        val chosen = data.chosenStream ?: return@LaunchedEffect
+        if (!data.isResolving && !hasDownloadEntry && !downloadPreparing) {
+            EpisodeDownloads.prefetchSubtitles(
+                data.anilistId, data.current.displayNumber, data.provider, data.sourceVariant.route,
+                chosen, data.sources.subtitles,
+            )
+        }
+    }
     val defaultDownloadQuality by SettingsStore.downloadQuality.collectAsState()
     val defaultDownloadDestination by SettingsStore.downloadDestination.collectAsState()
     var downloadDialogVisible by remember(
@@ -972,16 +986,8 @@ private fun WatchContent(
                 variant = data.sourceVariant.route,
                 referer = selectedStream.referer,
                 headers = selectedStream.headers,
-                subtitles = data.sources.subtitles.map { subtitle ->
-                    EpisodeDownloadSubtitle(
-                        url = subtitle.url,
-                        label = subtitle.label,
-                        language = subtitle.language,
-                        referer = subtitle.referer,
-                        headers = subtitle.headers,
-                        mimeType = subtitle.mimeType,
-                    )
-                },
+                subtitles = data.sources.subtitles.map { it.downloadTrack() },
+                subtitleOffsetMs = data.sources.subtitleOffsetMs,
                 skip = data.sources.skip?.takeIf { it.hasUsableWindow() },
             )
             val appDownloadCanStart = episodeDownload == null ||
